@@ -4,6 +4,12 @@ A shared library for finite planet worlds. Core builds the terrain model that Wo
 
 Core by itself leaves the vanilla world picker unchanged. Add World Generator to create a planet.
 
+## Gradual storm rain in 0.5.0
+
+Rain from a growing thundercloud now builds gradually as the tower matures. Water waiting to fall stays inside the storm. Lightning, gust fronts, terrain generation and the save format keep their previous rules.
+
+In 12 simulated storms the largest change in rain intensity at the centre during onset was 0.0022 per tick. Weather can evolve differently in existing worlds, including how much rain falls in a given period.
+
 ## Storm tracking in 0.4.0
 
 Storm updates now carry up to 128 storm cells. When more than 128 are in range, the server favors storms the player can already see. New storms fill open slots by distance. The server clears the selection on teleport or when the weather source changes.
@@ -22,13 +28,13 @@ In a two-season check on one Small planet, precipitation became less frequent at
 
 While a planet was loading, an oasis waiting for erosion data could block other ponds and stall terrain preparation. Core now lets each pond finish independently. The water level calculation and generation algorithm 238 are unchanged.
 
-## Install 0.4.0
+## Install 0.5.0
 
 Generation 238 worlds can continue with the same selection of mods. Replace all installed Cheesefries jars together on the client and server. Keep a separate installation with the original versions for generation 237 worlds.
 
-Download [`cheesefries-core-0.4.0.jar`](https://github.com/ryanhassell/cheesefries-core/releases/download/v0.4.0/cheesefries-core-0.4.0.jar) and place it in the instance’s `mods` folder. Remove the previous jar and any old combined Realistic Worldgen jar.
+Download [`cheesefries-core-0.5.0.jar`](https://github.com/ryanhassell/cheesefries-core/releases/download/v0.5.0/cheesefries-core-0.5.0.jar) and place it in the instance’s `mods` folder. Remove the previous jar and any old combined Realistic Worldgen jar.
 
-Core runs on its own. Add [World Generator 0.5.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.5.0) to create planets. Use Minecraft Java Edition **26.3**, Java **25**, Fabric Loader **0.19.5** and Fabric API **0.160.5+26.3**.
+Core runs on its own. Add [World Generator 0.5.1](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.5.1) to create planets. Use Minecraft Java Edition **26.3**, Java **25**, Fabric Loader **0.19.5** and Fabric API **0.160.5+26.3**.
 
 ## Build from source
 
@@ -36,6 +42,6 @@ With JDK 25, run `./gradlew build` or `.\gradlew.bat build` on Windows. The inst
 
 ## Related mods
 
-[World Generator 0.5.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.5.0) · [Biomes 0.2.10](https://github.com/ryanhassell/cheesefries-biomes/releases/tag/v0.2.10) · [Mobs 0.14.7](https://github.com/ryanhassell/cheesefries-mobs/releases/tag/v0.14.7)
+[World Generator 0.5.1](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.5.1) · [Biomes 0.2.11](https://github.com/ryanhassell/cheesefries-biomes/releases/tag/v0.2.11) · [Mobs 0.21.1](https://github.com/ryanhassell/cheesefries-mobs/releases/tag/v0.21.1)
 
 Released under the [MIT license](LICENSE).

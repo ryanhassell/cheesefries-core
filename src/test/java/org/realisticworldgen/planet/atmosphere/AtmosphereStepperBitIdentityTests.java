@@ -116,16 +116,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * planet fixtures on Core 0.2.1 already differed from WX-4e. The published jar and the combined source agreed
  * (spin bounded {@code ae0555b9}, wrapped {@code 269b8cc8}, run bounded {@code b1d48574}, wrapped {@code 2f7f0c2b}).
  * Recomputed both fixtures with one and three bands after WX-5 and checked the results in a separate JVM.
+ *
+ * <p>WX-7 eases rain out of a growing storm from age fraction 0.15 to 0.20. The Core 0.4.0
+ * jar reproduced the previous bounded and wrapped digests (spin 78dcd234 and d0ea928b,
+ * run a4640809 and e9256be5). Both updated runs matched across one and three bands.
  */
 class AtmosphereStepperBitIdentityTests {
     private static final int STEPS = 150;
 
-    /** SHA-256 of the spin-up state at WX-5. */
-    private static final String SPIN_BOUNDED = "78dcd2349eb30d029c48d1d05e99f46528e1bcb315d82b2e99781a03d9fa1a40";
-    private static final String SPIN_WRAPPED = "d0ea928b46d8459b87151f7f6909a3daab1ae3e350d441f9cfcbeb431c9b5c88";
-    /** SHA-256 over the whole run at WX-5. */
-    private static final String RUN_BOUNDED = "a4640809a9305de0a6675bb03d7dce8834221c762488fac05483294af3c0f65e";
-    private static final String RUN_WRAPPED = "e9256be573a281815b67a40f4529cb4de4cd0a27b24df637f6e288f7018a0470";
+    /** SHA-256 of the spin-up state at WX-7. */
+    private static final String SPIN_BOUNDED = "900b503e15a900ade78d88ab70ad760297ff693de858294efa477b8fb28325b0";
+    private static final String SPIN_WRAPPED = "caee749a986f7aed7e4f0c0eac1fa1d5dd7e3787b3d65d9c6f631d466e54d299";
+    /** SHA-256 over the whole run at WX-7. */
+    private static final String RUN_BOUNDED = "451dfa84b9ced06d5b8035db5e5cdebfa2f284dd67f44922764bb95be0a2e204";
+    private static final String RUN_WRAPPED = "df84fb6ced311dce61d75846dc07a7b70be86768fde851241361d4f51097e72c";
 
     private record Outcome(String spin, String run, int maxCells, int maxSystems, int maxPerts, double rain) {}
 

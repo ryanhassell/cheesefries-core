@@ -1484,7 +1484,10 @@ public final class AtmosCells {
         AtmosGrid g = env.grid;
         double area = g.areaBlocks2();
         double tau = rainTicks(c.age, c.life);
-        double p = c.water * (1 - StrictMath.exp(-ticks / tau));
+        // Release the stored water progressively as the tower reaches maturity. The age
+        // fraction survives a supercell upgrade. Water awaiting release stays in the cell.
+        double onset = AtmosMath.smooth(((double) c.age / c.life - RAIN_START) / (TOWERING_END - RAIN_START));
+        double p = c.water * (1 - StrictMath.exp(-ticks * onset / tau));
         if (!(p > 0)) return;
         if (p / (CellShape.A_EFF_FACTOR * c.r * c.r * Math.max(1L, ticks)) < MIN_CORE_RATE) {
             if (c.life > 0 && c.age >= c.life) ctx.dry(c);
