@@ -116,10 +116,10 @@ class WindowCodecVortexTests {
     void theRecordsRoundTripAndComeBackSortedById() {
         double c = centreBlock();
         VortexRec a = rec(0x7000_0001, 0, c + 3_000, c - 1_000), b = rec(5, 2, c - 800, c + 900),
-                d = rec(-77, 3, c + 100, c + 100);
-        WeatherFrame near = WeatherFrame.packetWindow(frame(PlanetConfig.Topology.BOUNDED, a, b, d), CENTRE, CENTRE, true);
+                d = rec(-77, 3, c + 100, c + 100), land = rec(88, 4, c + 200, c + 200);
+        WeatherFrame near = WeatherFrame.packetWindow(frame(PlanetConfig.Topology.BOUNDED, a, b, d, land), CENTRE, CENTRE, true);
         List<VortexRec> back = decoded(WindowCodec.encode(near, null, WindowCodecTests.CLOCK));
-        assertEquals(List.of(d, b, a).stream().sorted(java.util.Comparator.comparingInt(VortexRec::idLow)).toList(), back);
+        assertEquals(List.of(d, b, a, land).stream().sorted(java.util.Comparator.comparingInt(VortexRec::idLow)).toList(), back);
         assertEquals(-77, back.get(0).idLow());
     }
 

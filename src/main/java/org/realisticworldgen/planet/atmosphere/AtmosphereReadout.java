@@ -313,6 +313,7 @@ public final class AtmosphereReadout {
         }
         String name = switch (v.kind) {
             case VortexRec.KIND_WATERSPOUT -> "Waterspout";
+            case VortexRec.KIND_LANDSPOUT -> "Landspout " + efName(v.vmax);
             case VortexRec.KIND_BAND_TORNADO -> "Band tornado " + efName(v.vmax);
             default -> "Tornado " + efName(v.vmax);
         };

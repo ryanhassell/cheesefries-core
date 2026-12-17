@@ -54,7 +54,7 @@ public final class ConvectiveCell {
      * The tornado bookkeeping of this cell (SEVERE-VORTICES 1.2, SV-3), saved in bits 2 to 6 of the cell flags and so zero in
      * every state that never draws a tornado (the digest and the codec are unchanged): {@link #TOR_SUPER_DRAWN} the supercell
      * draw was made once, {@link #TOR_TORNADIC} it came out tornadic, {@link #TOR_FIRST} and {@link #TOR_SECOND} the
-     * first and the cyclic second tornado were born, {@link #TOR_SPOUT_DRAWN} the waterspout draw (at MATURE) was made.
+     * first and the cyclic second tornado were born, {@link #TOR_SPOUT_DRAWN} the landspout or waterspout draw (at MATURE) was made.
      */
     public int tornadoBits;
     public static final int TOR_SUPER_DRAWN = 1, TOR_TORNADIC = 2, TOR_FIRST = 4, TOR_SECOND = 8, TOR_SPOUT_DRAWN = 16,

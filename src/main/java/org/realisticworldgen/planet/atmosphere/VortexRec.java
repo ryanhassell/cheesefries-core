@@ -6,7 +6,7 @@ import java.nio.ByteBuffer;
  * One tropical cyclone, tornado, waterspout or band tornado as the frame and the window packet carry it: exactly 32 bytes,
  * big-endian (SEVERE-VORTICES 4, task SV-1):
  * <pre>
- *   idLow   int32   low 32 bits of the id           kind   u8  0 TC, 1 TORNADO, 2 WATERSPOUT, 3 BAND_TORNADO
+ *   idLow   int32   low 32 bits of the id           kind   u8  0 TC, 1 TORNADO, 2 WATERSPOUT, 3 BAND_TORNADO, 4 LANDSPOUT
  *   stage   u8      the object's stage ordinal      x, z   float32 blocks
  *   vx, vz  int8    0.25 m/s                         vmaxQ  u8  0.5 m/s (0 to 127.5); a tornado's current wind
  *   sizeQ   u16     TC: rmw blocks; tornado: rc at 1/16 block
@@ -27,7 +27,7 @@ public record VortexRec(int idLow, int kind, int stage, float x, float z, int vx
     /** Bytes of one vortex record on the wire. */
     public static final int BYTES = 32;
 
-    public static final int KIND_CYCLONE = 0, KIND_TORNADO = 1, KIND_WATERSPOUT = 2, KIND_BAND_TORNADO = 3;
+    public static final int KIND_CYCLONE = 0, KIND_TORNADO = 1, KIND_WATERSPOUT = 2, KIND_BAND_TORNADO = 3, KIND_LANDSPOUT = 4;
     public static final int FLAG_ANTICYCLONIC = 1, FLAG_COMMANDED = 2, FLAG_OVER_WATER = 4, FLAG_TOUCHDOWN = 8;
     public static final int FLAG_MASK = 15;
 
@@ -36,7 +36,7 @@ public record VortexRec(int idLow, int kind, int stage, float x, float z, int vx
             DP_STEP = 0.5, SHAPE_STEP = 0.01, TICK_STEP = 4.0, BASE_STEP = 0.125, EYE_STEP = 8.0, REACH_STEP = 1.0 / 255.0;
 
     public VortexRec {
-        kind = Math.clamp(kind, 0, 3);
+        kind = Math.clamp(kind, 0, KIND_LANDSPOUT);
         stage = Math.clamp(stage, 0, 255);
         vx = Math.clamp(vx, -128, 127);
         vz = Math.clamp(vz, -128, 127);
@@ -143,7 +143,7 @@ public record VortexRec(int idLow, int kind, int stage, float x, float z, int vx
     }
 
     /**
-     * Reads 32 bytes at the buffer's position, big-endian. Throws {@link IllegalArgumentException} for a kind above 3 or a
+     * Reads 32 bytes at the buffer's position, big-endian. Throws {@link IllegalArgumentException} for a kind above 4 or a
      * flag bit above bit 3 (a corrupt record, which the receiver drops with its packet).
      */
     public static VortexRec read(ByteBuffer b) {
@@ -152,7 +152,7 @@ public record VortexRec(int idLow, int kind, int stage, float x, float z, int vx
         int vx = b.get(), vz = b.get(), vmaxQ = b.get() & 0xFF, sizeQ = b.getShort() & 0xFFFF, outerQ = b.getShort() & 0xFFFF;
         int dpQ = b.get() & 0xFF, shapeQ = b.get() & 0xFF, ageQ = b.getShort() & 0xFFFF, lifeQ = b.getShort() & 0xFFFF;
         int baseYQ = b.getShort() & 0xFFFF, eyeQ = b.get() & 0xFF, phaseQ = b.get() & 0xFF, flags = b.get() & 0xFF;
-        if (kind > KIND_BAND_TORNADO) throw new IllegalArgumentException("bad vortex kind " + kind);
+        if (kind > KIND_LANDSPOUT) throw new IllegalArgumentException("bad vortex kind " + kind);
         if ((flags & ~FLAG_MASK) != 0) throw new IllegalArgumentException("unknown vortex flags " + flags);
         return new VortexRec(idLow, kind, stage, x, z, vx, vz, vmaxQ, sizeQ, outerQ, dpQ, shapeQ, ageQ, lifeQ, baseYQ, eyeQ,
                 phaseQ, flags);

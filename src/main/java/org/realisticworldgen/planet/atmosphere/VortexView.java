@@ -18,7 +18,7 @@ package org.realisticworldgen.planet.atmosphere;
 public final class VortexView {
     /** The record's low 32 bits as an unsigned value (the id of the cell views derived from it adds high bits). */
     public long id;
-    /** {@link VortexRec} kind (0 cyclone, 1 tornado, 2 waterspout, 3 band tornado) and stage ordinal. */
+    /** {@link VortexRec} kind (0 cyclone, 1 tornado, 2 waterspout, 3 band tornado, 4 landspout) and stage ordinal. */
     public byte kind, stage;
     /** +1 turns counter-clockwise on the map (cyclonic in the north), -1 clockwise. See {@link VortexRec#anticyclonic}. */
     public byte sense = 1;

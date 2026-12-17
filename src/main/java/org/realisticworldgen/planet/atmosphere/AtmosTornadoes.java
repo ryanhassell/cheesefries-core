@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Tornado, waterspout and band-tornado physics, stepper item 8b: right after the convective cells (SEVERE-VORTICES 1.2,
+ * Tornado, landspout, waterspout and band-tornado physics, stepper item 8b: right after the convective cells (SEVERE-VORTICES 1.2,
  * task SV-3). With {@link VortexParams#ENABLED} off (phase 2) {@link #step} does nothing, so every phase-1 and phase-2
  * output stays bit-identical; the physics itself is {@link #run}, which tests call directly.
  *
@@ -18,6 +18,7 @@ import java.util.Map;
  * supercells; a split child starts with no bits. A tornadic cell touches down when its age fraction reaches
  * {@link #touchdownFraction}; after the first tornado ropes out a second one (probability 0.4, only while {@code a < 0.8}) may
  * follow, at most two per cell. A SHOWER or THUNDER cell over open water draws a waterspout once, at MATURE.
+ * On land a mature shower waits for thunder before drawing a landspout. The two spout types share a latch.
  * Band tornadoes (sub-part 3b) are drawn per step in a landfalling cyclone's right-front quadrant.
  *
  * <p><b>Time.</b> A tornado is born at the end of a step, at a tick that is a multiple of {@link AtmosState#STEP_TICKS}, so
@@ -33,7 +34,7 @@ final class AtmosTornadoes {
 
     /** Draw indices (see {@link #draw}); the cell draws use the cell id, the tornado draws the tornado id. */
     static final int D_TORNADIC = 0, D_TOUCHDOWN = 2, D_SECOND = 3, D_SENSE = 4, D_PEAK = 5, D_LIFE = 6, D_RADIUS = 7,
-            D_SPOUT = 8, D_SPOUT_SENSE = 9, D_BAND = 10, D_BAND_ANGLE = 11, D_BAND_RADIUS = 12, D_ID = 13;
+            D_SPOUT = 8, D_SPOUT_SENSE = 9, D_BAND = 10, D_BAND_ANGLE = 11, D_BAND_RADIUS = 12, D_ID = 13, D_LANDSPOUT = 14;
 
     // ---- numbers of section 1.2 ----
 
@@ -67,12 +68,13 @@ final class AtmosTornadoes {
     /**
      * Meter-only numbers (SV-17, counts only, never read by the physics): the SHADOW law of 3.3 (ramps {@code (shear-6)/10} and
      * {@code (CAPE-500)/1500}, prefactor 0.25), which SV-18 has since installed as the live law (so the shadow and live columns now
-     * agree at the starting prefactor); the
-     * landspout hazard of 3.3 L6; the end of the evaluation window of the hazard ({@code a < 0.75}) and the late-retry mark.
+     * agree at the starting prefactor); the end of the evaluation window of the hazard ({@code a < 0.75}) and the late-retry mark.
      */
     public static final double SHADOW_SHEAR0 = 6.0, SHADOW_SHEAR_SPAN = 10.0, SHADOW_CAPE0 = 500.0, SHADOW_CAPE_SPAN = 1_500.0,
             SHADOW_PREFACTOR = 0.25, HAZARD_WINDOW_END = 0.75, RETRY_LATE_A = 0.85;
-    public static final double P_LS = 0.04;
+    /** Weak, short-lived funnels under low thunderstorms with little shear. */
+    public static final double P_LS = 0.02, LS_V_MAX = 38.0;
+    public static final long LS_LIFE_MIN = 600, LS_LIFE_MAX = 1_800;
 
     /** What happened to a tornadic cell's touchdown, one event per step per path (each refusal counted at its own line). */
     public enum Outcome {
@@ -146,7 +148,7 @@ final class AtmosTornadoes {
         return Math.min(P_TOR_CAP, p);
     }
 
-    /** The landspout hazard of 3.3 L6 (meter only until SV-19): {@code 0.04 s((CAPE-500)/1000) s((12-shear)/6) s((90-zb)/40)}. */
+    /** The landspout hazard of 3.3 L6: {@code P_LS s((CAPE-500)/1000) s((12-shear)/6) s((90-zb)/40)}. */
     static double pLandspout(double zb, double shear, double cape) {
         return P_LS * AtmosMath.smooth((cape - 500.0) / 1_000.0) * AtmosMath.smooth((12.0 - shear) / 6.0)
                 * AtmosMath.smooth((90.0 - zb) / 40.0);
@@ -342,6 +344,12 @@ final class AtmosTornadoes {
                 t.rc = quantiseRc(WS_RC_MIN + (WS_RC_MAX - WS_RC_MIN) * u3);
                 t.sense = draw(seed, D_SPOUT_SENSE, id) < WS_SENSE_PROB ? 1 : -1;
                 t.overWater = true;
+            }
+            case LANDSPOUT -> {
+                t.vPeak = Math.min(LS_V_MAX, peakWind(u, energy(cape, shear)));
+                t.life = Math.round(LS_LIFE_MIN + (LS_LIFE_MAX - LS_LIFE_MIN) * u2);
+                t.rc = quantiseRc(0.5 * coreRadius(t.vPeak, u3));
+                t.sense = 1;
             }
             case BAND_TORNADO -> {
                 t.vPeak = V_MIN + (BAND_V_MAX - V_MIN) * u * u;
@@ -580,9 +588,6 @@ final class AtmosTornadoes {
 
         Report rp = ctx.tornadoReport;
         double zbNow = CloudGeometry.physicalDepth(c.baseY - at.of(env.surfaceY));
-        if (rp.sampling && c.kind == ConvectiveCell.Kind.THUNDER && c.stage == ConvectiveCell.Stage.MATURE && land >= LAND_GATE) {
-            rp.landspouts.add(new LandspoutSample(c.id, pLandspout(zbNow, shear, cape)));
-        }
         if (c.kind == ConvectiveCell.Kind.SUPERCELL) {
             int bitsBefore = c.tornadoBits;
             // L3 (SV-18): the hazard is taken once per atmosphere step on the end-of-step state while the cell is not yet tornadic and
@@ -626,6 +631,18 @@ final class AtmosTornadoes {
             }
         } else if ((c.kind == ConvectiveCell.Kind.SHOWER || c.kind == ConvectiveCell.Kind.THUNDER)
                 && c.stage == ConvectiveCell.Stage.MATURE && (c.tornadoBits & ConvectiveCell.TOR_SPOUT_DRAWN) == 0) {
+            if (land >= LAND_GATE) {
+                rp.spoutLandFail++;
+                // A shower can become thunder later. Only consume its draw when eligible.
+                if (c.kind != ConvectiveCell.Kind.THUNDER) return;
+                c.tornadoBits |= ConvectiveCell.TOR_SPOUT_DRAWN;
+                double chance = pLandspout(zbNow, shear, cape);
+                if (rp.sampling) rp.landspouts.add(new LandspoutSample(c.id, chance));
+                if (draw(ctx.seed, D_LANDSPOUT, c.id) < chance) {
+                    spawn(ctx, cc, c, at, 0, Tornado.Kind.LANDSPOUT, cape, shear, endTick, true, active);
+                }
+                return;
+            }
             c.tornadoBits |= ConvectiveCell.TOR_SPOUT_DRAWN;
             if ((1.0 - land) < WS_OPEN_WATER) {
                 rp.spoutLandFail++;
@@ -650,7 +667,7 @@ final class AtmosTornadoes {
             if (kind == Tornado.Kind.TORNADO) rp.event(c.id, Outcome.AT_CAP, aNow, n, false);
             return false;
         }
-        double[] p = placement(c.x, c.z, c.r, c.vx, c.vz, at.of(ctx.env.north), c.leftMover);
+        double[] p = placement(c.x, c.z, c.r, c.vx, c.vz, at.of(ctx.env.north), kind != Tornado.Kind.LANDSPOUT && c.leftMover);
         p = ctx.env.topo.wrap(p[0], p[1]);
         if (!ctx.env.topo.onMap(p[0], p[1])) {
             if (kind == Tornado.Kind.TORNADO) rp.event(c.id, Outcome.OFFSET_OFF_MAP, aNow, n, false);

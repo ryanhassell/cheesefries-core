@@ -7,7 +7,7 @@ package org.realisticworldgen.planet.atmosphere;
  */
 public final class Tornado {
     /** The kind; the record's kind byte is {@code ordinal + 1} (0 is a cyclone). */
-    public enum Kind { TORNADO, WATERSPOUT, BAND_TORNADO }
+    public enum Kind { TORNADO, WATERSPOUT, BAND_TORNADO, LANDSPOUT }
 
     /** Life-cycle stage, in record order. */
     public enum Stage { FORMING, MATURE, ROPE }
