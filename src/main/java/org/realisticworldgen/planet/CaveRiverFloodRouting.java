@@ -48,9 +48,29 @@ public final class CaveRiverFloodRouting {
                 ||stormEnd!=-1&&stormEnd<stormStart||!Double.isFinite(excessFlow)||excessFlow<0
                 ||initial.storage>reach.capacity())throw new IllegalArgumentException("invalid routing input");double storage=initial.storage,inVolume=0,outVolume=0,exported=0,initialStorage=storage;
         long arrival=addTime(stormStart,reach.lagTicks),departure=stormEnd==-1?Long.MAX_VALUE:addTime(stormEnd,reach.lagTicks),at=fromTick;while(at<toTick){long nextTick=Math.min(toTick,nextLattice(at));if(arrival>at&&arrival<nextTick)nextTick=arrival;if(departure>at&&departure<nextTick)nextTick=departure;long dt=nextTick-at;double middle=at+dt*.5,storm=middle>=arrival&&middle<departure?excessFlow:0;
-            double base=reach.discharge*VOLUME_PER_PROXY_TICK,in=base*(1+storm),incoming=in*dt,available=storage+incoming,qCap=rating(reach,reach.capacity());double leaving,spill;
-            if(available>=reach.capacity()+qCap*dt){storage=reach.capacity();leaving=qCap*dt;spill=available-storage-leaving;}
-            else {double lo=0,hi=Math.min(reach.capacity(),available);for(int i=0;i<48;i++){double mid=(lo+hi)*.5;if(mid+rating(reach,mid)*dt<available)lo=mid;else hi=mid;}storage=(lo+hi)*.5;leaving=available-storage;spill=0;}
+            double base=reach.discharge*VOLUME_PER_PROXY_TICK;
+            double incoming=base*(1+storm)*dt,available=storage+incoming;
+            double leaving,spill;
+            // At baseline the exact solution is zero storage. Bisecting this boundary
+            // otherwise leaves a positive half-step that marks the whole first layer wet.
+            if(available<=base*dt) {
+                storage=0;leaving=available;spill=0;
+            } else {
+                double capacity=reach.capacity(),maximumOut=rating(reach,capacity)*dt;
+                if(available>=capacity+maximumOut) {
+                    storage=capacity;leaving=maximumOut;spill=available-storage-leaving;
+                } else {
+                    double lo=0,hi=Math.min(capacity,available);
+                    for(int i=0;i<48;i++) {
+                        double mid=(lo+hi)*.5;
+                        if(mid+rating(reach,mid)*dt<available)lo=mid;else hi=mid;
+                    }
+                    // If the dry root remains inside the final bracket during drainage,
+                    // pass the unresolved residue through the outlet.
+                    storage=storm==0&&lo==0?0:(lo+hi)*.5;
+                    leaving=available-storage;spill=0;
+                }
+            }
             inVolume+=incoming;outVolume+=leaving;exported+=spill;at=nextTick;}
         double expected=initialStorage+inVolume-outVolume-exported;return new Result(storage,inVolume,outVolume,exported,storage-expected);
     }
