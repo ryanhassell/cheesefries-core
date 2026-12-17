@@ -24,6 +24,7 @@ class OasisConcurrencyTests {
             model.prepareSampler();
             var water = model.oases();
             var ponds = water.oases();
+            // Generation 239 changes the first basin's spill height. Serial levels on Small 847 are 90, 84 and 91.
             assertEquals(3, ponds.size());
             FineErosion.probe = tile -> {
                 if (!firstTile.compareAndSet(true, false)) return;
@@ -43,13 +44,13 @@ class OasisConcurrencyTests {
                 assertEquals(84, distant.get(5, TimeUnit.SECONDS));
                 assertFalse(first.isDone());
                 resume.countDown();
-                assertEquals(88, same.get(5, TimeUnit.SECONDS));
+                assertEquals(90, same.get(5, TimeUnit.SECONDS));
             } finally {
                 resume.countDown();
             }
-            assertEquals(88, first.get(5, TimeUnit.SECONDS));
+            assertEquals(90, first.get(5, TimeUnit.SECONDS));
             assertEquals(91, water.level(ponds.get(2)));
-            assertEquals(88, water.level(ponds.get(0)));
+            assertEquals(90, water.level(ponds.get(0)));
         } finally {
             FineErosion.probe = old;
             if (cache != null) System.setProperty("rwg.tileCache", cache);

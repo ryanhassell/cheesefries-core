@@ -306,7 +306,7 @@ public final class FumaroleIceCaves {
             @Override public int ice(int x,int z) {
                 var v=model.volcanoes;if(v==null||!v.reaches(model.grid.cellAt(x,z))) return 0;
                 var g=v.ground(x,z);if(g==null) return 0;
-                g=v.snowCover(g,x,z,model.column(x,z).temperature());
+                g=v.snowCoverAt(model,g,x,z,model.column(x,z));
                 var cap=g.snow();return cap!=null&&cap.ice()?cap.thickness():0;
             }
         };

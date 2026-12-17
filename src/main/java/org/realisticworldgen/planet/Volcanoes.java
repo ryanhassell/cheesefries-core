@@ -783,8 +783,19 @@ public final class Volcanoes {
     /** Snow is a block deeper every 20 blocks of rise (to 3); ice is two blocks and a block deeper every 25 (to 6). */
     public static final int SNOW_MAX=3,ICE_MIN=2,ICE_MAX=6;
     public static final double SNOW_STEP=20,ICE_STEP=25;
-    /** A snow or ice cap: whether it is ice (a large cone's high cap), how many blocks thick, and the edifice's seed for the patches. */
-    public record Cap(boolean ice,int thickness,long seed) {}
+    /** Thickness counts whole blocks. A seasonal dusting has zero whole blocks. */
+    public record Cap(boolean ice,int thickness,long seed,double rise) {
+        public Cap(boolean ice,int thickness,long seed) {
+            this(ice,thickness,seed,ice?ICE_ABOVE:thickness*SNOW_STEP);
+        }
+        public int layers() {
+            return ice||rise>=SNOW_STEP?0:Math.clamp(1+(int)Math.floor(7*rise/SNOW_STEP),1,7);
+        }
+        /** At a steep break in cover, end the cap with a thin lip on the native rock. */
+        public Cap edge(double drop,boolean neighbourCovered) {
+            return drop>=2&&!neighbourCovered&&thickness>0?new Cap(false,0,seed,Math.nextDown(SNOW_STEP)):this;
+        }
+    }
     /** How far a column stands above the snowline in blocks of rise, with the line ragged by noise: positive means the climate keeps snow
      *  there. {@code temperature} is the model's temperature at the column (it already carries the elevation lapse). */
     public static double riseOverSnowline(long seed,double temperature,double bx,double bz) {
@@ -798,8 +809,8 @@ public final class Volcanoes {
         double patch=.5+.5*Noise.value(e.seed()^0x5C0L,bx/13,.3,bz/13);
         if(patch>Noise.clamp(rise/SNOW_EDGE,0,1)) return null;
         if(rise>=ICE_ABOVE&&e.radius()>ICE_MIN_RADIUS)
-            return new Cap(true,Math.min(ICE_MAX,ICE_MIN+(int)Math.floor((rise-ICE_ABOVE)/ICE_STEP)),e.seed());
-        return new Cap(false,Math.min(SNOW_MAX,1+(int)Math.floor(rise/SNOW_STEP)),e.seed());
+            return new Cap(true,Math.min(ICE_MAX,ICE_MIN+(int)Math.floor((rise-ICE_ABOVE)/ICE_STEP)),e.seed(),rise);
+        return new Cap(false,Math.min(SNOW_MAX,(int)Math.floor(rise/SNOW_STEP)),e.seed(),rise);
     }
     /** The share of a young cone's venting zone (crater and upper rim) that is warm bare ground, in blobs about 23 blocks across, by youth: a
      *  fully active cone is about four fifths bare, a cone just young enough to vent about half. The warm share fades to nothing over the outer
@@ -813,8 +824,9 @@ public final class Volcanoes {
      *  and upper rim have vents at all. */
     boolean nearVent(Edifice e,Place p,int bx,int bz) {
         if(e.youth()<.45||e.kind()==Kind.CINDER||e.kind()==Kind.FIELD||e.kind()==Kind.DOME||e.kind()==Kind.MAAR) return false;
-        // Vents stand only inside the crater and the upper rim (venting); a column of the melt disc may be classed as flank, so only the reach is checked.
-        if(p.t()>e.crater()/e.radius()+FUMAROLE_REACH+3*VENT_MELT/e.radius()) return false;
+        // A caldera wall can protrude past the nominal summit radius. Use the actual orifices
+        // there, even when the neighbouring column belongs to the flank.
+        if(e.kind()!=Kind.CALDERA&&p.t()>e.crater()/e.radius()+FUMAROLE_REACH+3*VENT_MELT/e.radius())return false;
         for(var o:orifices(e,bx-VENT_MELT,bz-VENT_MELT,bx+VENT_MELT,bz+VENT_MELT))
             if(Math.hypot(bx-o.x(),bz-o.z())<=VENT_MELT) return true;
         return false;
@@ -838,6 +850,23 @@ public final class Volcanoes {
         var cap=capFor(e,bx,bz,rise);
         if(cap==null||nearVent(e,p,(int)Math.floor(bx),(int)Math.floor(bz))) return g;
         return g.withCap(cap);
+    }
+    /** Shared by the surface writer and the ice-cave roof check. Look at model columns only.
+     *  Reading a partly built neighbour chunk instead would make the edge depend on generation order. */
+    public Ground snowCoverAt(PlanetModel model,Ground g,int x,int z,PlanetModel.Sample sample) {
+        var covered=snowCover(g,x,z,sample.temperature());
+        if(covered==null||covered.snow()==null||covered.snow().thickness()==0)return covered;
+        var cap=covered.snow();
+        for(int side=0;side<4;side++) {
+            int nx=x+(side==0?-1:side==1?1:0),nz=z+(side==2?-1:side==3?1:0);
+            var next=model.column(nx,nz);
+            double drop=Math.floor(sample.height())-Math.floor(next.height());
+            if(drop<2)continue;
+            var other=snowCover(ground(nx,nz),nx,nz,next.temperature());
+            var edge=cap.edge(drop,other!=null&&other.snow()!=null);
+            if(edge!=cap)return g.withCap(edge);
+        }
+        return covered;
     }
     /** The age under which a lava flow unit is fresh (still warm: it keeps no snow, and shows its fresh skin); {@code VolcanoColumn.FRESH} is this. */
     public static final double FRESH_FLOW=.2;
@@ -1012,8 +1041,9 @@ public final class Volcanoes {
     public List<Orifice> orifices(Edifice e,double minX,double minZ,double maxX,double maxZ) {
         var out=new ArrayList<Orifice>();
         if(e.youth()<.45||e.kind()==Kind.CINDER||e.kind()==Kind.FIELD||e.kind()==Kind.DOME||e.kind()==Kind.MAAR) return out;
-        int x0=(int)Math.floor(minX/FUMAROLE_CELL)-1,x1=(int)Math.floor(maxX/FUMAROLE_CELL)+1;
-        int z0=(int)Math.floor(minZ/FUMAROLE_CELL)-1,z1=(int)Math.floor(maxZ/FUMAROLE_CELL)+1;
+        // vent() keeps each centre between 15% and 85% of its own 13-block lattice cell.
+        int x0=(int)Math.floor(minX/FUMAROLE_CELL),x1=(int)Math.floor(maxX/FUMAROLE_CELL);
+        int z0=(int)Math.floor(minZ/FUMAROLE_CELL),z1=(int)Math.floor(maxZ/FUMAROLE_CELL);
         for(int iz=z0;iz<=z1;iz++) for(int ix=x0;ix<=x1;ix++) {
             double[] vent=vent(e,ix,iz);
             if(vent==null) continue;
@@ -1793,6 +1823,9 @@ public final class Volcanoes {
         /** The least distance from (x, z) to any placed edifice's edge, as a share: below 1 it stands inside {@code gap}
          *  times the two radii of some placed edifice. */
         boolean crowded(double x,double z,double radius,double gap,boolean majorsOnly) {
+            return crowded(x,z,radius,gap,majorsOnly,0);
+        }
+        boolean crowded(double x,double z,double radius,double gap,boolean majorsOnly,int exceptions) {
             int reach=(int)Math.ceil((radius*gap+LARGEST_RADIUS*gap)/bin)+1;
             long bx=(long)Math.floor(x/bin),bz=(long)Math.floor(z/bin);
             for(long dz=-reach;dz<=reach;dz++) for(long dx=-reach;dx<=reach;dx++) {
@@ -1801,7 +1834,8 @@ public final class Volcanoes {
                 for(int i:list) {
                     var o=placed.get(i);
                     if(majorsOnly&&!o.major()) continue;
-                    if(Math.hypot(o.x()-x,o.z()-z)<(o.radius()+radius)*gap) return true;
+                    double distance=Math.hypot(o.x()-x,o.z()-z),limit=(o.radius()+radius)*gap;
+                    if(distance<limit&&(exceptions--<=0||distance<.55*limit)) return true;
                 }
             }
             return false;
@@ -1893,7 +1927,8 @@ public final class Volcanoes {
                 double share=ranges.share(i);
                 if(share<CREST_SHARE+CREST_WANDER*field(0x71L,face,u,v,10*s)) {stats[1]++;continue;}
                 // A segmented arc: where the slab runs flat nothing melts, and the arc falls silent for a stretch.
-                if(field(0x72L,face,u,v,Math.max(14*s,40*cw))<-.18) {stats[2]++;continue;}
+                double scale=Math.max(14*s,40*cw);
+                if(field(0x72L,face,u,v,scale)<-.18||field(0x72FL,face,u,v,scale/3)<-.35) {stats[2]++;continue;}
                 double priority=activity*(share-.5)/.5*(.75+.5*Noise.unit(seed^SALT^i*0x9E3779B97F4A7C15L));
                 if(ocean) {
                     // On the island arc, the islands the potential already raised are the volcanoes: prefer their peaks.
@@ -1905,7 +1940,21 @@ public final class Volcanoes {
                 }
                 long cs=Noise.mix(seed^SALT^i*0xC2B2AE3D27D4EB4FL);
                 double[] block=grid.block(face,grid.x(i)+Noise.unit(cs^1)-.5,grid.z(i)+Noise.unit(cs^2)-.5);
-                candidates.add(new Candidate(i,face,block[0],block[1],priority));
+                // The local across-strike direction follows the signed distance to the overriding plate.
+                double dx=ranges.toArc(grid.index(face,grid.x(i)+1,grid.z(i)))-ranges.toArc(grid.index(face,grid.x(i)-1,grid.z(i)));
+                double dz=ranges.toArc(grid.index(face,grid.x(i),grid.z(i)+1))-ranges.toArc(grid.index(face,grid.x(i),grid.z(i)-1));
+                double norm=Math.hypot(dx,dz);
+                int site=i;
+                if(Double.isFinite(norm)&&norm>0) {
+                    double push=(2*Noise.unit(cs^3)-1)*.35*s/norm;
+                    double x=block[0]+dx*push,z=block[1]+dz*push;
+                    int moved=grid.cellAt(x,z);
+                    if(grid.face(moved)==face&&structuralEdge[moved]==edge&&ranges.share(moved)>=Math.max(.5,
+                            CREST_SHARE+CREST_WANDER*field(0x71L,face,grid.u(moved),grid.v(moved),10*s))) {
+                        block[0]=x;block[1]=z;site=moved;
+                    }
+                }
+                candidates.add(new Candidate(site,face,block[0],block[1],priority));
             }
             candidates.sort(Comparator.comparingDouble(Candidate::priority).reversed().thenComparingInt(Candidate::cell));
             // On a small planet the few arc volcanoes it holds stand further apart, so they spread along its arcs rather than
@@ -1927,7 +1976,18 @@ public final class Volcanoes {
                 if(edifice==null) continue;
                 // Separate cones with lowland between them: spaced by their own size, the spacing itself drifting along the arc.
                 double gap=spread*(ARC_GAP+.45*(.5+.5*field(0x73L,c.face(),grid.u(c.cell()),grid.v(c.cell()),Math.max(8*s,30*cw))));
-                if(crowded(edifice.x(),edifice.z(),edifice.radius(),gap,false)) {stats[7]++;continue;}
+                double h=Noise.unit(edifice.seed()^0x73AL);
+                double localGap=.75+.9*h*h;
+                if(budget==Integer.MAX_VALUE) {
+                    double stretch=field(0x73CL,c.face(),grid.u(c.cell()),grid.v(c.cell()),Math.max(2*s,8*cw));
+                    localGap*=Noise.clamp(1.12+1.25*stretch,.8,1.95);
+                }
+                gap*=localGap;
+                // A land-area budget already caps the number of cones on a small planet.
+                // Without that cap, allow pairs only on faces at least 32 km wide.
+                boolean roomForPairs=budget<Integer.MAX_VALUE||config.side()>=32_768;
+                int close=roomForPairs&&Noise.unit(edifice.seed()^0x73BL)<.25?1:0;
+                if(crowded(edifice.x(),edifice.z(),edifice.radius(),gap,false,close)) {stats[7]++;continue;}
                 if(!inside(c.face(),edifice.x(),edifice.z(),edifice.reach())) {stats[8]++;continue;}
                 stats[9]++;made++;
                 add(edifice);
