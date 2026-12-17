@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 
 public final class Oases {
     /** How far apart two oases stand at least, in metres, capped by the planet. */
@@ -50,8 +51,8 @@ public final class Oases {
     /** Per cell, the oases whose influence reaches it. */
     private final int[][] index;
     /** The pond level per oasis, read off the sampler the first time it is needed: MIN_VALUE until then. One int written
-     *  once, so a thread that reads a level without the lock sees either none or the whole of it. */
-    private final int[] levels;
+     *  once. Concurrent samples may overlap, and the first completed value wins. */
+    private final AtomicIntegerArray levels;
     private final String census;
 
     public static Oases of(PlanetModel model) {return model.oases();}
@@ -124,7 +125,8 @@ public final class Oases {
         }
         oases=List.copyOf(found);
         stage[4]=oases.size();
-        levels=new int[oases.size()];Arrays.fill(levels,Integer.MIN_VALUE);
+        levels=new AtomicIntegerArray(oases.size());
+        for(int i=0;i<levels.length();i++) levels.set(i,Integer.MIN_VALUE);
         var lists=new ArrayList<List<Integer>>(count);
         index=new int[count][];
         var building=new java.util.HashMap<Integer,List<Integer>>();
@@ -195,7 +197,7 @@ public final class Oases {
      *  across the hollow, read off the sampler with this rule left out of it. */
     public int level(Oasis o) {
         int id=o.id();
-        int known=levels[id];
+        int known=levels.get(id);
         if(known!=Integer.MIN_VALUE) return known;
         // A read of the sampler that came back round to this oasis before its level was known -- some rule inside the
         // sampler asking for a column in the pond -- is given the coarse ground's level rather than recursing for ever.
@@ -204,10 +206,11 @@ public final class Oases {
             int cell=grid.index(o.face(),(int)Math.floor((o.x()/half+1)*.5*grid.n),(int)Math.floor((o.z()/half+1)*.5*grid.n));
             return Math.max(config.seaLevel()+2,(int)Math.floor(model.height(cell))-1);
         }
-        synchronized(levels) {
-            if(levels[id]!=Integer.MIN_VALUE) return levels[id];
-            computing.get()[0]=true;
-            try {
+        // Sampling can wait for erosion work queued on the same pool as other
+        // pond readers. Never hold a lock across that wait. Concurrent readers
+        // share the erosion tiles and publish only a complete water level.
+        computing.get()[0]=true;
+        try {
             double low=Double.POSITIVE_INFINITY;
             double cs=Math.cos(o.heading()),sn=Math.sin(o.heading());
             for(int ring=0;ring<=2;ring++) {
@@ -221,10 +224,9 @@ public final class Oases {
                 }
             }
             int level=Math.max(config.seaLevel()+2,(int)Math.floor(low)-1);
-            levels[id]=level;
-            return level;
-            } finally {computing.get()[0]=false;}
-        }
+            int previous=levels.compareAndExchange(id,Integer.MIN_VALUE,level);
+            return previous==Integer.MIN_VALUE?level:previous;
+        } finally {computing.get()[0]=false;}
     }
     private final ThreadLocal<boolean[]> computing=ThreadLocal.withInitial(()->new boolean[1]);
 
