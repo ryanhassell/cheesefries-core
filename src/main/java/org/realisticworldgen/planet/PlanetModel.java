@@ -13,9 +13,9 @@ import org.realisticworldgen.planet.riverform.ValleyFloorOptions;
 
 /** Immutable, bounded global fields. Construct once; safely publish before sampling. */
 public final class PlanetModel {
-    /** 230. The land boulders (LB-1 to LB-6): the chunk stage lays rock bodies, their host rock, ore faces, moss tops and the second-rock column,
-     *  refusing the ground other features own, so a column or a chunk made by 229 holds none of them. Bumped once for the whole landing. */
-    public static final int ALGORITHM_VERSION=237;
+    /** 238. A fallen tree in sable country may have a hollow trunk when Mobs is installed.
+     *  Keep new decoration separate from the solid logs of version 237. */
+    public static final int ALGORITHM_VERSION=238;
     /** R384. Metres under the salar clause's own height bar at which the sampler still asks the pan rule, so a column
      *  the plane would RAISE onto a datum is asked as well as one it would cut. The bar is read on the cells and the
      *  gate here on the column, and a pan's own floor sits below its cells' mean by exactly this sort of margin. */
