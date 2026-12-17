@@ -17,9 +17,10 @@ import java.util.function.LongUnaryOperator;
  * <p><b>Order</b> (part of the determinism contract):
  * <ol start="0">
  *   <li>inputs: {@code StepInput{k, span, sunTick, new perturbations}}; the input state is checked (non-finite cells);</li>
- *   <li>climatology of the step ({@link AtmosColumn.Climate}) at weather tick {@code 100k} and the step's sun tick;</li>
  *   <li>wind and pressure ({@link AtmosWind#diagnose}) from state {@code k}, plus the WIND perturbations' {@code Vpert}
  *       (2.2: added to both {@code V_low} and {@code V_steer} before the single soft limit of 45 m/s);</li>
+ *   <li>initial lift and low cloud for the step's climatology ({@link AtmosColumn.Climate}) at weather tick
+ *       {@code 100k} and the step's sun tick;</li>
  *   <li>advection with the water fixer ({@link AtmosColumn#advect}; {@code A} travels with {@code Ts} and {@code Q});</li>
  *   <li>to 6. lift, sources, condensation, drizzle and the 2.6.1 geometry ({@link AtmosColumn#physics}); the lift
  *       includes the perturbations' {@code Σ_pert w_pert} ({@link Perturbations#liftAt}: the {@code here} rain's
@@ -316,11 +317,7 @@ public final class AtmosphereStepper {
             }
             if (badIn > 0 || nonFiniteObjects(work) > 0) sanitized += AtmosState.sanitize(work, climatology(tick0, sunTick));
 
-            // 1. climatology.
-            AtmosColumn.Climate clim = AtmosColumn.Climate.of(statics, tick0, sunTick, startCloudLow(work, sunTick),
-                    threads);
-
-            // 2. wind and pressure from state k.
+            // 1. wind and pressure from state k.
             // The step's wind arrays are the stepper's own, reused every step (T29p): each is written in full before it
             // is read, and nothing the step returns keeps a reference to one (the frame copies them).
             double[] lx = windLowX, lz = windLowZ, sx = windSteerX, sz = windSteerZ, pp = windPressure;
@@ -330,7 +327,7 @@ public final class AtmosphereStepper {
             double[] wPert = perturbationLift(work, tick0 + span / 2);
             vclim.fill(tick0, vcx, vcz);
 
-            // 2b. cyclones (SV-2, advisor edit 4): the soft-limited base wind is kept apart (the frame stores it), and the
+            // 1b. cyclones (SV-2, advisor edit 4): the soft-limited base wind is kept apart (the frame stores it), and the
             // resolved vortex part is added AFTER the limit for the stepper's own consumers: V_low = soft(V0) + Vg and
             // V_steer = soft(V0) + 0.6 Vg. With no cyclone alive nothing is copied and nothing is added.
             double[] blx = lx, blz = lz, bsx = sx, bsz = sz;
@@ -352,6 +349,13 @@ public final class AtmosphereStepper {
                 bsz = baseSteerZ;
                 AtmosTropical.addWind(work, statics, topo, lx, lz, sx, sz);
             }
+
+            // 2. The boundary climate is needed before advection. Use the same winds and lift law as the columns,
+            // then let physics recalculate lift from the advected temperature gradients in step 4.
+            double[] initialLift = new double[n];
+            AtmosColumn.lift(work, statics, lx, lz, wPert, initialLift, null, null, null, vcx, vcz);
+            AtmosColumn.Climate clim = AtmosColumn.Climate.of(statics, tick0, sunTick,
+                    startCloudLow(work, sunTick, initialLift), threads);
 
             bud.begin(WaterBudget.store(work, area));
             bud.beginSoil(WaterBudget.soilStore(work, statics, area));
@@ -499,12 +503,10 @@ public final class AtmosphereStepper {
     // ---- pieces of the step ------------------------------------------------------------------------------------------
 
     /**
-     * The low cloud at the start of the step, {@code cloudLow_prev} of 2.1, diagnosed from state {@code k} alone: the
-     * cloud types of 2.6 for the column's cloud water, humidity and buoyancy with no lift (a state carries no lift; with
-     * {@code w = 0} all its cloud water counts as layered cloud) and the step's daylight. A function of the state, so a
-     * copied or reloaded state damps the diurnal cycle exactly as the original.
+     * Low cloud at the start of the step (2.1). Rising air puts part of the water into mid-level cloud (2.6).
+     * Diagnose lift from the input state each step so reloads and copies need no previous frame.
      */
-    float[] startCloudLow(AtmosState s, long sunTick) {
+    float[] startCloudLow(AtmosState s, long sunTick, double[] initialLift) {
         int n = s.count();
         boolean daylight = AtmosClimatology.daylight(sunTick);
         float[] out = new float[n];
@@ -517,7 +519,7 @@ public final class AtmosphereStepper {
                 double rh1 = AtmosMath.clamp(rh, 0, 1);
                 double bu = (ts - ta) - AtmosColumn.BU_OFFSET + AtmosColumn.BU_RH_GAIN * (rh1 - AtmosColumn.BU_RH_REF);
                 double lcl = CloudGeometry.lclBlocks(ts, rh1);
-                AtmosMicrophysics.cloudTypes(s.c[i], rh1, bu, 0.0, s.h[i], daylight, statics.landFrac(i), 0.0,
+                AtmosMicrophysics.cloudTypes(s.c[i], rh1, bu, initialLift[i], s.h[i], daylight, statics.landFrac(i), 0.0,
                         !daylight, false, 0.0, lcl, t);
                 out[i] = (float) t.cloudLow();
             }

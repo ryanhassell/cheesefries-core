@@ -1764,6 +1764,7 @@ public final class AtmosColumn {
      * whole {@code V_low} (the frontal diagnostic of 2.7). A non-finite {@code Vclim} entry reads as zero and is counted.
      * The soft limit of {@code V_low} (2.2) is applied to the sum, so {@code V_low − Vclim} also holds the limit's small
      * trim of {@code Vclim} where the wind is strong; that trim is left in.
+     * The pre-advection climate pass needs only outW and omits the divergence and gradient outputs.
      */
     static int lift(AtmosState state, AtmosStatics statics, double[] lowX, double[] lowZ, double[] wPert,
                     double[] outW, double[] outDiv, double[] outGradTs, double[] outLs, double[] climX,
@@ -1816,8 +1817,8 @@ public final class AtmosColumn {
             int zm = topo.cellOrMinusOne(x, z - 1), zp = topo.cellOrMinusOne(x, z + 1);
             double div = slope(ux, i, xm, xp, step) + slope(uz, i, zm, zp, step);
             double gx = slope(ts, i, xm, xp, step), gz = slope(ts, i, zm, zp, step);
-            outDiv[i] = div;
-            outGradTs[i] = StrictMath.hypot(gx, gz);
+            if (outDiv != null) outDiv[i] = div;
+            if (outGradTs != null) outGradTs[i] = StrictMath.hypot(gx, gz);
             double oro = ux[i] * finiteOr0(statics.gradSx(i)) + uz[i] * finiteOr0(statics.gradSz(i));
             double front = FRONTAL_LIFT * Math.abs(ux[i] * gx + uz[i] * gz) * scale;
             double divK = hasClim ? slope(kx, i, xm, xp, step) + slope(kz, i, zm, zp, step) : div;
