@@ -1,0 +1,102 @@
+package org.realisticworldgen.atlas;
+
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.*;
+import java.util.function.Consumer;
+import java.util.zip.CRC32;
+
+/** Append-only record of every explored-chunk observation, independent of the quadtree tiles.
+ *
+ *  The tiles are the fast read path; this is what makes them rebuildable. Each record is framed by its length
+ *  and its own CRC, so a crash that tears the last write loses that one record rather than poisoning the file,
+ *  and a replay stops at the first frame that does not verify. Records are flushed before the tiles that
+ *  contain them, so a tile can never hold an observation the journal lacks. It only ever stores samples the
+ *  server measured in visited chunks: replaying it cannot reveal anything a player did not explore. */
+public final class AtlasJournal {
+    public static final int MAGIC=0x52574A4C, FORMAT=1, HEADER_BYTES=12, MAX_RECORD=1024;
+    public record Replay(long records,long validBytes,long totalBytes,boolean headerValid) {
+        public boolean torn() {return validBytes<totalBytes;}
+    }
+    private final Path file;
+    private final int sideChunks;
+    private final ByteArrayOutputStream pending=new ByteArrayOutputStream();
+    private int pendingRecords;
+    public AtlasJournal(Path file,int sideChunks) {this.file=file;this.sideChunks=sideChunks;}
+    public Path file() {return file;}
+    public boolean exists() throws IOException {return Files.exists(file)&&Files.size(file)>=HEADER_BYTES;}
+    public long size() throws IOException {return Files.exists(file)?Files.size(file):0;}
+    public int pendingRecords() {return pendingRecords;}
+    public void append(AtlasSample sample) throws IOException {
+        byte[] payload=encode(sample);var out=new DataOutputStream(pending);
+        out.writeInt(payload.length);out.write(payload);out.writeInt(crc(payload));pendingRecords++;
+    }
+    /** Writes buffered records. A missing or foreign header starts a fresh journal after preserving the old file. */
+    public void flush(Consumer<String> warning) throws IOException {
+        if(pendingRecords==0) return;
+        Files.createDirectories(file.getParent());
+        if(Files.exists(file)&&!headerMatches()) {
+            Path quarantine=file.resolveSibling(file.getFileName()+".corrupt-"+java.util.UUID.randomUUID());
+            Files.move(file,quarantine);warning.accept("Preserved unreadable atlas journal as "+quarantine+"; a new journal was started.");
+        }
+        try(var channel=FileChannel.open(file,StandardOpenOption.CREATE,StandardOpenOption.WRITE,StandardOpenOption.APPEND)) {
+            if(channel.size()==0) write(channel,header());
+            write(channel,pending.toByteArray());channel.force(false);
+        }
+        pending.reset();pendingRecords=0;
+    }
+    /** Replays verified records in write order and truncates a torn tail so later appends stay readable. */
+    public Replay replay(Consumer<AtlasSample> sink,Consumer<String> warning) throws IOException {
+        if(!Files.exists(file)) return new Replay(0,0,0,false);
+        long total=Files.size(file);
+        if(!headerMatches()) {warning.accept("Atlas journal "+file+" has an unreadable header; its records were not replayed.");return new Replay(0,0,total,false);}
+        long valid=HEADER_BYTES,records=0;
+        try(var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
+            in.skipNBytes(HEADER_BYTES);
+            while(valid+8<=total) {
+                int length=in.readInt();
+                if(length<1||length>MAX_RECORD||valid+8+length>total) break;
+                byte[] payload=in.readNBytes(length);int stored=in.readInt();
+                if(payload.length!=length||stored!=crc(payload)) break;
+                AtlasSample sample;
+                try(var record=new DataInputStream(new ByteArrayInputStream(payload))) {sample=AtlasSample.read(record);if(record.available()!=0) break;}
+                catch(IOException e) {break;}
+                sink.accept(sample);records++;valid+=8+length;
+            }
+        } catch(EOFException ignored) {}
+        if(valid<total) {
+            try(var channel=FileChannel.open(file,StandardOpenOption.WRITE)) {channel.truncate(valid);channel.force(false);}
+            warning.accept("Atlas journal "+file+" ended in "+(total-valid)+" unreadable bytes after "+records+" records; the torn tail was truncated.");
+        }
+        return new Replay(records,valid,total,true);
+    }
+    /** Atomically replaces the journal with exactly the given samples: compaction, or seeding a store that predates it. */
+    public long rewrite(Iterable<AtlasSample> samples) throws IOException {
+        Files.createDirectories(file.getParent());
+        Path temporary=file.resolveSibling(file.getFileName()+".tmp");long records=0;
+        try(var channel=FileChannel.open(temporary,StandardOpenOption.CREATE,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE)) {
+            write(channel,header());var block=new ByteArrayOutputStream();var out=new DataOutputStream(block);
+            for(var sample:samples) {
+                byte[] payload=encode(sample);out.writeInt(payload.length);out.write(payload);out.writeInt(crc(payload));records++;
+                if(block.size()>65536) {write(channel,block.toByteArray());block.reset();}
+            }
+            write(channel,block.toByteArray());channel.force(true);
+        }
+        try {Files.move(temporary,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
+        catch(AtomicMoveNotSupportedException e) {Files.move(temporary,file,StandardCopyOption.REPLACE_EXISTING);}
+        pending.reset();pendingRecords=0;return records;
+    }
+    private boolean headerMatches() throws IOException {
+        if(Files.size(file)<HEADER_BYTES) return false;
+        try(var in=new DataInputStream(Files.newInputStream(file))) {return in.readInt()==MAGIC&&in.readInt()==FORMAT&&in.readInt()==sideChunks;}
+    }
+    private byte[] header() {return ByteBuffer.allocate(HEADER_BYTES).putInt(MAGIC).putInt(FORMAT).putInt(sideChunks).array();}
+    private static byte[] encode(AtlasSample sample) throws IOException {
+        var bytes=new ByteArrayOutputStream(96);sample.write(new DataOutputStream(bytes));return bytes.toByteArray();
+    }
+    private static int crc(byte[] payload) {var crc=new CRC32();crc.update(payload);return (int)crc.getValue();}
+    private static void write(FileChannel channel,byte[] bytes) throws IOException {
+        var buffer=ByteBuffer.wrap(bytes);while(buffer.hasRemaining()) channel.write(buffer);
+    }
+}

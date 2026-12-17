@@ -1,0 +1,1021 @@
+package org.realisticworldgen.planet.atmosphere;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * The pure core of the live atmosphere as a client (and, in P2-8, the server) sees it (phase-2 plan P2-3, section 1
+ * options A to C): a store of at most {@link #MAX_FRAMES} held frames, a weather clock, the choice of the bracketing pair,
+ * extrapolation for a late frame, the jump hold, and the soft correction. No Minecraft imports; one thread owns an instance
+ * (the client tick thread publishes one immutable {@link AtmosphereNow} per tick for everyone else).
+ *
+ * <h2>Clock</h2>
+ * {@code wt = anchor weather tick + (game time - anchor game time)}, estimated by {@link #advance}. The rate field of the
+ * packet is ignored (v1 sends 1). An error up to {@link #REANCHOR_TICKS} is slewed away at a rate of 0.5 to 1.5 weather
+ * ticks per game tick (never backwards, about {@link #SLEW_TICKS} ticks time constant); a larger error re-anchors.
+ *
+ * <h2>Pair, extrapolation, hold</h2>
+ * The pair is the two held frames with {@code t_a <= wt < t_b}; before the oldest it is the oldest pair at {@code alpha 0};
+ * past the newest it is the newest pair with the grid gather advected upwind by the lateness and the cells dead-reckoning,
+ * both for at most {@link WeatherSampler#DEAD_RECKON_TICKS} (1,200). Only a lateness beyond that, or a re-anchor, holds:
+ * the view stands still (field, storms and {@link #steeringAt} all read 0 motion) at newest + 1,200 until any frame newer
+ * than the held one arrives (after the re-anchor, for a re-anchor); what was shown then fades out over a blend as a layer
+ * (cells, cover and rain glide), {@link #BLEND_TICKS} ticks of the scalar blend run, and {@link #generation()} is bumped.
+ *
+ * <h2>Correction</h2>
+ * Every discontinuity of the inputs (a frame that changes the pair or the extrapolation, a point packet, the start of a hold)
+ * adds {@code old - new} to a per-scalar offset that decays with the time constant {@link #TAU}; the displayed scalar is the
+ * truth plus the offset, so the player never sees the step. Surface values of the point packet are full strength within
+ * {@link #SURFACE_FULL} blocks of where they were sampled and neutral from {@link #SURFACE_NEUTRAL}.
+ *
+ * <p>The offset decays by at most half of the scalar's per-tick bound ({@link #STEP_BOUND}) per tick. The values read through
+ * {@code sampleAt} and the storm cells do not use the offset: a frame that changes the pair freezes the replaced pair at that
+ * tick (with the lateness it had) and shows {@code new(t) + (1 - u) * D}, {@code D = old - new} at the change and {@code u} a
+ * linear ramp over {@code R = clamp(max |D_f| / bound_f, 40, 200)} ticks, chosen once per change. The old pair's slope is never
+ * carried forward; a late pair is held at its frame's end plus the sampler's own upwind extrapolation.
+ *
+ * <p>The sampler is deterministic: the same frames, clock and probes give the same output on every machine.
+ */
+public final class AtmosphereTimeline {
+    /** Frames held at once, by step. */
+    public static final int MAX_FRAMES = 4;
+    /** Clock error above which the clock re-anchors, weather ticks. */
+    public static final long REANCHOR_TICKS = 600;
+    /** A jump in lateness (a re-anchor-sized gap); a lateness hold needs {@link WeatherSampler#DEAD_RECKON_TICKS}, not this. */
+    public static final long JUMP_TICKS = 200;
+    /** Length of the one blend after a hold ends. */
+    public static final long BLEND_TICKS = 100;
+    /** Precipitation and darkness ramp in over this many ticks after the first frame. */
+    public static final long INTRO_TICKS = 200;
+    /** Precipitation fades out over this many stale ticks. */
+    public static final long STALE_FADE_TICKS = 1_200;
+    /** Time constant of the correction, ticks. */
+    public static final double TAU = 20;
+    public static final double SLEW_MIN = 0.5, SLEW_MAX = 1.5, SLEW_TICKS = 100;
+    /** The surface values fade from full to neutral between these distances (blocks) from the point packet's position. */
+    public static final double SURFACE_FULL = 128, SURFACE_NEUTRAL = 256;
+    /** Cells and flashes are listed within this many blocks of the camera (26 km). */
+    public static final double CELL_RADIUS = 26_000;
+    /** The wind is capped at this speed, m/s (2.25 blocks per tick). */
+    public static final double MAX_WIND_MS = 45;
+    /** Shortest and longest cross-fade from the replaced pair to the new one (ticks): the length is chosen once per change. */
+    public static final double VIEW_BLEND_TICKS = 40, VIEW_BLEND_MAX_TICKS = 200;
+    /**
+     * The per-tick step each player scalar is held to (the smoothness contract, design 2), by index of {@link AtmosphereNow.Player}
+     * (wind in blocks per tick: 0.1 m/s). The correction offset never decays faster than half of it.
+     */
+    static final double[] STEP_BOUND = {0.004, 0.004, 0.02, 0.005, 0.005, 0.0015, 0.0015, 0.0015, 0.0015, 0.0015, 0.004, 0.004, 0.0015,
+            0.0015, 0.004, 0.004, 0.004};
+    /** The bounds the cross-fade length is chosen against: rain, wind (m/s), a cloud cover, air temperature (C), a cell (blocks). */
+    static final double RAIN_BOUND = 0.004, WIND_BOUND = 0.1, CLOUD_BOUND = 0.0015, AIR_BOUND = 0.0025, CELL_BOUND = 1.3;
+    /**
+     * Layers from one burst of frames telescope (D1 + D2 + D3 = old minus new), so dropping the oldest while it still carries a
+     * share would step the view: the cap is high, and layers leave only by the {@code base < 1e-3} prune or the fade-length clear.
+     * Each layer costs two sampler reads per sample.
+     */
+    private static final int MAX_LAYERS = 8;
+    /** Length of the eased fade from the old surface values to a new point packet's. */
+    public static final double SURFACE_BLEND_TICKS = 40;
+    private static final int MAX_RETAINED = 4;
+    /** Frames more than this many ticks older than the newest are dropped (an old clock's frames after a jump). */
+    private static final long PRUNE_TICKS = 4L * AtmosState.STEP_TICKS;
+
+    /** A point the scalars are sampled at: block position and the caller's ground height there (NaN: the frame's mean). */
+    public record Probe(double x, double y, double z, double groundY) {}
+
+    /** The held pair and the position between the two frames ({@code alpha > 1} cannot happen: extrapolation is reported apart). */
+    public record Pair(WeatherFrame a, WeatherFrame b, double alpha) {}
+
+    /**
+     * The far window between the pair's frames, advected by the near window's mean wind: the value at block {@code P}
+     * is {@code (1 - alpha)·A(P - shiftA) + alpha·B(P - shiftB)}, shifts in blocks; either window may be null (none held).
+     */
+    public record FarView(FarWindow a, FarWindow b, double alpha, double shiftAX, double shiftAZ, double shiftBX,
+                          double shiftBZ) {}
+
+    private static final class Held {
+        final WeatherFrame frame;
+        final FarWindow far;
+        /** Mean wind of the near window, m/s. */
+        final double windX, windZ;
+        final long arrival;
+
+        Held(WeatherFrame frame, FarWindow far, long arrival) {
+            this.frame = frame;
+            this.far = far;
+            this.arrival = arrival;
+            double sx = 0, sz = 0;
+            int n = Math.max(1, frame.cellCount());
+            if (frame.grid.length >= frame.cellCount() * WeatherFrame.CELL_BYTES) {
+                for (int i = 0; i < frame.cellCount(); i++) {
+                    sx += frame.grid[i * WeatherFrame.CELL_BYTES + 6] * FrameQuantizer.WIND_STEP;
+                    sz += frame.grid[i * WeatherFrame.CELL_BYTES + 7] * FrameQuantizer.WIND_STEP;
+                }
+            }
+            this.windX = sx / n;
+            this.windZ = sz / n;
+        }
+    }
+
+    /** The chosen pair, the tick to sample at and the extrapolation. */
+    private static final class Sel {
+        WeatherFrame a, b;
+        double tick, extrap;
+        boolean hold;
+    }
+
+    /** The surface of the last point packet, faded to neutral with distance from where it was sampled. */
+    private static final class FadeSurface implements WeatherSampler.Surface {
+        final double px, pz, windFactor, moisture, water, sky, waterNeutral;
+
+        FadeSurface(WindowCodec.Point p, double waterNeutral) {
+            px = p.blockX();
+            pz = p.blockZ();
+            windFactor = p.windFactor();
+            moisture = p.groundMoisture();
+            water = p.nearbyWater();
+            sky = p.skyView();
+            this.waterNeutral = waterNeutral;
+        }
+
+        double weight(double x, double z) {
+            double d = StrictMath.hypot(x - px, z - pz);
+            return AtmosMath.clamp((SURFACE_NEUTRAL - d) / (SURFACE_NEUTRAL - SURFACE_FULL), 0, 1);
+        }
+
+        @Override
+        public double windFactor(double x, double z, double headingRad, double groundY) {
+            return 1 + weight(x, z) * (windFactor - 1);
+        }
+
+        @Override
+        public double groundMoisture(double x, double z) {
+            return 0.5 + weight(x, z) * (moisture - 0.5);
+        }
+
+        @Override
+        public double nearbyWater(double x, double z) {
+            return waterNeutral + weight(x, z) * (water - waterNeutral);
+        }
+
+        @Override
+        public double skyView(double x, double z) {
+            return 1 + weight(x, z) * (sky - 1);
+        }
+    }
+
+    /**
+     * A pair a frame has just replaced, frozen at the change: the old pair read at weather tick {@code tick} with the lateness
+     * {@code fext} it had then, and the new pair read at the same tick. Shown: the pair of the moment plus
+     * {@code (1 - u) * base * (F - N)}, so the old pair's own slope is never carried forward and a frozen pair does not drift.
+     */
+    private static final class Layer {
+        final WeatherFrame fa, fb, na, nb;
+        final double tick, ftick, fext, next;
+        double base = 1;
+
+        Layer(WeatherFrame fa, WeatherFrame fb, double fext, WeatherFrame na, WeatherFrame nb, double next, double tick) {
+            this(fa, fb, tick, fext, na, nb, next, tick);
+        }
+
+        /** The old selection is read at {@code ftick}, the new one at {@code tick} (they differ when a hold ends). */
+        Layer(WeatherFrame fa, WeatherFrame fb, double ftick, double fext, WeatherFrame na, WeatherFrame nb, double next, double tick) {
+            this.ftick = ftick;
+            this.fa = fa;
+            this.fb = fb;
+            this.fext = fext;
+            this.na = na;
+            this.nb = nb;
+            this.next = next;
+            this.tick = tick;
+        }
+    }
+
+    /** The surface fading from the previous point packet's values to the newest one's (null on either side is neutral). */
+    private final class BlendSurface implements WeatherSampler.Surface {
+        WeatherSampler.Surface from;
+        final FadeSurface to;
+        final double start, waterNeutral;
+
+        BlendSurface(WeatherSampler.Surface from, FadeSurface to, double start, double waterNeutral) {
+            this.from = from;
+            this.to = to;
+            this.start = start;
+            this.waterNeutral = waterNeutral;
+        }
+
+        double w() {
+            double t = AtmosMath.clamp((lastGame - start) / SURFACE_BLEND_TICKS, 0, 1);
+            return t * t * (3 - 2 * t);
+        }
+
+        /** Drops a finished blend underneath this one. */
+        void settle() {
+            if (from instanceof BlendSurface b) {
+                b.settle();
+                if (b.w() >= 1) from = b.to;
+            }
+        }
+
+        @Override
+        public double windFactor(double x, double z, double headingRad, double groundY) {
+            double w = w();
+            return (1 - w) * (from == null ? 1 : from.windFactor(x, z, headingRad, groundY))
+                    + w * (to == null ? 1 : to.windFactor(x, z, headingRad, groundY));
+        }
+
+        @Override
+        public double groundMoisture(double x, double z) {
+            double w = w();
+            return (1 - w) * (from == null ? 0.5 : from.groundMoisture(x, z)) + w * (to == null ? 0.5 : to.groundMoisture(x, z));
+        }
+
+        @Override
+        public double nearbyWater(double x, double z) {
+            double w = w();
+            return (1 - w) * (from == null ? waterNeutral : from.nearbyWater(x, z))
+                    + w * (to == null ? waterNeutral : to.nearbyWater(x, z));
+        }
+
+        @Override
+        public double skyView(double x, double z) {
+            double w = w();
+            return (1 - w) * (from == null ? 1 : from.skyView(x, z)) + w * (to == null ? 1 : to.skyView(x, z));
+        }
+    }
+
+    private static final int N = AtmosphereNow.Player.SIZE;
+
+    private final ArrayList<Held> held = new ArrayList<>();
+    private long arrivalCounter;
+    private long generation;
+
+    // clock
+    private boolean anchored, clockInit;
+    private long anchorGame, anchorWT;
+    private double est, lastGame, lastRate = 1;
+    private boolean reanchorHold;
+    private long reanchorMark;
+    private boolean holding;
+    /** The selection frozen at hold entry and shown until the one exit blend (frames that arrive meanwhile are only stored). */
+    private final Sel heldSel = new Sel();
+    private Held heldHa, heldHb;
+    private boolean heldValid;
+    private double blendStartGame = Double.NEGATIVE_INFINITY;
+    private double introStartGame = Double.NaN;
+    private long lastFlashTick = Long.MIN_VALUE;
+
+    // point packet
+    private WeatherSampler.Surface surface;
+    private final ArrayList<Layer> layers = new ArrayList<>();
+    /** Start (game time) and length of the fade of the layers, and the largest cell displacement they hold at its start. */
+    private double fadeStart, fadeLen = VIEW_BLEND_TICKS, fadeCellD;
+    private final Sel selF = new Sel(), selN = new Sel();
+    private final WeatherSample mixF = new WeatherSample(), mixN = new WeatherSample(), probe0 = new WeatherSample(),
+            probe1 = new WeatherSample();
+    private final List<CellView> cellsF = new ArrayList<>(), cellsN = new ArrayList<>(), cellsP = new ArrayList<>();
+    private int pointStale;
+    private double pointGame;
+
+    // display state
+    private Probe camProbe, feetProbe;
+    private final float[] offCam = new float[N], offFeet = new float[N];
+    private final float[] shownCam = new float[N], shownFeet = new float[N];
+    private final float[] fromCam = new float[N], fromFeet = new float[N];
+    private boolean shownValid;
+    private AtmosphereNow now = AtmosphereNow.EMPTY;
+
+    private final Sel sel = new Sel(), sel2 = new Sel();
+    private final WeatherSample tmp = new WeatherSample();
+    private final float[] vecA = new float[N], vecB = new float[N], vecC = new float[N], vecD = new float[N];
+    private final List<CellView> cellBuf = new ArrayList<>();
+    private final List<FlashEvent> flashBuf = new ArrayList<>();
+
+    // ============================================================================================ inputs
+
+    /** True once a frame and a clock anchor are held. */
+    public boolean ready() {
+        return anchored && !held.isEmpty();
+    }
+
+    /** The source id of the held frames, 0 before the first. */
+    public long sourceId() {
+        return held.isEmpty() ? 0 : held.get(held.size() - 1).frame.sourceId;
+    }
+
+    /** Bumped on forget, on a new source and on every jump (a hold that ends). */
+    public long generation() {
+        return generation;
+    }
+
+    /** The newest {@link AtmosphereNow}. */
+    public AtmosphereNow now() {
+        return now;
+    }
+
+    /** Drops every frame, the clock, the surface and the display state; the generation moves on. */
+    public void forget() {
+        held.clear();
+        anchored = clockInit = reanchorHold = holding = shownValid = heldValid = false;
+        heldHa = heldHb = null;
+        surface = null;
+        layers.clear();
+        pointStale = 0;
+        blendStartGame = Double.NEGATIVE_INFINITY;
+        introStartGame = Double.NaN;
+        lastFlashTick = Long.MIN_VALUE;
+        camProbe = feetProbe = null;
+        java.util.Arrays.fill(offCam, 0);
+        java.util.Arrays.fill(offFeet, 0);
+        generation++;
+        now = AtmosphereNow.EMPTY;
+    }
+
+    /** A decoded window packet: a new source clears the view first, then the clock anchor and the frames are taken. */
+    public void offerWindow(long gameTime, WindowCodec.Window w) {
+        if (!held.isEmpty() && held.get(held.size() - 1).frame.sourceId != w.near().sourceId()) forget();
+        offerClock(w.clock());
+        offerFrame(gameTime, w.near(), w.far());
+    }
+
+    /** A decoded point packet: the clock anchor, the surface values and the stale age. A foreign source is dropped. */
+    public void offerPoint(long gameTime, WindowCodec.Point p) {
+        if (!held.isEmpty() && (int) held.get(held.size() - 1).frame.sourceId != p.sourceIdLow()) return;
+        offerClock(p.clock());
+        double waterNeutral = waterNeutral();
+        FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral) : null;
+        int stale = p.staleTicks();
+        correcting(() -> {
+            // the first surface is taken at once (the intro ramp covers it); later ones fade in
+            surface = surface == null ? next : new BlendSurface(surface, next, gameTime, waterNeutral);
+            pointStale = stale;
+            pointGame = gameTime;
+        });
+    }
+
+    /** Sets the clock anchor: the server's game time paired with the weather tick it maps to. */
+    public void offerClock(WindowCodec.Clock c) {
+        anchored = true;
+        anchorGame = c.serverGameTime();
+        anchorWT = c.targetWeatherTick();
+    }
+
+    /**
+     * Takes a frame (and its far window, which may be null). Keyed by step, replacing an equal step; at most
+     * {@link #MAX_FRAMES} are held (the lowest step goes); frames far older than the newest are dropped. A frame that changes
+     * the pair at the current weather tick adds the difference to the correction offsets.
+     */
+    public void offerFrame(long gameTime, WeatherFrame frame, FarWindow far) {
+        if (frame == null) return;
+        if (!held.isEmpty() && held.get(held.size() - 1).frame.sourceId != frame.sourceId) forget();
+        boolean first = held.isEmpty();
+        correcting(() -> insert(frame, far));
+        if (first && !held.isEmpty()) introStartGame = gameTime;
+    }
+
+    private void insert(WeatherFrame frame, FarWindow far) {
+        Held h = new Held(frame, far, ++arrivalCounter);
+        int at = 0;
+        boolean replaced = false;
+        for (; at < held.size(); at++) {
+            long s = held.get(at).frame.step;
+            if (s == frame.step) {
+                held.set(at, h);
+                replaced = true;
+                break;
+            }
+            if (s > frame.step) break;
+        }
+        if (!replaced) {
+            if (held.size() >= MAX_FRAMES && at == 0) return;
+            held.add(at, h);
+        }
+        while (held.size() > MAX_FRAMES) held.remove(0);
+        long newest = held.get(held.size() - 1).frame.tick;
+        while (held.size() > 1 && held.get(0).frame.tick < newest - PRUNE_TICKS) held.remove(0);
+    }
+
+    // ============================================================================================ the clock and the tick
+
+    /**
+     * One game tick: moves the clock, decides hold or blend, picks the pair and builds the {@link AtmosphereNow}.
+     * {@code camera} and {@code feet} are the two probes; null probes keep the previous ones.
+     */
+    public AtmosphereNow advance(long gameTime, Probe camera, Probe feet) {
+        if (camera != null) camProbe = camera;
+        if (feetProbe == null || feet != null) feetProbe = feet != null ? feet : camProbe;
+        double g = gameTime;
+        if (!ready() || camProbe == null) {
+            lastGame = g;
+            now = AtmosphereNow.EMPTY;
+            return now;
+        }
+        double dg = clockInit ? Math.max(0, g - lastGame) : 0;
+        double target = anchorWT + (g - anchorGame);
+        double preReanchor = Double.NaN;
+        if (!clockInit) {
+            est = target;
+            clockInit = true;
+            lastRate = 1;
+            lastFlashTick = (long) Math.floor(est);
+        } else {
+            double err = target - (est + dg);
+            if (Math.abs(err) > REANCHOR_TICKS) {
+                preReanchor = est + dg * lastRate;
+                est = target;
+                lastRate = 1;
+                reanchorHold = true;
+                reanchorMark = arrivalCounter;
+            } else {
+                lastRate = AtmosMath.clamp(1 + err / SLEW_TICKS, SLEW_MIN, SLEW_MAX);
+                est += dg * lastRate;
+            }
+        }
+        lastGame = g;
+        double wt = est;
+        double decay = StrictMath.exp(-dg / TAU);
+        for (int i = 0; i < N; i++) {
+            offCam[i] = decayed(i, offCam[i], decay);
+            offFeet[i] = decayed(i, offFeet[i], decay);
+        }
+
+        if (surface instanceof BlendSurface bs) {
+            bs.settle();
+            if (bs.w() >= 1) surface = bs.to;
+        }
+        if (!layers.isEmpty() && g - fadeStart >= fadeLen) layers.clear();
+        Held newest = held.get(held.size() - 1);
+        boolean late = wt - newest.frame.tick > WeatherSampler.DEAD_RECKON_TICKS;
+        Sel exitFrom = null;
+        if (holding && newest.frame.tick > heldSel.b.tick && (!reanchorHold || newest.arrival > reanchorMark)) {
+            // a frame newer than the held one ends the hold; what was shown fades out as a layer (below), never a step
+            exitFrom = new Sel();
+            exitFrom.a = heldSel.a;
+            exitFrom.b = heldSel.b;
+            exitFrom.tick = heldSel.tick;
+            exitFrom.extrap = heldSel.extrap;
+            holding = false;
+            heldValid = false;
+            heldHa = heldHb = null;
+            reanchorHold = false;
+            blendStartGame = g;
+            System.arraycopy(shownCam, 0, fromCam, 0, N);
+            System.arraycopy(shownFeet, 0, fromFeet, 0, N);
+            java.util.Arrays.fill(offCam, 0);
+            java.util.Arrays.fill(offFeet, 0);
+            generation++;
+            lastFlashTick = (long) Math.floor(wt);
+        }
+        if (!holding && (reanchorHold || late)) {
+            holding = true;
+            if (exitFrom == null) layers.clear();
+            blendStartGame = Double.NEGATIVE_INFINITY;
+            heldValid = false;
+            if (shownValid) {
+                // freeze what was shown on the previous tick: a lateness hold sits at newest + DEAD_RECKON_TICKS (the most
+                // extrapolation there is), a re-anchor hold at the pre-re-anchor estimate clamped to the same bound
+                double at = newest.frame.tick + WeatherSampler.DEAD_RECKON_TICKS;
+                if (!Double.isNaN(preReanchor)) at = Math.min(at, preReanchor);
+                select(at, false, heldSel);
+            } else {
+                select(wt, true, heldSel);
+            }
+            heldSel.hold = true;
+            heldHa = find(heldSel.a);
+            heldHb = find(heldSel.b);
+            heldValid = true;
+            truth(camProbe, heldSel, g, vecA);
+            truth(feetProbe, heldSel, g, vecB);
+            if (shownValid) {
+                for (int i = 0; i < N; i++) {
+                    offCam[i] = shownCam[i] - vecA[i];
+                    offFeet[i] = shownFeet[i] - vecB[i];
+                }
+            }
+        }
+
+        select(wt, holding, sel);
+        if (exitFrom != null && exitFrom.a != null) {
+            // the held view as shown, against the selection that replaces it, both at their own tick: the difference is
+            // constant and fades over the one blend, so cells, rain and cloud cover glide to the new frame
+            freeze(new Layer(exitFrom.a, exitFrom.b, exitFrom.tick, exitFrom.extrap, sel.a, sel.b, sel.extrap, sel.tick), g);
+        }
+        truth(camProbe, sel, g, vecA);
+        truth(feetProbe, sel, g, vecB);
+        double blend = blendProgress(g);
+        double mix = blend >= 1 ? 1 : blend * blend * (3 - 2 * blend);
+        for (int i = 0; i < N; i++) {
+            float c = vecA[i] + offCam[i], f = vecB[i] + offFeet[i];
+            if (blend < 1) {
+                c = (float) (fromCam[i] + (c - fromCam[i]) * mix);
+                f = (float) (fromFeet[i] + (f - fromFeet[i]) * mix);
+            }
+            shownCam[i] = limit(i, c);
+            shownFeet[i] = limit(i, f);
+        }
+        shownValid = true;
+
+        cellBuf.clear();
+        cellsMixed(sel, g, cellBuf);
+        flashBuf.clear();
+        long to = (long) Math.floor(wt);
+        if (!holding) {
+            if (lastFlashTick != Long.MIN_VALUE && to > lastFlashTick && to - lastFlashTick <= 4 * AtmosState.STEP_TICKS) {
+                WeatherSampler.flashes(sel.a, sel.b, camProbe.x(), camProbe.z(), CELL_RADIUS, lastFlashTick, to, flashBuf);
+            }
+            lastFlashTick = Math.max(lastFlashTick, to);
+        } else {
+            lastFlashTick = to;
+        }
+
+        double span = sel.b != null && sel.a != null && sel.b.tick > sel.a.tick ? sel.b.tick - sel.a.tick : AtmosState.STEP_TICKS;
+        double alpha = sel.a == null || sel.a == sel.b ? 0 : AtmosMath.clamp((sel.tick - sel.a.tick) / span, 0, 1);
+        now = new AtmosphereNow(true, newest.frame.sourceId, generation, gameTime, wt, 1 - blend, introRamp(g),
+                staleFactor(g), holding, sel.a, sel.b, alpha, holding ? 0 : sel.extrap, AtmosphereNow.Player.of(shownCam.clone()),
+                AtmosphereNow.Player.of(shownFeet.clone()), List.copyOf(cellBuf), List.copyOf(flashBuf));
+        return now;
+    }
+
+    // ============================================================================================ live reads
+
+    /** The weather tick of a render frame: the clock estimate at the last tick plus the partial tick at the clock's rate. */
+    public double weatherTick(double partial) {
+        return est + partial * lastRate;
+    }
+
+    /** The weight of the held pre-jump state, 1 to 0 over {@link #BLEND_TICKS}; 0 when no blend runs. */
+    public double jumpBlend() {
+        return 1 - blendProgress(lastGame);
+    }
+
+    /** Frame {@code A}, frame {@code B} and the position between them at the last tick (null frames before the first). */
+    public Pair pair() {
+        if (!ready()) return new Pair(null, null, 0);
+        Sel s = new Sel();
+        select(est, holding, s);
+        double span = s.b.tick > s.a.tick ? s.b.tick - s.a.tick : AtmosState.STEP_TICKS;
+        return new Pair(s.a, s.b, s.a == s.b ? 0 : AtmosMath.clamp((s.tick - s.a.tick) / span, 0, 1));
+    }
+
+    /**
+     * The live sample at any point and render-frame time, with the surface fade, the intro ramp and the stale fade but
+     * no correction. Each call counts against the caller's cost budget.
+     */
+    public WeatherSample sampleAt(double x, double y, double z, double groundY, double partial, WeatherSample out) {
+        WeatherSample s = out == null ? new WeatherSample() : out;
+        if (!ready()) {
+            WeatherSampler.sample(null, null, x, y, z, groundY, 0, null, s);
+            return s;
+        }
+        select(weatherTick(partial), holding, sel2);
+        read(sel2, x, y, z, groundY, s);
+        mixInto(sel2, x, y, z, groundY, lastGame + partial, s);
+        scale(s, staleFactor(lastGame) * introRamp(lastGame), introRamp(lastGame));
+        return s;
+    }
+
+    /** The advecting grid wind at a point and render-frame time ({@link WeatherSampler#gridWind}); no terrain factor, no gust rings. */
+    public void steeringAt(double x, double z, double partial, double[] outXZ) {
+        if (!ready()) {
+            outXZ[0] = outXZ[1] = 0;
+            return;
+        }
+        if (holding) {
+            outXZ[0] = outXZ[1] = 0;
+            return;
+        }
+        select(weatherTick(partial), holding, sel2);
+        WeatherSampler.gridWind(sel2.a, sel2.b, x, z, sel2.tick, sel2.extrap, outXZ);
+    }
+
+    /** {@link #sampleAt(double, double, double, double, double, WeatherSample)} with the frame's mean surface as ground. */
+    public WeatherSample sampleAt(double x, double y, double z, double partial, WeatherSample out) {
+        return sampleAt(x, y, z, Double.NaN, partial, out);
+    }
+
+    /** Calls {@code each} with the interpolated cells within {@link #CELL_RADIUS} of the camera at a render-frame time. */
+    public void forEachCell(double partial, Consumer<CellView> each) {
+        if (!ready() || camProbe == null) return;
+        select(weatherTick(partial), holding, sel2);
+        List<CellView> out = new ArrayList<>();
+        cellsMixed(sel2, lastGame + partial, out);
+        for (CellView c : out) each.accept(c);
+    }
+
+    /** The synoptic systems within {@code radius} blocks of the camera at a render-frame time, into {@code out}. */
+    public void systems(double partial, double radius, List<SystemView> out) {
+        out.clear();
+        if (!ready() || camProbe == null) return;
+        select(weatherTick(partial), holding, sel2);
+        WeatherSampler.systems(sel2.a, sel2.b, camProbe.x(), camProbe.z(), radius, sel2.tick, out);
+    }
+
+    /** The far window between the pair's frames at a render-frame time (see {@link FarView}). */
+    public FarView far(double partial) {
+        if (!ready()) return new FarView(null, null, 0, 0, 0, 0, 0);
+        double wt = weatherTick(partial);
+        select(wt, holding, sel2);
+        boolean frozen = holding && heldValid;
+        Held ha = frozen ? heldHa : find(sel2.a), hb = frozen ? heldHb : find(sel2.b);
+        Held wind = frozen && heldHb != null ? heldHb : held.get(held.size() - 1);
+        FarWindow fa = ha != null && ha.far != null ? ha.far : hb != null ? hb.far : null;
+        FarWindow fb = hb != null && hb.far != null ? hb.far : fa;
+        if (fa == null) fa = fb;
+        double span = sel2.b.tick > sel2.a.tick ? sel2.b.tick - sel2.a.tick : AtmosState.STEP_TICKS;
+        double alpha = sel2.a == sel2.b ? 0 : AtmosMath.clamp((sel2.tick - sel2.a.tick) / span, 0, 1);
+        double motion = AtmosMotion.scale();   // the far cover travels at the weather-motion scale times the wind
+        double vx = wind.windX / WeatherSampler.TICKS_PER_SECOND * motion, vz = wind.windZ / WeatherSampler.TICKS_PER_SECOND * motion;
+        double ta = sel2.tick - sel2.a.tick, tb = sel2.tick - sel2.b.tick;
+        return new FarView(fa, fb, alpha, vx * ta, vz * ta, vx * tb, vz * tb);
+    }
+
+    /**
+     * The flashes with a tick in {@code [fromTick, toTick)} within {@link #CELL_RADIUS} of the camera, from the pair held at
+     * the last tick (for P2-9 and P2-10), into {@code out}.
+     */
+    public void flashes(long fromTick, long toTick, List<FlashEvent> out) {
+        out.clear();
+        if (!ready() || camProbe == null || holding) return;
+        select(est, false, sel2);
+        WeatherSampler.flashes(sel2.a, sel2.b, camProbe.x(), camProbe.z(), CELL_RADIUS, fromTick, toTick, out);
+    }
+
+    // ============================================================================================ internals
+
+    private Held find(WeatherFrame f) {
+        for (Held h : held) if (h.frame == f) return h;
+        return null;
+    }
+
+    /** The mean-surface water proxy of the sampler at the centre cell of the newest frame (the surface's neutral). */
+    private double waterNeutral() {
+        if (held.isEmpty()) return 0;
+        WeatherFrame f = held.get(held.size() - 1).frame;
+        int c = f.cellCount() / 2;
+        double hm = f.cellCount() > 0 && f.grid.length >= f.cellCount() * WeatherFrame.CELL_BYTES
+                ? f.value(c, WeatherFrame.Field.H_MEAN_Y) : 63;
+        return AtmosMath.smooth((CloudGeometry.SEA_Y + 4 - hm) / 8);
+    }
+
+    private void select(double wt, boolean hold, Sel s) {
+        int n = held.size();
+        if (hold && heldValid && s != heldSel) {
+            s.a = heldSel.a;
+            s.b = heldSel.b;
+            s.tick = heldSel.tick;
+            s.extrap = heldSel.extrap;
+            s.hold = true;
+            return;
+        }
+        s.hold = hold;
+        s.extrap = 0;
+        if (n == 0) {
+            s.a = s.b = null;
+            s.tick = wt;
+            return;
+        }
+        WeatherFrame newest = held.get(n - 1).frame;
+        if (n == 1) {
+            s.a = s.b = newest;
+        } else if (hold || wt >= newest.tick) {
+            s.a = held.get(n - 2).frame;
+            s.b = newest;
+        } else {
+            int i = 0;
+            while (i < n - 2 && held.get(i + 1).frame.tick <= wt) i++;
+            s.a = held.get(i).frame;
+            s.b = held.get(i + 1).frame;
+        }
+        if (hold) {
+            s.tick = newest.tick;
+        } else {
+            s.tick = wt;
+            if (wt > newest.tick) s.extrap = Math.min(wt - newest.tick, WeatherSampler.DEAD_RECKON_TICKS);
+        }
+    }
+
+    private boolean same(Sel p, Sel q) {
+        return p.a == q.a && p.b == q.b && p.hold == q.hold && (p.extrap > 0) == (q.extrap > 0);
+    }
+
+    /** Runs {@code change}; when the displayed truth at the current weather tick differs, adds the difference to the offsets. */
+    private void correcting(Runnable change) {
+        boolean can = shownValid && ready() && camProbe != null && !holding;
+        if (!can) {
+            change.run();
+            return;
+        }
+        double wt = est;
+        double g = lastGame;
+        select(wt, holding, sel2);
+        truth(camProbe, sel2, g, vecC);
+        truth(feetProbe, sel2, g, vecD);
+        WeatherFrame oldA = sel2.a, oldB = sel2.b;
+        double oldExtrap = sel2.extrap;
+        change.run();
+        select(wt, holding, sel);
+        if (oldA != null && (sel.a != oldA || sel.b != oldB)) {
+            // freeze the old pair as it was shown at this tick and ease its difference to the new pair out, so the sampled
+            // scalars and the cells never step and the old slope is never carried on
+            freeze(new Layer(oldA, oldB, oldExtrap, sel.a, sel.b, sel.extrap, wt), g);
+        }
+        truth(camProbe, sel, g, vecA);
+        truth(feetProbe, sel, g, vecB);
+        for (int i = 0; i < N; i++) {
+            offCam[i] += vecC[i] - vecA[i];
+            offFeet[i] += vecD[i] - vecB[i];
+        }
+    }
+
+    /** One read of the sampler at a selection (a late pair is held at its frame's end: the sampler's own extrapolation only). */
+    private void read(Sel s, double x, double y, double z, double groundY, WeatherSample out) {
+        WeatherSampler.sample(s.a, s.b, x, y, z, groundY, s.tick, surface, out, s.extrap);
+    }
+
+    /** The fraction of the fade still to run at game time {@code g}, linear (the lowest peak rate for a given length). */
+    private double remaining(double g) {
+        return layers.isEmpty() ? 0 : 1 - AtmosMath.clamp((g - fadeStart) / fadeLen, 0, 1);
+    }
+
+    /**
+     * Adds a layer at game time {@code g}: what is still shown of the earlier layers is kept by scaling them (the new layer
+     * holds the old pair as shown now), a layer under 1e-3 of its share is pruned (the oldest drops only past {@link #MAX_LAYERS}), and the length is chosen once.
+     */
+    private void freeze(Layer layer, double g) {
+        double keep = remaining(g);
+        for (Layer l : layers) l.base *= keep;
+        layers.removeIf(l -> l.base < 1e-3);
+        while (layers.size() >= MAX_LAYERS) layers.remove(0);
+        layers.add(layer);
+        fadeStart = g;
+        fadeLen = VIEW_BLEND_TICKS;
+        fadeCellD = 0;
+        if (camProbe == null) return;
+        // |D| at the camera against the bound of each field, once: R = clamp(max |D_f| / bound_f, 40, 200)
+        double x = camProbe.x(), y = camProbe.y(), z = camProbe.z(), gy = camProbe.groundY();
+        read(sel, x, y, z, gy, probe0);
+        read(sel, x, y, z, gy, probe1);
+        applyLayers(probe1, 1, x, y, z, gy);
+        double r = Math.abs(probe1.rainIntensity - probe0.rainIntensity) / RAIN_BOUND;
+        r = Math.max(r, Math.max(Math.abs(probe1.windX - probe0.windX), Math.abs(probe1.windZ - probe0.windZ)) / WIND_BOUND);
+        r = Math.max(r, Math.abs(probe1.cloudLow - probe0.cloudLow) / CLOUD_BOUND);
+        r = Math.max(r, Math.abs(probe1.cloudMid - probe0.cloudMid) / CLOUD_BOUND);
+        r = Math.max(r, Math.abs(probe1.cloudHigh - probe0.cloudHigh) / CLOUD_BOUND);
+        r = Math.max(r, Math.abs(probe1.airC - probe0.airC) / AIR_BOUND);
+        WeatherSampler.cells(sel.a, sel.b, camProbe.x(), camProbe.z(), CELL_RADIUS, sel.tick, cellsP);
+        double[][] at = new double[cellsP.size()][];
+        for (int i = 0; i < at.length; i++) at[i] = new double[] {cellsP.get(i).id, cellsP.get(i).x, cellsP.get(i).z};
+        applyCellLayers(cellsP, 1);
+        for (int i = 0; i < at.length; i++) {
+            fadeCellD = Math.max(fadeCellD, StrictMath.hypot(cellsP.get(i).x - at[i][1], cellsP.get(i).z - at[i][2]));
+        }
+        r = Math.max(r, fadeCellD / CELL_BOUND);
+        fadeLen = AtmosMath.clamp(Double.isFinite(r) ? r : VIEW_BLEND_MAX_TICKS, VIEW_BLEND_TICKS, VIEW_BLEND_MAX_TICKS);
+    }
+
+    /** The largest per-tick displacement the running fade still adds to a listed cell, blocks (0 when none runs). */
+    double cellFadeRate(double g) {
+        return remaining(g) > 0 ? fadeCellD / fadeLen : 0;
+    }
+
+    /** The game time the running fade started at. */
+    double fadeStartGame() {
+        return fadeStart;
+    }
+
+    /** The length chosen for the running fade, ticks (0 when none runs). */
+    double fadeLength() {
+        return layers.isEmpty() ? 0 : fadeLen;
+    }
+
+    private void layerSel(Sel s, WeatherFrame a, WeatherFrame b, double tick, double extrap) {
+        s.a = a;
+        s.b = b;
+        s.tick = tick;
+        s.extrap = extrap;
+        s.hold = false;
+    }
+
+    /** Adds {@code coef * base * (F - N)} of every layer to a read of the new pair. */
+    private void applyLayers(WeatherSample s, double coef, double x, double y, double z, double groundY) {
+        boolean any = false;
+        for (Layer l : layers) {
+            float c = (float) (coef * l.base);
+            if (c <= 1e-6f) continue;
+            layerSel(selF, l.fa, l.fb, l.ftick, l.fext);
+            layerSel(selN, l.na, l.nb, l.tick, l.next);
+            // CL-9: the two reads differ by what the correction moves, so they carry the caller's textureless request too.
+            mixF.textureless = mixN.textureless = s.textureless;
+            read(selF, x, y, z, groundY, mixF);
+            read(selN, x, y, z, groundY, mixN);
+            addDiff(s, mixF, mixN, c);
+            any = true;
+        }
+        if (any) clampSample(s);
+    }
+
+    /** Eases {@code s} (the new pair's read) with the frozen differences of the pairs it replaced: {@code g} is the game time of the read. */
+    private void mixInto(Sel at, double x, double y, double z, double groundY, double g, WeatherSample s) {
+        if (layers.isEmpty()) return;
+        double c = remaining(g);
+        if (c <= 0) return;
+        applyLayers(s, c, x, y, z, groundY);
+    }
+
+    /** The correction offset after one tick: {@code off * decay}, but never faster than half the scalar's bound per tick. */
+    static float decayed(int i, float off, double decay) {
+        float next = off * (float) decay;
+        double cap = 0.5 * STEP_BOUND[i];
+        float step = off - next;
+        if (Math.abs(step) > cap) next = off - (float) Math.copySign(cap, step);
+        return next;
+    }
+
+    private static void clampSample(WeatherSample s) {
+        s.rainIntensity = Math.clamp(s.rainIntensity, 0f, 1f);
+        s.snowIntensity = Math.clamp(s.snowIntensity, 0f, 1f);
+        s.freezingRain = Math.clamp(s.freezingRain, 0f, 1f);
+        s.virga = Math.clamp(s.virga, 0f, 1f);
+        s.drizzle = Math.clamp(s.drizzle, 0f, 1f);
+        s.marineAir = Math.clamp(s.marineAir, 0f, 1f);
+        s.cloudLow = Math.clamp(s.cloudLow, 0f, 1f);
+        s.cloudMid = Math.clamp(s.cloudMid, 0f, 1f);
+        s.cloudHigh = Math.clamp(s.cloudHigh, 0f, 1f);
+        s.cloudConvective = Math.clamp(s.cloudConvective, 0f, 1f);
+        s.skyDarkness = Math.clamp(s.skyDarkness, 0f, 1f);
+        s.sunOcclusion = Math.clamp(s.sunOcclusion, 0f, 1f);
+        s.fogDensity = Math.clamp(s.fogDensity, 0f, 1f);
+        s.rh = Math.clamp(s.rh, 0f, 1f);
+        s.lightningPotential = Math.max(0f, s.lightningPotential);
+        s.rainMmPerTick = Math.max(0f, s.rainMmPerTick);
+        s.snowMmPerTick = Math.max(0f, s.snowMmPerTick);
+        s.hailMm = Math.max(0f, s.hailMm);
+        s.gust = Math.max(0f, s.gust);
+        s.cape = Math.max(0f, s.cape);
+        s.coldPool = Math.max(0f, s.coldPool);
+    }
+
+    private static void addDiff(WeatherSample d, WeatherSample f, WeatherSample n, float t) {
+        d.airC += (f.airC - n.airC) * t;
+        d.surfaceC += (f.surfaceC - n.surfaceC) * t;
+        d.rh += (f.rh - n.rh) * t;
+        d.dewpointC += (f.dewpointC - n.dewpointC) * t;
+        d.pressureHpa += (f.pressureHpa - n.pressureHpa) * t;
+        d.tendencyHpaPerMin += (f.tendencyHpaPerMin - n.tendencyHpaPerMin) * t;
+        d.windX += (f.windX - n.windX) * t;
+        d.windZ += (f.windZ - n.windZ) * t;
+        d.gust += (f.gust - n.gust) * t;
+        d.rainMmPerTick += (f.rainMmPerTick - n.rainMmPerTick) * t;
+        d.snowMmPerTick += (f.snowMmPerTick - n.snowMmPerTick) * t;
+        d.rainIntensity += (f.rainIntensity - n.rainIntensity) * t;
+        d.snowIntensity += (f.snowIntensity - n.snowIntensity) * t;
+        d.freezingRain += (f.freezingRain - n.freezingRain) * t;
+        d.hailMm += (f.hailMm - n.hailMm) * t;
+        d.virga += (f.virga - n.virga) * t;
+        d.drizzle += (f.drizzle - n.drizzle) * t;
+        d.marineAir += (f.marineAir - n.marineAir) * t;
+        d.cloudLow += (f.cloudLow - n.cloudLow) * t;
+        d.cloudMid += (f.cloudMid - n.cloudMid) * t;
+        d.cloudHigh += (f.cloudHigh - n.cloudHigh) * t;
+        d.cloudConvective += (f.cloudConvective - n.cloudConvective) * t;
+        d.skyDarkness += (f.skyDarkness - n.skyDarkness) * t;
+        d.sunOcclusion += (f.sunOcclusion - n.sunOcclusion) * t;
+        d.fogDensity += (f.fogDensity - n.fogDensity) * t;
+        d.lightningPotential += (f.lightningPotential - n.lightningPotential) * t;
+        d.cape += (f.cape - n.cape) * t;
+        d.buoyancy += (f.buoyancy - n.buoyancy) * t;
+        d.coldPool += (f.coldPool - n.coldPool) * t;
+    }
+
+    /** The cells of a selection, each one's position and size shifted by the frozen differences of the pairs it replaced. */
+    private void cellsMixed(Sel at, double g, List<CellView> out) {
+        WeatherSampler.cells(at.a, at.b, camProbe.x(), camProbe.z(), CELL_RADIUS, at.tick, out);
+        if (!layers.isEmpty() && !out.isEmpty()) {
+            double c = remaining(g);
+            if (c > 0) applyCellLayers(out, c);
+        }
+        if (holding) {
+            // the field stands still while it waits, and so do the storms riding it (no velocity to extrapolate on)
+            for (CellView cv : out) cv.vx = cv.vz = 0;
+        }
+    }
+
+    /** Adds {@code coef * base * (F - N)} of every layer to the cells (matched by id; a cell one side lacks is left alone). */
+    private void applyCellLayers(List<CellView> out, double coef) {
+        for (Layer l : layers) {
+            float t = (float) (coef * l.base);
+            if (t <= 1e-6f) continue;
+            WeatherSampler.cells(l.fa, l.fb, camProbe.x(), camProbe.z(), CELL_RADIUS, l.ftick, cellsF);
+            WeatherSampler.cells(l.na, l.nb, camProbe.x(), camProbe.z(), CELL_RADIUS, l.tick, cellsN);
+            int jf = 0, jn = 0;
+            for (CellView cv : out) {
+                while (jf < cellsF.size() && cellsF.get(jf).id < cv.id) jf++;
+                while (jn < cellsN.size() && cellsN.get(jn).id < cv.id) jn++;
+                if (jf < cellsF.size() && cellsF.get(jf).id == cv.id && jn < cellsN.size() && cellsN.get(jn).id == cv.id) {
+                    addCellDiff(cv, cellsF.get(jf), cellsN.get(jn), t);
+                    cv.r = Math.max(0, cv.r);
+                    cv.a = Math.max(0, cv.a);
+                    cv.w = Math.max(0, cv.w);
+                    cv.ringRadius = Math.max(0, cv.ringRadius);
+                    cv.ringStrength = Math.max(0, cv.ringStrength);
+                    cv.anvilRadius = Math.max(0, cv.anvilRadius);
+                    cv.coolN = Math.max(0, cv.coolN);
+                }
+            }
+        }
+    }
+
+    private static void addCellDiff(CellView d, CellView f, CellView n, float t) {
+        d.x += (f.x - n.x) * t;
+        d.z += (f.z - n.z) * t;
+        d.vx += (f.vx - n.vx) * t;
+        d.vz += (f.vz - n.vz) * t;
+        d.r += (f.r - n.r) * t;
+        d.a += (f.a - n.a) * t;
+        d.w += (f.w - n.w) * t;
+        d.coreRate += (f.coreRate - n.coreRate) * t;
+        d.baseY += (f.baseY - n.baseY) * t;
+        d.topY += (f.topY - n.topY) * t;
+        d.anvilBaseY += (f.anvilBaseY - n.anvilBaseY) * t;
+        d.anvilTopY += (f.anvilTopY - n.anvilTopY) * t;
+        d.anvilRadius += (f.anvilRadius - n.anvilRadius) * t;
+        d.ringX += (f.ringX - n.ringX) * t;
+        d.ringZ += (f.ringZ - n.ringZ) * t;
+        d.ringRadius += (f.ringRadius - n.ringRadius) * t;
+        d.ringStrength += (f.ringStrength - n.ringStrength) * t;
+        d.coolN += (f.coolN - n.coolN) * t;
+        d.surfaceY += (f.surfaceY - n.surfaceY) * t;
+    }
+
+    private double blendProgress(double g) {
+        if (blendStartGame == Double.NEGATIVE_INFINITY) return 1;
+        return AtmosMath.clamp((g - blendStartGame) / BLEND_TICKS, 0, 1);
+    }
+
+    private double introRamp(double g) {
+        if (Double.isNaN(introStartGame)) return 1;
+        double t = AtmosMath.clamp((g - introStartGame) / INTRO_TICKS, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    private double staleFactor(double g) {
+        if (pointStale <= 0) return 1;
+        double stale = pointStale + Math.max(0, g - pointGame);
+        return 1 - Math.min(1, stale / STALE_FADE_TICKS);
+    }
+
+    /** Samples one probe at a selection into a scalar vector (truth: surface, stale and intro applied, no correction). */
+    private void truth(Probe p, Sel s, double g, float[] out) {
+        read(s, p.x(), p.y(), p.z(), p.groundY(), tmp);
+        scale(tmp, staleFactor(g) * introRamp(g), introRamp(g));
+        double wx = tmp.windX, wz = tmp.windZ;
+        double speed = StrictMath.hypot(wx, wz);
+        if (speed > MAX_WIND_MS) {
+            wx *= MAX_WIND_MS / speed;
+            wz *= MAX_WIND_MS / speed;
+        }
+        double perTick = 1 / WeatherSampler.TICKS_PER_SECOND;
+        out[0] = tmp.rainIntensity;
+        out[1] = tmp.snowIntensity;
+        out[2] = tmp.hailMm;
+        out[3] = (float) (wx * perTick);
+        out[4] = (float) (wz * perTick);
+        out[5] = tmp.skyDarkness;
+        out[6] = tmp.cloudLow;
+        out[7] = tmp.cloudMid;
+        out[8] = tmp.cloudHigh;
+        out[9] = tmp.cloudConvective;
+        out[10] = tmp.lightningPotential;
+        out[11] = tmp.freezingRain;
+        out[12] = tmp.fogDensity;
+        out[13] = tmp.sunOcclusion;
+        out[14] = tmp.rainMmPerTick;
+        out[15] = tmp.snowMmPerTick;
+        out[16] = tmp.virga;
+    }
+
+    /** Scales the precipitation fields by {@code precip} and the darkening fields by {@code dark}. */
+    private static void scale(WeatherSample s, double precip, double dark) {
+        float p = (float) precip, d = (float) dark;
+        s.rainIntensity *= p;
+        s.snowIntensity *= p;
+        s.rainMmPerTick *= p;
+        s.snowMmPerTick *= p;
+        s.hailMm *= p;
+        s.freezingRain *= p;
+        s.virga *= p;
+        s.skyDarkness *= d;
+        s.sunOcclusion *= d;
+        s.lightningPotential *= d;
+    }
+
+    private static float limit(int i, float v) {
+        if (!Float.isFinite(v)) return 0;
+        return switch (i) {
+            case 3, 4 -> v;
+            case 2, 14, 15 -> Math.max(0, v);
+            default -> Math.clamp(v, 0f, 1f);
+        };
+    }
+}

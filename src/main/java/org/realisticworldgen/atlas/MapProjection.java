@@ -1,0 +1,77 @@
+package org.realisticworldgen.atlas;
+
+import org.realisticworldgen.planet.*;
+
+/** Display-only placement of planet surface coordinates on a rotating cube.
+ *
+ *  BOUNDED and WRAPPED squares use an equirectangular wrap: longitude = 2 pi X / side, latitude = -pi Z / side.
+ *  The direction is pushed out to the cube along its dominant axis, so the six drawn faces are exactly
+ *  {@link CubeProjection}'s face frames. A six-face planet needs no wrap at all: its samples already carry a face and
+ *  face coordinates, so the display places them with {@link CubeProjection#direction} and every edge and corner
+ *  inherits the same canonical transforms the terrain sampler uses. That is what keeps markers and rivers aligned. */
+public final class MapProjection {
+    private MapProjection() {}
+    /** How a topology's block coordinates reach a display direction, and back. */
+    public interface Surface {
+        Vec3 direction(double x,double z);
+        /** Block X/Z of a display direction, or null where the topology has no surface there. */
+        double[] world(Vec3 direction);
+        int side();
+        /** True where crossing an edge continues the planet rather than meeting a border. */
+        boolean wrapsX();
+        boolean wrapsZ();
+        default boolean bordered() {return !wrapsX()&&!wrapsZ();}
+        /** True for the equirectangular wrap, whose equator, prime meridian and edge meridian can be drawn. */
+        default boolean latitudeLongitude() {return true;}
+    }
+    /** Block coordinates to face coordinates for a six-face planet. Implemented by the playable cube topology's atlas. */
+    public interface CubeLayout {
+        CubeProjection.FacePoint locate(double blockX,double blockZ);
+        double[] block(CubeProjection.FacePoint point);
+    }
+    public static Surface bounded(int side) {return new Equirectangular(side,false);}
+    public static Surface wrapped(int side) {return new Equirectangular(side,true);}
+    public static Surface cube(int side,CubeLayout layout) {return new CubeFaces(side,layout);}
+    /** Topology ordinals follow {@link PlanetConfig.Topology}. A cube without a layout cannot be placed and is refused. */
+    public static Surface of(int topology,int side,CubeLayout layout) {
+        return switch(PlanetConfig.Topology.values()[topology]) {
+            case BOUNDED -> bounded(side);
+            case WRAPPED -> wrapped(side);
+            case CUBE -> {
+                if(layout==null) throw new IllegalArgumentException("A six-face planet needs its topology's cube layout to be displayed");
+                yield cube(side,layout);
+            }
+        };
+    }
+    private record Equirectangular(int side,boolean wraps) implements Surface {
+        @Override public Vec3 direction(double x,double z) {return MapProjection.direction(x,z,side);}
+        @Override public double[] world(Vec3 p) {return MapProjection.world(p,side);}
+        @Override public boolean wrapsX() {return wraps;}
+        @Override public boolean wrapsZ() {return wraps;}
+    }
+    private record CubeFaces(int side,CubeLayout layout) implements Surface {
+        @Override public Vec3 direction(double x,double z) {var p=layout.locate(x,z);return CubeProjection.direction(p.face(),p.u(),p.v());}
+        @Override public double[] world(Vec3 p) {return layout.block(CubeProjection.project(p));}
+        @Override public boolean wrapsX() {return true;}
+        @Override public boolean wrapsZ() {return true;}
+        @Override public boolean latitudeLongitude() {return false;}
+    }
+    public static Vec3 direction(double x,double z,int side) {
+        double longitude=x/side*Math.PI*2,latitude=-z/side*Math.PI;
+        return new Vec3(Math.sin(longitude)*Math.cos(latitude),Math.sin(latitude),Math.cos(longitude)*Math.cos(latitude));
+    }
+    /** A direction pushed out to the cube surface, raised by relief in cube half-widths. */
+    public static Vec3 onCube(Vec3 direction,double relief) {
+        var face=CubeProjection.project(direction);
+        var normal=CubeProjection.direction(face.face(),face.u(),face.v());
+        return normal.scale((1+relief)/Math.max(Math.abs(normal.x()),Math.max(Math.abs(normal.y()),Math.abs(normal.z()))));
+    }
+    public static Vec3 cube(double x,double z,int side,double relief) {return onCube(direction(x,z,side),relief);}
+    public static double[] world(Vec3 p,int side) {
+        p=p.normalized();return new double[]{Math.atan2(p.x(),p.z())/(Math.PI*2)*side,-Math.asin(Math.clamp(p.y(),-1,1))/Math.PI*side};
+    }
+    /** Unit normal of a display face, in CubeProjection's face order. */
+    public static Vec3 faceNormal(int face) {return CubeProjection.direction(face,0,0);}
+    /** Display names for the bounded wrap: face 4 is centred on the world origin, face 5 on the planet edge. */
+    public static final String[] FACE_NAMES={"East","West","North","South","Origin","Edge"};
+}
