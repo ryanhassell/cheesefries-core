@@ -237,8 +237,8 @@ public final class WeatherFrame {
 
     /** Radius, in cells, of the near window a packet carries (17 x 17). */
     public static final int NEAR_RADIUS = 8;
-    /** Cell and system caps and reaches of a packet (4.3): at most 64 cells within 26 km and 8 systems within 60 km, nearest first. */
-    public static final int PACKET_MAX_CELLS = 64, PACKET_MAX_SYSTEMS = 8;
+    /** The v2 window carries up to 128 storm cells within 26 km and 8 systems within 60 km. */
+    public static final int PACKET_MAX_CELLS = 128, PACKET_MAX_SYSTEMS = 8;
     /** Vortex caps of a packet (SEVERE-VORTICES 4): 4 cyclones and 12 tornadoes or waterspouts, 16 in all. */
     public static final int PACKET_MAX_CYCLONES = VortexParams.PACKET_MAX_CYCLONES,
             PACKET_MAX_TORNADOES = VortexParams.PACKET_MAX_TORNADOES, PACKET_MAX_VORTICES = VortexParams.PACKET_MAX_VORTICES;
@@ -269,7 +269,7 @@ public final class WeatherFrame {
     /**
      * The near window a packet carries: {@link #window} of radius {@link #NEAR_RADIUS} around global cell
      * {@code (centreX, centreZ)}, with the cell and system lists rebuilt for the wire: nearest to the window centre first
-     * and capped (64 cells within 26 km, 8 systems within 60 km). On a WRAPPED map the distance is the minimum image
+     * and capped (128 cells within 26 km, 8 systems within 60 km). On a WRAPPED map the distance is the minimum image
      * and a record across the seam is moved by whole map widths so it sits next to the window. The lists are returned
      * sorted by id, as every frame's are; the codec writes them nearest first.
      */
@@ -284,11 +284,16 @@ public final class WeatherFrame {
      * {@link VortexParams#PACKET_TORNADO_REACH} (at most 12), nearest first, then sorted by id like the other lists.
      */
     static WeatherFrame packetWindow(WeatherFrame f, int centreX, int centreZ, boolean vortexSlot) {
+        return packetWindow(f, centreX, centreZ, vortexSlot, null);
+    }
+
+    /** Prefer previously sent cells still within reach. The prior ids must be sorted like the frame's cell list. */
+    static WeatherFrame packetWindow(WeatherFrame f, int centreX, int centreZ, boolean vortexSlot, int[] previous) {
         WeatherFrame w = window(f, centreX, centreZ, NEAR_RADIUS);
         double cx = f.blockX(centreX), cz = f.blockZ(centreZ);
         double side = f.globalCellsX * f.cellWidth;
         boolean wrapped = f.topology == PlanetConfig.Topology.WRAPPED;
-        List<CellRec> cells = nearest(f.cells, cx, cz, side, wrapped, PACKET_CELL_REACH, PACKET_MAX_CELLS);
+        List<CellRec> cells = nearest(f.cells, cx, cz, side, wrapped, PACKET_CELL_REACH, PACKET_MAX_CELLS, previous);
         List<SysRec> systems = nearest(f.systems, cx, cz, side, wrapped, PACKET_SYSTEM_REACH, PACKET_MAX_SYSTEMS);
         cells.sort(java.util.Comparator.comparingInt(CellRec::idLow));
         systems.sort(java.util.Comparator.comparingInt(SysRec::idLow));
@@ -308,9 +313,14 @@ public final class WeatherFrame {
                 cells.toArray(new CellRec[0]), systems.toArray(new SysRec[0]), vortices, w.clamped);
     }
 
-    @SuppressWarnings("unchecked")
     private static <T> List<T> nearest(T[] records, double cx, double cz, double side, boolean wrapped, double reach,
                                        int max) {
+        return nearest(records, cx, cz, side, wrapped, reach, max, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> List<T> nearest(T[] records, double cx, double cz, double side, boolean wrapped, double reach,
+                                       int max, int[] previous) {
         record Hit(Object rec, double d2) {}
         List<Hit> hits = new ArrayList<>();
         for (T r : records) {
@@ -346,6 +356,11 @@ public final class WeatherFrame {
         hits.sort(java.util.Comparator.comparingDouble(Hit::d2).thenComparingInt(h ->
                 h.rec() instanceof CellRec c ? c.idLow()
                         : h.rec() instanceof VortexRec v ? v.idLow() : ((SysRec) h.rec()).idLow()));
+        if (hits.size() > max && previous != null && previous.length > 0) {
+            // Stable sort preserves distance and id order in both groups. The codec restores wire distance order.
+            hits.sort(java.util.Comparator.comparing(h -> !(h.rec() instanceof CellRec c)
+                    || java.util.Arrays.binarySearch(previous, c.idLow()) < 0));
+        }
         List<T> out = new ArrayList<>();
         for (int i = 0; i < Math.min(max, hits.size()); i++) out.add((T) hits.get(i).rec());
         return out;

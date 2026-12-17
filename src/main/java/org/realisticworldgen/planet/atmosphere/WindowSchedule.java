@@ -46,6 +46,18 @@ public final class WindowSchedule {
         double lastX, lastZ;
         boolean hasPosition;
         int windows;
+        private int[] previousCells;
+
+        /** Build a packet using this player's last successful send, including earlier frames of a join triple. */
+        public WeatherFrame packetWindow(WeatherFrame frame, int centreX, int centreZ) {
+            return WeatherFrame.packetWindow(frame, centreX, centreZ, VortexParams.enabled(), previousCells);
+        }
+
+        /** Keep only ids, never the grid or the (now stale) storm positions. */
+        public void sentWindow(WeatherFrame near) {
+            previousCells = new int[near.cells.length];
+            for (int i = 0; i < previousCells.length; i++) previousCells[i] = near.cells[i].idLow();
+        }
 
         /** The newest step this player was sent, or {@link Long#MIN_VALUE}. */
         public long sentStep() {
@@ -72,6 +84,7 @@ public final class WindowSchedule {
         boolean fresh = s.dimension == null || !s.dimension.equals(dimension) || s.sourceId != sourceId;
         boolean teleported = s.hasPosition && !fresh && squared(x - s.lastX, z - s.lastZ) > TELEPORT_BLOCKS * TELEPORT_BLOCKS;
         if (fresh || teleported) {
+            s.previousCells = null;
             s.dimension = dimension;
             s.sourceId = sourceId;
             s.sentStep = newestStep;
@@ -124,6 +137,7 @@ public final class WindowSchedule {
 
     /** Forgets a player (disconnect), so the next join sends the triple. */
     public static void reset(State s) {
+        s.previousCells = null;
         s.dimension = null;
         s.sentStep = Long.MIN_VALUE;
         s.seenAt = Long.MIN_VALUE;

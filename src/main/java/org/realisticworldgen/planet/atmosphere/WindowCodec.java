@@ -14,7 +14,7 @@ import java.util.List;
  *
  * <p>Window packet, big-endian: the {@link #HEADER_BYTES}-byte header, the near window of {@link #NEAR_SIZE} x
  * {@link #NEAR_SIZE} cells at {@link WeatherFrame#CELL_BYTES} bytes ({@link #NEAR_BYTES}), the {@link FarWindow} (only when
- * the far flag is set, {@link FarWindow#BYTES} bytes), the cell records ({@link CellRec#BYTES} each, at most 64, nearest to
+ * the far flag is set, {@link FarWindow#BYTES} bytes), the cell records ({@link CellRec#BYTES} each, at most 128, nearest to
  * the window centre first), the system records ({@link SysRec#BYTES} each, at most 8, nearest first) and the vortex records
  * ({@link VortexRec#BYTES} each: at most 4 cyclones then at most 12 tornadoes and waterspouts, each group nearest first;
  * SEVERE-VORTICES 4). Header:
