@@ -1240,26 +1240,33 @@ public final class Volcanoes {
          *  the basin would hold less than a metre and a half. */
         Lake lake(java.util.function.DoubleBinaryOperator ground) {
             if(lakeKnown) return lake;
+            // Sampling ground can fork erosion work on the same pool as other callers.
+            // Race the deterministic surveys, then publish just one result (including absence).
+            Lake candidate=surveyLake(ground);
             synchronized(this) {
-                if(lakeKnown) return lake;
-                double[] centre=craterCentre();
-                double cx=centre[0],cz=centre[1],reach=rc*1.55+8;
-                float[] crest=new float[LAKE_RAYS];double spill=Double.POSITIVE_INFINITY,floor=Double.POSITIVE_INFINITY;
-                for(int k=0;k<LAKE_RAYS;k++) {
-                    double a=2*Math.PI*k/LAKE_RAYS,ca=Math.cos(a),sa=Math.sin(a);
-                    double best=Double.NEGATIVE_INFINITY,at=reach;
-                    for(double r=0;r<=reach;r+=LAKE_STEP) {
-                        double g=ground.applyAsDouble(cx+ca*r,cz+sa*r);
-                        if(r<rc*.55) floor=Math.min(floor,g);
-                        else if(r>=rc*.4&&g>best) {best=g;at=r;}
-                    }
-                    crest[k]=(float)at;spill=Math.min(spill,best);
+                if(!lakeKnown) {
+                    lake=candidate;
+                    lakeKnown=true;
                 }
-                double level=Math.floor(spill-LAKE_FREEBOARD)+.0;
-                lake=level-floor>=1.5?new Lake(level,floor,cx,cz,crest):null;
-                lakeKnown=true;
                 return lake;
             }
+        }
+        private Lake surveyLake(java.util.function.DoubleBinaryOperator ground) {
+            double[] centre=craterCentre();
+            double cx=centre[0],cz=centre[1],reach=rc*1.55+8;
+            float[] crest=new float[LAKE_RAYS];double spill=Double.POSITIVE_INFINITY,floor=Double.POSITIVE_INFINITY;
+            for(int k=0;k<LAKE_RAYS;k++) {
+                double a=2*Math.PI*k/LAKE_RAYS,ca=Math.cos(a),sa=Math.sin(a);
+                double best=Double.NEGATIVE_INFINITY,at=reach;
+                for(double r=0;r<=reach;r+=LAKE_STEP) {
+                    double g=ground.applyAsDouble(cx+ca*r,cz+sa*r);
+                    if(r<rc*.55) floor=Math.min(floor,g);
+                    else if(r>=rc*.4&&g>best) {best=g;at=r;}
+                }
+                crest[k]=(float)at;spill=Math.min(spill,best);
+            }
+            double level=Math.floor(spill-LAKE_FREEBOARD)+.0;
+            return level-floor>=1.5?new Lake(level,floor,cx,cz,crest):null;
         }
         /** The crater's centre in blocks: where the displaced frame's origin (the crater offset) lands, found by fixed-point
          *  steps through the outline warp. */
@@ -1282,32 +1289,40 @@ public final class Volcanoes {
          *  best ring varies more than {@link #POOL_FLAT} blocks (the dug wall would show) or the basin would hold less than a block. */
         Lake pool(java.util.function.DoubleBinaryOperator ground) {
             if(poolKnown) return pool;
+            // Sampling ground can fork erosion work on the same pool as other callers.
+            // Race the deterministic surveys, then publish just one result (including absence).
+            Lake candidate=surveyPool(ground);
             synchronized(this) {
-                if(poolKnown) return pool;
-                Lake made=null;
-                if(poolR>0) {
-                    double best=Double.POSITIVE_INFINITY;
-                    for(int c=0;c<32;c++) {
-                        double od=c==0?0:.5*rc*Math.sqrt(Noise.unit(e.seed()^0x710L^c)),oa=2*Math.PI*Noise.unit(e.seed()^0x720L^c);
-                        double[] at=frameAt(ox+od*Math.cos(oa),oz+od*Math.sin(oa));
-                        float[] crest=new float[LAKE_RAYS];double ring=Double.POSITIVE_INFINITY,high=Double.NEGATIVE_INFINITY,floor=Double.POSITIVE_INFINITY;
-                        for(int k=0;k<LAKE_RAYS;k++) {
-                            double a=2*Math.PI*k/LAKE_RAYS,ca=Math.cos(a),sa=Math.sin(a);
-                            crest[k]=(float)(poolRadius(a)*1.15+1);
-                            double g=ground.applyAsDouble(at[0]+ca*(crest[k]+POOL_SHORE+1),at[1]+sa*(crest[k]+POOL_SHORE+1));
-                            ring=Math.min(ring,g);high=Math.max(high,g);
-                            floor=Math.min(floor,ground.applyAsDouble(at[0]+ca*crest[k]*.4,at[1]+sa*crest[k]*.4));
-                        }
-                        double spread=high-ring;
-                        if(spread<best&&spread<=POOL_FLAT) {
-                            best=spread;
-                            made=new Lake(Math.floor(ring)-1,Math.floor(ring)-1-POOL_THICKNESS(e.seed()),at[0],at[1],crest);
-                        }
-                    }
+                if(!poolKnown) {
+                    pool=candidate;
+                    poolKnown=true;
                 }
-                pool=made;poolKnown=true;
                 return pool;
             }
+        }
+        private Lake surveyPool(java.util.function.DoubleBinaryOperator ground) {
+            Lake made=null;
+            if(poolR>0) {
+                double best=Double.POSITIVE_INFINITY;
+                for(int c=0;c<32;c++) {
+                    double od=c==0?0:.5*rc*Math.sqrt(Noise.unit(e.seed()^0x710L^c)),oa=2*Math.PI*Noise.unit(e.seed()^0x720L^c);
+                    double[] at=frameAt(ox+od*Math.cos(oa),oz+od*Math.sin(oa));
+                    float[] crest=new float[LAKE_RAYS];double ring=Double.POSITIVE_INFINITY,high=Double.NEGATIVE_INFINITY,floor=Double.POSITIVE_INFINITY;
+                    for(int k=0;k<LAKE_RAYS;k++) {
+                        double a=2*Math.PI*k/LAKE_RAYS,ca=Math.cos(a),sa=Math.sin(a);
+                        crest[k]=(float)(poolRadius(a)*1.15+1);
+                        double g=ground.applyAsDouble(at[0]+ca*(crest[k]+POOL_SHORE+1),at[1]+sa*(crest[k]+POOL_SHORE+1));
+                        ring=Math.min(ring,g);high=Math.max(high,g);
+                        floor=Math.min(floor,ground.applyAsDouble(at[0]+ca*crest[k]*.4,at[1]+sa*crest[k]*.4));
+                    }
+                    double spread=high-ring;
+                    if(spread<best&&spread<=POOL_FLAT) {
+                        best=spread;
+                        made=new Lake(Math.floor(ring)-1,Math.floor(ring)-1-POOL_THICKNESS(e.seed()),at[0],at[1],crest);
+                    }
+                }
+            }
+            return made;
         }
         /** VO-18. Blocks the column stands out from the rim crest (negative inside the crater), read in the displaced frame the rim is drawn in; NaN
          *  where a breached crater is open (there is no rim to lip). */
