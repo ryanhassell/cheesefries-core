@@ -46,13 +46,36 @@ public final class CaveRiverStages {
         var out=new HashMap<Long,Body>();for(var river:source)for(var body:byOwner.getOrDefault(river.id(),List.of()))out.put(body.id(),body);
         return out.values().stream().sorted((a,b)->Long.compareUnsigned(a.id(),b.id())).toList();
     }
-    private void build(CaveRivers.River river){if(!built.add(river.id()))return;riverCount++;var made=new ArrayList<Body>();
+    public record Survey(Body body,int head,CaveRiverBackwaterFlowOwnership.Graph graph) {}
+
+    /** Worker only. Discover actual courses within one chunk of the player or a saved source.
+     * Use river ownership, since the originating tile can be far from the visible water. */
+    public synchronized List<Survey> prepareChunk(int chunkX,int chunkZ) {
+        int minX=chunkX*16,minZ=chunkZ*16;
+        var found=new TreeMap<Long,CaveRivers.River>();
+        for(int z=minZ-16;z<minZ+32;z++)for(int x=minX-16;x<minX+32;x++) {
+            var column=rivers.column(x,z);
+            if(column!=null&&column.river!=null)found.put(column.river.id(),column.river);
+        }
+        var nearby=new HashSet<Long>();
+        for(int x=chunkX-1;x<=chunkX+1;x++)for(int z=chunkZ-1;z<=chunkZ+1;z++)nearby.add(key(x,z));
+        var surveys=new ArrayList<Survey>();
+        for(var river:found.values()) {
+            build(river);
+            for(var body:byOwner.getOrDefault(river.id(),List.of())) {
+                if(Collections.disjoint(nearby,body.chunks()))continue;
+                surveys.add(new Survey(body,river.sourceCell(),CaveRiverBackwaterOutlets.survey(model,body)));
+            }
+        }
+        return List.copyOf(surveys);
+    }
+    private void build(CaveRivers.River river){if(built.contains(river.id()))return;riverCount++;var made=new ArrayList<Body>();
         int start=-1;for(int i=0;i<river.vertices()-1;i++){
             boolean flat=river.level(i)==river.level(i+1)&&river.s(i+1)-river.s(i)>=6&&river.s(i)>=river.covered()+32
                     &&river.entrance((river.s(i)+river.s(i+1))*.5)>=40;
             if(flat&&start<0)start=i;if((!flat||i==river.vertices()-2)&&start>=0){int end=flat&&i==river.vertices()-2?i+1:i;
                 if(river.s(end)-river.s(start)>=MIN_RUN){reachCount++;var body=body(river,start,end);if(body!=null)made.add(body);}else reject(Gate.NO_FLAT_REACH);start=-1;}}
-        made.sort((a,b)->Long.compareUnsigned(a.id(),b.id()));byOwner.put(river.id(),List.copyOf(resolve(made)));}
+        made.sort((a,b)->Long.compareUnsigned(a.id(),b.id()));byOwner.put(river.id(),List.copyOf(resolve(made)));built.add(river.id());}
     private Body body(CaveRivers.River river,int a,int b){double arc=(river.s(a)+river.s(b))*.5;int level=river.levelAt(arc);
         double loX=Double.POSITIVE_INFINITY,hiX=Double.NEGATIVE_INFINITY,loZ=Double.POSITIVE_INFINITY,hiZ=Double.NEGATIVE_INFINITY,side=0;
         for(int i=a;i<=b;i++){var p=rivers.world(river.face(),river.x(i),river.z(i));loX=Math.min(loX,p[0]);hiX=Math.max(hiX,p[0]);loZ=Math.min(loZ,p[1]);hiZ=Math.max(hiZ,p[1]);side=Math.max(side,river.side(i));}
