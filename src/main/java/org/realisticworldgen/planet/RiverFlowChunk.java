@@ -35,6 +35,11 @@ public final class RiverFlowChunk {
     /** One column costs this many bytes on the wire. */
     public static final int COLUMN_BYTES=11;
     private static final double TWO_PI=Math.PI*2;
+    // A dry chunk only owns its position and field identity. The private
+    // empty arrays are immutable and can be shared across worlds and workers.
+    private static final int[] NO_COLUMNS=new int[0];
+    private static final float[] NO_SAMPLES=new float[0];
+    private static final Scale[] NO_SCALES=new Scale[0];
     private static final short[] NO_SLOTS=new short[COLUMNS];
     static {Arrays.fill(NO_SLOTS,(short)-1);}
 
@@ -66,6 +71,10 @@ public final class RiverFlowChunk {
         this.chunkX=chunkX;this.chunkZ=chunkZ;this.identity=identity;this.scales=scales;this.slotOf=slotOf;this.count=count;
         this.local=local;this.minY=minY;this.span=span;this.angleQ=angleQ;this.speedQ=speedQ;this.scaleIndex=scaleIndex;
         this.rapidByte=rapidByte;this.lateralQ=lateralQ;
+        if(count==0) {
+            dirX=dirZ=baseSpeed=NO_SAMPLES;
+            return;
+        }
         dirX=new float[count];dirZ=new float[count];baseSpeed=new float[count];
         for(int i=0;i<count;i++) {
             double angle=angleQ[i]*TWO_PI/65536.0;
@@ -76,8 +85,8 @@ public final class RiverFlowChunk {
 
     /** A chunk with no river column: the quick-reject answer ("no river"), never written to the wire. */
     public static RiverFlowChunk empty(int chunkX,int chunkZ,long identity) {
-        return new RiverFlowChunk(chunkX,chunkZ,identity,new Scale[0],NO_SLOTS,0,new int[0],new int[0],new int[0],new int[0],
-                new int[0],new int[0],new int[0],new int[0]);
+        return new RiverFlowChunk(chunkX,chunkZ,identity,NO_SCALES,NO_SLOTS,0,
+                NO_COLUMNS,NO_COLUMNS,NO_COLUMNS,NO_COLUMNS,NO_COLUMNS,NO_COLUMNS,NO_COLUMNS,NO_COLUMNS);
     }
 
     /**
@@ -130,6 +139,9 @@ public final class RiverFlowChunk {
         if(slot==0)return empty(chunkX,chunkZ,identity);
         Scale[] table=new Scale[keyCount];
         for(int j=0;j<keyCount;j++)table[j]=Scale.one(keys[j]);
+        // These arrays are local to the builder. Only trim them if the scale
+        // limit actually discarded columns.
+        if(slot==n)return new RiverFlowChunk(chunkX,chunkZ,identity,table,slotOf,slot,local,minY,span,angle,speed,index,rapid,lat);
         return new RiverFlowChunk(chunkX,chunkZ,identity,table,slotOf,slot,Arrays.copyOf(local,slot),Arrays.copyOf(minY,slot),
                 Arrays.copyOf(span,slot),Arrays.copyOf(angle,slot),Arrays.copyOf(speed,slot),Arrays.copyOf(index,slot),
                 Arrays.copyOf(rapid,slot),Arrays.copyOf(lat,slot));

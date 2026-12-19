@@ -4,6 +4,12 @@ A shared library for finite planet worlds. Core builds the terrain model that Wo
 
 Core by itself leaves the vanilla world picker unchanged. Add World Generator to create a planet.
 
+## River memory use in 0.10.1
+
+Dry river chunks now share empty storage. Chunks with water keep their column arrays when every column fits. On our Java 25 test machine, constructing a dry chunk allocated 88 bytes, down from 280. For a chunk with 256 river columns, allocation fell from 37,400 to 29,080 bytes. These measurements cover the river data structure only.
+
+The river encoder produced identical bytes across 1,536 comparison cases. Terrain and saved data stay on generation 240.
+
 ## Warm riverbanks in 0.10.0
 
 **Start a new generation 240 planet.** Keep generation 239 saves on Core 0.9.1 and World Generator 0.10.1 with Biomes 0.3.3 and Mobs 0.52.0 if installed. Keep older saves on their original versions.
@@ -67,13 +73,13 @@ While a planet was loading, an oasis waiting for erosion data could block other 
 
 </details>
 
-## Install 0.10.0
+## Install 0.10.1
 
-**Start a new generation 240 planet.** Keep generation 239 saves on Core 0.9.1 and World Generator 0.10.1 with Biomes 0.3.3 and Mobs 0.52.0 if installed. Keep older saves on their original versions. Install matching versions on the client and server.
+Back up your world before updating. Generation 240 planets can stay on generation 240. Keep generation 239 worlds on Core 0.9.1 and World Generator 0.10.1 with Biomes 0.3.3 and Mobs 0.52.0 if installed. Keep older worlds on their original versions. Install matching versions on the client and server.
 
-Download [`cheesefries-core-0.10.0.jar`](https://github.com/ryanhassell/cheesefries-core/releases/download/v0.10.0/cheesefries-core-0.10.0.jar) and place it in the instance’s `mods` folder. Remove the previous jar and any old combined Realistic Worldgen jar.
+Download [`cheesefries-core-0.10.1.jar`](https://github.com/ryanhassell/cheesefries-core/releases/download/v0.10.1/cheesefries-core-0.10.1.jar) and place it in the instance’s `mods` folder. Remove the previous jar and any old combined Realistic Worldgen jar.
 
-Core runs on its own. Add [World Generator 0.11.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.11.0) to create planets. Use Minecraft Java Edition **26.3**, Java **25**, Fabric Loader **0.19.5** and Fabric API **0.160.5+26.3**.
+Core runs on its own. Add [World Generator 0.11.1](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.11.1) to create planets. Use Minecraft Java Edition **26.3**, Java **25**, Fabric Loader **0.19.5** and Fabric API **0.160.5+26.3**.
 
 ## Build from source
 
@@ -81,6 +87,6 @@ With JDK 25, run `./gradlew build` or `.\gradlew.bat build` on Windows. The inst
 
 ## Related mods
 
-[World Generator 0.11.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.11.0) · [Biomes 0.4.0](https://github.com/ryanhassell/cheesefries-biomes/releases/tag/v0.4.0) · [Mobs 0.53.0](https://github.com/ryanhassell/cheesefries-mobs/releases/tag/v0.53.0)
+[World Generator 0.11.1](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.11.1) · [Biomes 0.4.1](https://github.com/ryanhassell/cheesefries-biomes/releases/tag/v0.4.1) · [Mobs 0.54.1](https://github.com/ryanhassell/cheesefries-mobs/releases/tag/v0.54.1)
 
 Released under the [MIT license](LICENSE).
