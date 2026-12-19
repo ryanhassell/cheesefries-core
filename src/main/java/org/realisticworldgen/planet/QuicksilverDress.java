@@ -205,7 +205,7 @@ public final class QuicksilverDress {
     public static final double POOL_CHANCE=.35;
     public static final int POOL_MARGIN=3,POOL_MIN=2,POOL_MAX=24,DAM_MAX=3;
 
-    public static final boolean DAM_SWITCH=false;
+    public static final boolean DAM_SWITCH=true;
 
     /** One region pool: its cells at one level (one deep), and the sinter dams that close it (empty while the switch is off). */
     public record Pool(int y,java.util.List<int[]> cells,java.util.List<int[]> dams) {
@@ -228,7 +228,7 @@ public final class QuicksilverDress {
      * Finds the region pools of a chunk: at each level the 4-connected components of floor cells (air with a solid below and air above)
      * of 2 to 24 cells, all at least 3 cells from the chunk edge, every horizontal neighbour of which is in the component or a solid cell
      * inside the chunk, whose lowest cell wins the roll {@code hp < POOL_CHANCE * k}. With {@code dams} a neighbour that is a floor
-     * cell under a low ceiling may be closed by a sinter dam (at most three, inside the margin).
+     * cell under a low ceiling may be closed by a sinter dam (at most three blocks on two sides, inside the margin).
      */
     public java.util.List<Pool> pools(Cells c,int minX,int minZ,int yLo,int yHi,Fade fade,Gate gate,boolean dams) {
         var out=new java.util.ArrayList<Pool>();
@@ -260,11 +260,18 @@ public final class QuicksilverDress {
                 // The lowest cell is the smallest z then x, so the roll does not depend on the traversal.
                 cells.sort((a,b)->a[1]!=b[1]?Integer.compare(a[1],b[1]):Integer.compare(a[0],b[0]));
                 var dam=new java.util.ArrayList<int[]>();boolean closed=true;
+                int openSides=0;
                 for(var p:cells) {
-                    for(var s:SIDES) {
+                    if(clear.keeps(minX+p[0],y,minZ+p[1])) {closed=false;break;}
+                    for(int i=0;i<SIDES.length;i++) {
+                        var s=SIDES[i];
                         int nx=p[0]+s[0],nz=p[1]+s[1];
-                        if(inList(cells,nx,nz)||inList(dam,nx,nz))continue;
+                        if(inList(cells,nx,nz))continue;
                         if(solid(c.at(minX+nx,y,minZ+nz)))continue;
+                        // A narrow gap may span three cells but at most two sides.
+                        openSides|=1<<i;
+                        if(Integer.bitCount(openSides)>2||clear.keeps(minX+nx,y,minZ+nz)){closed=false;break;}
+                        if(inList(dam,nx,nz))continue;
                         boolean margin=nx>=lo&&nx<=hi&&nz>=lo&&nz<=hi;
                         if(dams&&margin&&c.at(minX+nx,y,minZ+nz)==AIR&&solid(c.at(minX+nx,y-1,minZ+nz))&&dam.size()<DAM_MAX)dam.add(new int[]{nx,nz});
                         else closed=false;
