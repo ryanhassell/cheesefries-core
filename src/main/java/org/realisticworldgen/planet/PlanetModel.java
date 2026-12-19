@@ -19,7 +19,7 @@ public final class PlanetModel {
      *  239. Volcanoes form groups and gaps along the arc crest and snow builds up in layers.
      *  238. A fallen tree in sable country may have a hollow trunk when Mobs is installed.
      *  Keep new decoration separate from the solid logs of version 237. */
-    public static final int ALGORITHM_VERSION=242;
+    public static final int ALGORITHM_VERSION=243;
     /** R384. Metres under the salar clause's own height bar at which the sampler still asks the pan rule, so a column
      *  the plane would RAISE onto a datum is asked as well as one it would cut. The bar is read on the cells and the
      *  gate here on the column, and a pan's own floor sits below its cells' mean by exactly this sort of margin. */
@@ -500,7 +500,7 @@ public final class PlanetModel {
     public List<String> landformsBuilt() {
         Object[] built={sodaLakes,sulfurFlats,blueHoles,brinePools,travertineTerraces,hotSprings,limnicLakes,tiankengs,anchialineCaves,
                 stoneForests,fairyChimneys,patternedGround,thermokarst,beaverColonies,otterHolts,prairiePotholes,termiteMounds,glaciers,
-                mudVolcanoes,crystalCaves,iceCaves,frozenFalls,lavaTubes,obsidianFlows,peatBogs,saltCaves,bioBays,hydrothermalVents,
+                mudVolcanoes,crystalCaves,frozenFalls,lavaTubes,obsidianFlows,peatBogs,saltCaves,bioBays,hydrothermalVents,
                 rainbowMountains,geyserBasins,yardangs,gypsumDunes,salars,slotCanyons,volcanoes.lakesWarm()?volcanoes:null};
         var names=new ArrayList<String>();
         for(int k=0;k<built.length;k++) if(built[k]!=null) names.add(LANDFORM_NAMES[k]);
@@ -510,7 +510,7 @@ public final class PlanetModel {
     public static int landformCount() {return LANDFORM_NAMES.length;}
     private static final String[] LANDFORM_NAMES={"soda lakes","sulfur flats","blue holes","brine pools","travertine terraces","hot springs",
             "limnic lakes","tiankengs","anchialine caves","stone forests","fairy chimneys","patterned ground","thermokarst","beaver colonies",
-            "otter holts","prairie potholes","termite mounds","glaciers","mud volcanoes","crystal caves","ice caves","frozen falls","lava tubes",
+            "otter holts","prairie potholes","termite mounds","glaciers","mud volcanoes","crystal caves","frozen falls","lava tubes",
             "obsidian flows","peat bogs","salt caves","bioluminescent bays","hydrothermal vents","rainbow mountains","geyser basins","yardangs",
             "gypsum dunes","salars","slot canyons","crater lakes"};
     PlanetModel(DataInput in,long seed,PlanetConfig config) throws IOException { this(in,seed,config,RiverFormOptions.PRODUCTION); }
@@ -1469,19 +1469,6 @@ public final class PlanetModel {
         }
         return built;
     }
-    /** R210. The ice caves: cold traps behind descending entrances in cold carbonate country. Lazy for the sulfur flats' reason,
-     *  on its own lock: never read by the sampler, built from finished columns ({@link #column}); each cave's blocks are
-     *  resolved on first touch. */
-    private volatile IceCaves iceCaves;
-    private final Object iceCaveLock=new Object();
-    public IceCaves iceCaves() {
-        IceCaves built=iceCaves;
-        if(built==null) synchronized(iceCaveLock) {
-            built=iceCaves;
-            if(built==null) iceCaves=built=timed("IceCaves",()->new IceCaves(this));
-        }
-        return built;
-    }
     /** R214. The waterfalls the climate freezes. Lazy, on its own lock: never read by the sampler; each fall is decided from
      *  finished columns ({@link #column}) on its first touch, and the planet's list only when something asks for all of them. */
     private volatile FrozenFalls frozenFalls;
@@ -1900,7 +1887,7 @@ public final class PlanetModel {
         // Longest first (MEDIUM, seed 847): the hot springs read the geyser basins and the terraces, which start at once
         // beside them rather than inside them.
         java.util.List<Runnable> builds=java.util.List.of(this::geyserBasins,this::travertineTerraces,this::hotSprings,this::saltCaves,
-                this::obsidianFlows,this::crystalCaves,this::iceCaves,this::peatBogs,this::stoneForests,this::fairyChimneys,
+                this::obsidianFlows,this::crystalCaves,this::peatBogs,this::stoneForests,this::fairyChimneys,
                 this::limnicLakes,this::thermokarst,this::patternedGround,this::sulfurFlats,this::lavaTubes,this::prairiePotholes,
                 this::brinePools,this::hydrothermalVents,this::mudVolcanoes,this::blueHoles,this::bioBays,this::tiankengs,
                 this::anchialineCaves,this::glaciers,this::frozenFalls,this::termiteMounds,this::beaverColonies,this::otterHolts,

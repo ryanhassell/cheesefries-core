@@ -52,7 +52,6 @@ public final class CaveRegistry {
         TOWER_KARST("tower_karst",Kind.UNDERCUT,Stage.CARVE,"the undercut at a tower's foot and the cave storey under the plain"),
         ANCHIALINE("anchialine",Kind.PASSAGE,Stage.CARVE,"a flooded coastal conduit with a fresh lens over a halocline"),
         CRYSTAL_CAVE("crystal_cave",Kind.CHAMBER,Stage.CARVE,"a selenite chamber over hot ground"),
-        ICE_CAVE("ice_cave",Kind.PASSAGE,Stage.CARVE,"a frozen cave under cold ground"),
         SALT_CAVE("salt_cave",Kind.PASSAGE,Stage.CARVE,"galleries and rooms in bedded salt under a salt flat"),
         SLOT_CANYON("slot_canyon",Kind.ADJUNCT,Stage.CARVE,"a flash-flood corridor cut into a sandstone bench (not a cave: carved in the same stage)"),
         TALUS_CAVE("talus_cave",Kind.PASSAGE,Stage.CARVE,"angular passages under a steep hard-rock talus apron"),
@@ -102,7 +101,7 @@ public final class CaveRegistry {
      *  earlier settlement skips that authority. Mercury runs later, at the end of biome decoration: its block adapter sees
      *  the settled cells and refuses a complete chunk slice if it encounters liquid, furnishings, or a broken intended shell. */
     public static final List<Type> CARVE_ORDER=List.of(Type.BLUE_HOLE,Type.BRINE_POOL,Type.CAVE_RIVER,Type.TIANKENG,Type.TOWER_KARST,
-            Type.ANCHIALINE,Type.CRYSTAL_CAVE,Type.ICE_CAVE,Type.SALT_CAVE,Type.SLOT_CANYON,
+            Type.ANCHIALINE,Type.CRYSTAL_CAVE,Type.SALT_CAVE,Type.SLOT_CANYON,
             Type.TALUS_CAVE,Type.CREVICE_CAVE,
             Type.SANDSTONE_CAVE,Type.HYPOGENE_CAVE,Type.TRAVERTINE_CAVE,Type.ROCK_ARCH,Type.SEA_CAVE,Type.SEA_CAVE_EXTENSION,Type.FLANK_MARGIN_CAVE,Type.SOLVER,Type.INTERLEVEL_AVEN,Type.RIVER_CAVERN,Type.RIVER_CASCADE,Type.RIVER_SUMP_AIR_BELL,Type.RIVER_ENTRENCHED_MEANDER,Type.LOST_WORLD);
     /** Systems laid after the surface pass and, for glacier caves, after their host ice. */
@@ -160,7 +159,6 @@ public final class CaveRegistry {
         systems.put(Type.ANCHIALINE,new AnchialineSystem(model));
         systems.put(Type.CRYSTAL_CAVE,new CrystalSystem(model));
         systems.put(Type.MERCURY_CAVE,new MercurySystem(model));
-        systems.put(Type.ICE_CAVE,new IceSystem(model));
         systems.put(Type.SALT_CAVE,new SaltSystem(model));
         systems.put(Type.SLOT_CANYON,new SlotCanyonSystem(model));
         systems.put(Type.TALUS_CAVE,new MechanicalSystem(model,Type.TALUS_CAVE,MechanicalCaves.Type.TALUS));
@@ -764,27 +762,6 @@ public final class CaveRegistry {
         }
     }
 
-    private record IceSystem(PlanetModel model) implements System {
-        @Override public Type type() {return Type.ICE_CAVE;}
-        @Override public boolean touches(int minX,int minZ) {return model.iceCaves().touches(minX,minZ);}
-        @Override public boolean claims(int x,int y,int z) {return model.iceCaves().claims(x,y,z);}
-        @Override public int[] hollowSpans(int bx,int bz) {
-            var in=model.iceCaves().in(Math.floorDiv(bx,16)*16,Math.floorDiv(bz,16)*16);
-            if(in.isEmpty()) return EMPTY;
-            int lo=Integer.MAX_VALUE,hi=Integer.MIN_VALUE;
-            for(var c:in) if(bx>=c.minX&&bx<=c.maxX&&bz>=c.minZ&&bz<=c.maxZ) {lo=Math.min(lo,c.minY);hi=Math.max(hi,c.maxY);}
-            if(lo>hi) return EMPTY;
-            return spans(lo,hi,y->{for(var c:in) if(c.contains(bx,y,bz)&&c.code(bx,y,bz).interior()) return true;return false;});
-        }
-        @Override public List<Body> bodies() {
-            var out=new ArrayList<Body>();
-            for(var c:model.iceCaves().caves()) {
-                var chunks=new HashSet<Long>();box(chunks,c.minX,c.maxX,c.minZ,c.maxZ);
-                out.add(new Body("c"+c.id,c.length,chunks));
-            }
-            return out;
-        }
-    }
 
     private record CrystalSystem(PlanetModel model) implements System {
         @Override public Type type() {return Type.CRYSTAL_CAVE;}

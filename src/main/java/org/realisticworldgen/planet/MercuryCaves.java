@@ -553,5 +553,5 @@ public final class MercuryCaves {
         return out;
     }
     private static final List<CaveRegistry.Type> RIVALS=List.of(CaveRegistry.Type.CAVE_RIVER,CaveRegistry.Type.CRYSTAL_CAVE,
-            CaveRegistry.Type.ICE_CAVE,CaveRegistry.Type.LAVA_TUBE,CaveRegistry.Type.SALT_CAVE,CaveRegistry.Type.TIANKENG,CaveRegistry.Type.ANCHIALINE);
+            CaveRegistry.Type.LAVA_TUBE,CaveRegistry.Type.SALT_CAVE,CaveRegistry.Type.TIANKENG,CaveRegistry.Type.ANCHIALINE);
 }

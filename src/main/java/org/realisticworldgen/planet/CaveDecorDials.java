@@ -112,10 +112,8 @@ public final class CaveDecorDials {
     public static final double VINE_P=.18;
 
     // ------------------------------------------------------------------------------------------------ cold
-    /** Cold (0..1, {@link Icicles#cold}) from which a cave's floor near a mouth takes ice and snow, and from which its formations are icicles (frozen drip). */
-    public static final double COLD_FROST=.30,COLD_ICICLES=.55;
+    /** Cold threshold for frost near an entrance. */
+    public static final double COLD_FROST=.30,FROZEN_DRIP=.55;
     /** Share of a cold floor within the light that is snow, and of a cold wall that is ice. */
     public static final double SNOW_FLOOR=.5,ICE_WALL=.35;
-    /** Ice is not lime-bound and not patchy: the least regional richness of a frozen cave's icicles, and how much the daylight at a mouth (where the freeze and the thaw alternate) makes a cluster of them. */
-    public static final double ICE_REGION_MIN=.6,ICE_MOUTH=.9;
 }

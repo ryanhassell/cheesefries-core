@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *      times what share of the passage's water drips (a canyon is a stream, a room drips); a flooded passage is not dripped on; frozen ground does not drip.</li>
  *  <li><b>carbonate</b>: the carbonate share of the rock between the roof and the ground (to 48 blocks over the roof), from the stratigraphic column. Water
  *      that has not passed through limestone has no lime to lay down, so a passage under a sandstone cap has no flowstone whatever its drip.</li>
- *  <li><b>cold</b> ({@link Icicles#cold} of the temperature): the surface temperature at the ground over the passage, on the model's climate scale, plus the
+ *  <li><b>cold</b>: the surface temperature at the ground over the passage, on the model's climate scale, plus the
  *      geothermal gradient ({@link CaveDecorDials#GEOTHERM} per block of depth). 1 is a cave where moving water freezes.</li>
  *  <li><b>show</b>: how much of a show cave the passage is: its size ({@code sqrt(halfWidth x halfHeight)} from {@link CaveDecorDials#SHOW_R0} to {@code SHOW_R1})
  *      and rooms outright. Halls are dense and passages sparse because of it.</li>
@@ -75,7 +75,7 @@ public final class CaveEnvironment {
         // cold: the surface temperature at the ground over the passage, warmed by the depth
         double surface=Glaciers.temperature(model,mx,mz,ground);
         double temperature=surface+CaveDecorDials.GEOTHERM*Math.min(depth,CaveDecorDials.GEOTHERM_DEPTH_CAP);
-        double cold=Icicles.cold(temperature);
+        double cold=Noise.smooth(Noise.clamp((Glaciers.ELA-temperature)/(Glaciers.ELA-Freezing.MOVING_WATER),0,1));
         // humidity
         double base=switch(type) {
             case EPIPHREATIC->CaveDecorDials.HUMID_EPIPHREATIC;case PHREATIC->CaveDecorDials.HUMID_PHREATIC;
@@ -147,9 +147,6 @@ public final class CaveEnvironment {
     public double patch(long salt,double x,double z,double w) {return field(salt,x,0,z,w);}
     /** How dressed a passage is at a column, 0 to 1 and over: carbonate x drip^0.6 x (BASE + SHOW x show) x region. The speleothems are laid by this and the clusters. */
     public double adornment(Seg e,double x,double z) {
-        double passage=CaveDecorDials.ADORN_BASE+CaveDecorDials.ADORN_SHOW*e.show();
-        // a cave that is cold enough to freeze its drip hangs ice from any rock: the meltwater is the supply, and the lime is not needed
-        if(e.cold()>=CaveDecorDials.COLD_ICICLES) return Math.pow(Math.max(0,e.meltwater()),.6)*passage*Math.max(region(x,z),CaveDecorDials.ICE_REGION_MIN);
         return adornment(e,x,z,e.carbonate());
     }
     /** The same for a mineral that is not lime: {@code supply} (0 to 1, {@link Speleothems.Family#supply}) stands where the soluble share of the rock was. */

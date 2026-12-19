@@ -18,7 +18,7 @@ public final class StormDamageEngine {
     /** A column the engine can damage: the walk facade plus the attachment hosts. */
     public interface DamageColumn extends StormColumnWalk.Column {
 
-        /** Whether the block at {@code y} hosts a weather cover, surface coating or icicle root (tearing it would drop that entry): skipped. */
+        /** Whether the block at {@code y} hosts a weather cover or surface coating (tearing it would drop that entry): skipped. */
         boolean hostsAttachment(int y);
     }
 

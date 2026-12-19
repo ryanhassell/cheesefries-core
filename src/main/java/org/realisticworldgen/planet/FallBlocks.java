@@ -15,7 +15,7 @@ package org.realisticworldgen.planet;
  *  under the lip, walled by the rock either side.
  *
  *  And, where the climate freezes moving water (R214, {@link FrozenFalls}), the same fall in ice: its curtain as columns and
- *  draperies of ice, its plunge pool and the river above iced over and drifted with snow, icicles under the lip. Then no
+ *  draperies of ice, its plunge pool and the river above iced over and drifted with snow. Then no
  *  water in the fall moves.
  *
  *  The chunk generator lays the codes and the report tools read the same codes, so a render of a fall is the blocks the
@@ -23,14 +23,14 @@ package org.realisticworldgen.planet;
 public final class FallBlocks {
     private FallBlocks() {}
     public static final int AIR=0,ROCK=1,SOURCE=2,FALL=3,FLOW=10;
-    /** R214's ice, snow and icicles. {@code SNOW} plus 1 to 3 is a snow layer that many layers deep; the icicles hang down. */
-    public static final int ICE=20,PACKED_ICE=21,BLUE_ICE=22,SNOW_BLOCK=23,POWDER_SNOW=24,ICICLE_TIP=25,ICICLE_MIDDLE=26,ICICLE_BASE=27,SNOW=30;
+    /** R214's ice and snow. {@code SNOW} plus 1 to 3 is a snow layer that many layers deep. */
+    public static final int ICE=20,PACKED_ICE=21,BLUE_ICE=22,SNOW_BLOCK=23,POWDER_SNOW=24,SNOW=30;
     /** Whether a code is liquid water: still, falling, or flowing at an amount. */
     public static boolean water(int code) {return code==SOURCE||code==FALL||code>FLOW&&code<=FLOW+7;}
-    /** Whether a code is a full block of ice or snow a fluid cannot enter and an icicle can hang from. */
+    /** Whether a code is a full block of ice or snow a fluid cannot enter. */
     public static boolean frozen(int code) {return code>=ICE&&code<=POWDER_SNOW;}
-    /** Whether a code is a block a fluid runs into as it would into air: an icicle or a snow layer. */
-    public static boolean open(int code) {return code==AIR||code>=ICICLE_TIP&&code<=ICICLE_BASE||code>SNOW&&code<=SNOW+8;}
+    /** Whether a code is a block a fluid runs into as it would into air: a snow layer. */
+    public static boolean open(int code) {return code==AIR||code>SNOW&&code<=SNOW+8;}
     /** The blocks of a column the ordinary rule lays: rock to the model height, water above it to the water level,
      *  falling above the pool where the model has a sheet. */
     public static int ordinary(PlanetModel.Sample s,int y) {
@@ -94,7 +94,7 @@ public final class FallBlocks {
         var column=of(model,x,z);
         if(column==null||y>Math.floor(model.column(x,z).height())) return false;
         int code=column.at(y);
-        return code==AIR||code>=ICICLE_TIP&&code<=ICICLE_BASE;
+        return code==AIR;
     }
     /** What water a column holds at y for its neighbours, before this pass: 8 for still or falling water with more water
      *  above it, -1 for the nominal top of a sheet (itself fed from beside), 0 for none. */

@@ -1,6 +1,6 @@
 package org.realisticworldgen.planet;
 
-/** The model's one idea of what is cold enough to freeze moving water (R210, R214).
+/** The model's one idea of what is cold enough to freeze moving water (R214).
  *
  *  Standing water freezes at any frost; MOVING water does not. A river, a waterfall's spray, a seep running down a cave wall
  *  keep flowing through nights and short cold spells because the flow carries heat and breaks the skin of ice as it forms, and
@@ -10,11 +10,7 @@ package org.realisticworldgen.planet;
  *
  *  Every feature that freezes moving water reads it here and nowhere else: the frozen river biome over a carved channel
  *  ({@code PlanetBiomeSource}), the open river a sulfuric bed needs ({@link SubBiomes#sulfurRiver}), a waterfall's rimed spray
- *  ({@link PlanetModel#sprayBand}), the ice caves' cold trap
- *  ({@link IceCaves}), whose seeps freeze only where the winter air sinking into the cave would freeze them, and R214's frozen
- *  waterfalls ({@link FrozenFalls}), which freeze a fall only where every column its water moves through is at or below the line,
- *  and lay each block of ice only in a column that is. A cave does not lower the line: its cold trap only keeps the
- *  winter the surface already has, which is why an ice cave is iced near its entrance and ordinary rock deeper in. */
+ *  ({@link PlanetModel#sprayBand}), and the waterfalls that freeze in winter under R214. */
 public final class Freezing {
     private Freezing() {}
     /** The climate temperature at or below which moving water freezes: vanilla's frozen band. */

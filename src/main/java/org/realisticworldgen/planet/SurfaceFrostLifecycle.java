@@ -8,7 +8,7 @@ public final class SurfaceFrostLifecycle {
 
     /**
      * Decides only the weather system's own state. {@code ownedFrost=false} can never return MELT, which is the mutation
-     * boundary preventing weather from removing cave hoar frost, snow, vegetation, or player blocks.
+     * boundary preventing weather from removing snow, vegetation, or player blocks.
      */
     public static Action decide(boolean ownedFrost,double frostPotential) {
         frostPotential=Noise.clamp(frostPotential,0,1);

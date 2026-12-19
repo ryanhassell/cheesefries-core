@@ -23,7 +23,6 @@ import java.util.concurrent.ConcurrentHashMap;
  *      gaps between the extra draperies never erase that flowing curtain. A hard freeze adds more overlapping relief;</li>
  *  <li>its skin is white packed ice streaked down its length with clear glaze and, low on a hard fall, blue; its core is
  *      packed and blue ice;</li>
- *  <li>icicles fringe the overflow, the ends of short draperies, the undersides of bulges and the roof of the recess;</li>
  *  <li>the plunge pool and the river above ice over, clear ice drifted with snow (powder snow where the ice lies on the
  *      bed), packed spray ice round the foot, the water under the ice left still; and a block of ice holds back any water
  *      that the frozen curtain used to wall in.</li>
@@ -32,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *  roar from moving water standing on a pool ({@code WaterfallSpray}), and there is none.
  *
  *  Vanilla blocks where vanilla is honest (R225): {@code ice}, {@code packed_ice}, {@code blue_ice}, {@code snow_block},
- *  {@code snow} and {@code powder_snow}; the icicle is R210's {@code realistic_worldgen:icicle}, which is what a frozen drip is. */
+ *  {@code snow} and {@code powder_snow}. */
 public final class FrozenFalls {
     /** A fall the climate freezes: where its first lip stands, the warmest and coldest temperature read over it, and the
      *  freeze's hardness. */
@@ -181,7 +180,7 @@ public final class FrozenFalls {
             var tiers=frozen.fall.tiers();
             return metres-(tiers.get(k).parameter()-tiers.getFirst().parameter())*frozen.fall.reachLength();
         }
-        /** Whether the column lies where any tier's curtain, cone or icicles can stand. */
+        /** Whether the column lies where any tier's curtain or cone can stand. */
         boolean curtain() {
             for(int k=0;k<curtains.length;k++) if(curtains[k].near(along(k),across)) return true;
             return false;
@@ -346,7 +345,7 @@ public final class FrozenFalls {
             reachAlong=far+1;reachAcross=wide+1;
         }
         private double r(int k) {return Noise.unit(seed^k*0x94D049BB133111EBL);}
-        /** Whether a column's frame can hold any of this tier's curtain, cone or icicles. */
+        /** Whether a column's frame can hold any of this tier's curtain or cone. */
         boolean near(double along,double across) {
             return along>-4.8&&along<reachAlong&&Math.abs(across)<reachAcross;
         }
@@ -451,41 +450,21 @@ public final class FrozenFalls {
         // A hard winter thickens the ice on still water to two blocks.
         if(hardness>.55) for(int y=hi;y>lo;y--)
             if(FallBlocks.frozen(codes[y-lo])&&base[y-lo]==FallBlocks.SOURCE&&base[y-1-lo]==FallBlocks.SOURCE&&codes[y-1-lo]==FallBlocks.SOURCE) codes[y-1-lo]=FallBlocks.ICE;
-        // Snow drifted deeper on the drifts, and icicles under the ice and the rock.
+        // Deepen the snow on drifts.
         long seed=Noise.mix(model.seed^fall.from()*0xC2B2AE3D27D4EB4FL);
         for(int y=hi-1;y>lo;y--) {
-            int above=codes[y+1-lo];
             if(codes[y-lo]!=FallBlocks.AIR) continue;
             int below=codes[y-1-lo];
             if(below==FallBlocks.SNOW_BLOCK&&base[y-1-lo]==FallBlocks.SOURCE) {
                 double drift=drift(seed,x,y-1,z);
                 if(drift>.82-.1*hardness) {codes[y-lo]=FallBlocks.SNOW+1+(drift>.9?1:0);continue;}
             }
-            if(!curtain||!(FallBlocks.frozen(above)&&above!=FallBlocks.POWDER_SNOW||above==FallBlocks.ROCK)) continue;
-            if(!icicleZone(place,y)) continue;
-            double chance=above==FallBlocks.ROCK?.3+.35*hardness:.6+.2*(1-hardness);
-            if(Noise.unit(seed^x*0x9E3779B97F4A7C15L^y*0x632BE59BD9B4E019L^z*0x85157AF5D66D8415L)>=chance) continue;
-            int length=1+(int)(3*Noise.unit(seed*31^x*0x85157AF5D66D8415L^y*0x9E3779B97F4A7C15L^z*0x632BE59BD9B4E019L));
-            int room=0;
-            while(room<length&&y-room>lo&&codes[y-room-lo]==FallBlocks.AIR&&codes[y-room-1-lo]==FallBlocks.AIR) room++;
-            if(room==0) continue;
-            for(int j=0;j<room;j++)
-                codes[y-j-lo]=j==room-1?FallBlocks.ICICLE_TIP:j==0?FallBlocks.ICICLE_BASE:FallBlocks.ICICLE_MIDDLE;
-            y-=room;
         }
         boolean any=false;
         for(int i=0;i<n;i++) {
             if(!explicit[i]&&codes[i]==base[i]) codes[i]=-1; else any=true;
         }
         return any?new FallBlocks.Column(lo,hi,codes):liquid;
-    }
-    /** Where under a curtain icicles hang: the overflow and the draperies over the pool, and the recess behind. */
-    private static boolean icicleZone(Place place,int y) {
-        for(int k=0;k<place.curtains.length;k++) {
-            var c=place.curtains[k];double along=place.along(k);
-            if(y>c.bottom+1&&y<c.top&&along>-4.8&&along<c.reachAlong&&Math.abs(place.across)<=c.half+1.5) return true;
-        }
-        return false;
     }
     private static double drift(long seed,int x,int y,int z) {
         return Noise.clamp(.5+.5*Noise.value(seed^0xD71F7L,x/6.5,y/4.,z/6.5)+.18*(Noise.unit(seed^x*0x9E3779B97F4A7C15L^z*0x632BE59BD9B4E019L)-.5),0,1);
