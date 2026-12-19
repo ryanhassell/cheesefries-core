@@ -112,7 +112,21 @@ public final class Deposits {
          *  fluorite table has a row for ({@link #rowUnits}), else the vein would lay nothing. */
         FLUORITE_VEIN(Ore.FLUORITE,units(Lithology.Unit.GRANITE,Lithology.Unit.LIMESTONE),"fluorite vein",256,.25,1.0,Geology.Province.CRATON,Geology.Province.CARBONATE),
         /** NO-5a: a layered platinum reef in the country rock of an ophiolite (peridotite, serpentinite): a banded body whose thin ore layers are the reef. */
-        REEF_PLATINUM(Ore.PLATINUM,units(Lithology.Unit.PERIDOTITE,Lithology.Unit.SERPENTINITE),"platinum reef",512,.30,1.0,Geology.Province.ULTRAMAFIC);
+        REEF_PLATINUM(Ore.PLATINUM,units(Lithology.Unit.PERIDOTITE,Lithology.Unit.SERPENTINITE),"platinum reef",512,.30,1.0,Geology.Province.ULTRAMAFIC),
+        /** Paired galena and sphalerite pods. Country-rock bodies require a carbonate bed.
+         *  The skarn variant is only seeded by a contact aureole. */
+        GALENA_ZINC(Ore.LEAD,Ore.ZINC,units(Lithology.Unit.LIMESTONE,Lithology.Unit.KARST),
+                "lead-zinc pod",256,.30,1.0,Geology.Province.CARBONATE,Geology.Province.SEDIMENTARY),
+        SKARN_LEAD_ZINC(Ore.LEAD,Ore.ZINC,"lead-zinc skarn",256,0,.5,
+                Geology.Province.CARBONATE,Geology.Province.SEDIMENTARY,Geology.Province.SANDSTONE),
+        /** Keep the earlier seed ordinals intact. Ruby and jade carry their own vein rock.
+         *  The other three require a matching country-rock unit at the centre of the body. */
+        MARBLE_RUBY(Ore.RUBY,"ruby in marble",512,.30,1,Geology.Province.METAMORPHIC,Geology.Province.CARBONATE),
+        BASALT_SAPPHIRE(Ore.SAPPHIRE,units(Lithology.Unit.BASALT),"sapphire in basalt",512,.30,1,Geology.Province.VOLCANIC),
+        SCHIST_GARNET(Ore.GARNET,units(Lithology.Unit.GNEISS),"garnet lens",256,.40,1,Geology.Province.METAMORPHIC),
+        SERPENTINE_JADE(Ore.JADE,"jade in serpentinite",512,.40,1,Geology.Province.ULTRAMAFIC),
+        SANDSTONE_OPAL(Ore.OPAL,units(Lithology.Unit.SANDSTONE,Lithology.Unit.RED_SANDSTONE),
+                "opal seam",512,.30,1,Geology.Province.SANDSTONE);
         public final Ore ore;public final String label;public final int spacing;public final double accept,weight;
         /** NO-4: the second ore this body type carries beside {@link #ore} (silver in an epithermal vein), or null. A second ore has no anchor and
          *  no body of its own: {@link #of} still means the primary ore only; {@link #carrying} serves the locate gates. */
@@ -284,6 +298,11 @@ public final class Deposits {
                 s=1;
                 if(gate) s*=.4+.6*field(0xB4L,x,z,900);
             }
+            case GALENA_ZINC->{
+                s=province==Geology.Province.CARBONATE?1:.55;
+                if(gate) s*=smoothstep(.32,.66,field(0xB5L,x,z,1200));
+            }
+            case SKARN_LEAD_ZINC->s=gate?0:1; // include the host province in locate searches
             case SKARN_IRON,SKARN_COPPER->s=0;      // sited in the skarn zone of an aureole, never on a grid
             case PORPHYRY_COPPER->{
                 s=arc(cell)?1:0;
@@ -307,6 +326,10 @@ public final class Deposits {
                 s=province==Geology.Province.CINNABAR?1:(arc(cell)&&touches(cell,p->p==Geology.Province.CINNABAR)?.5:0);
                 if(gate) s*=.45+.55*smoothstep(.3,.6,field(0xAAL,x,z,800));
             }
+            case MARBLE_RUBY->s=!gate||province==Geology.Province.METAMORPHIC?1:0; // carbonate ruby is contact marble only
+            case BASALT_SAPPHIRE->s=sequenceHas(cell,Lithology.Unit.BASALT)?1:0;
+            case SCHIST_GARNET,SERPENTINE_JADE->s=1;
+            case SANDSTONE_OPAL->s=moist<.35?1:0;
             case MARBLE_LAPIS->{
                 s=province==Geology.Province.METAMORPHIC?.65:0;      // the marble interbeds; the contact marble is the aureole's
                 if(gate) s*=smoothstep(.40,.68,field(0xABL,x,z,1300));
@@ -413,6 +436,20 @@ public final class Deposits {
     /** Whether the body's own centre stands in its host rock: the block-level province, not the cell's. */
     private boolean hostAt(Deposit d) {return d.promoted||d.type.hosts.contains(geology.at(d.x,d.z));}
 
+    /** Only the upper 40 blocks carry distinct beds in PlanetChunkGenerator. Leave
+     *  space for soil above and most of the lens below. Try the nearest matching
+     *  stratum first, sampling the same integer column as the terrain painter. */
+    private int mineralDepth(Type type,double x,double z,int ground,double draw) {
+        var profile=model.lithology.profile(Math.floor(x),Math.floor(z));
+        int target=14+(int)(draw*17);
+        for(int offset=0;offset<=16;offset++) {
+            int shallow=target-offset,deep=target+offset;
+            if(shallow>=14&&type.rowUnits.contains(profile.at(ground-shallow))) return shallow;
+            if(offset>0&&deep<=30&&type.rowUnits.contains(profile.at(ground-deep))) return deep;
+        }
+        return -1;
+    }
+
     /** The body of {@code type} at a point, from the draws of {@code cs}. Null where the ground cannot hold it (under water, or
      *  too shallow for the body's depth). */
     Deposit make(Type type,double x,double z,long cs,boolean anchor,boolean promoted) {
@@ -484,7 +521,14 @@ public final class Deposits {
                 p0=sgn1*(.02+.10*r9);p1=sgn2*(.02+.10*r10);p2=1;p3=2+Math.floor(draw(cs,14)*3);
                 if(!type.rowUnits.contains(model.lithology.unit(x,z,y))) return null;
             }
-            case SKARN_IRON,SKARN_COPPER->{
+            case GALENA_ZINC->{
+                if(room<50) return null;
+                a=9+14*r5;b=6+10*r6;c=3+6*r7;
+                int depth=mineralDepth(type,x,z,ground,r8);
+                if(depth<0) return null;
+                y=ground-depth;
+            }
+            case SKARN_LEAD_ZINC,SKARN_IRON,SKARN_COPPER->{
                 if(room<50) return null;
                 a=7+13*r5;b=6+10*r6;c=5+11*r7;y=Math.max(FLOOR+c+4,ground-(20+70*r8));
             }
@@ -512,6 +556,25 @@ public final class Deposits {
             case CINNABAR_STOCKWORK->{
                 if(room<60) return null;
                 a=10+18*r5;b=Math.min(room-10,25+45*r6);c=.075+.07*r7;y=ground-1;
+            }
+            case MARBLE_RUBY,BASALT_SAPPHIRE,SCHIST_GARNET,SERPENTINE_JADE->{
+                if(room<42) return null;
+                a=5+7*r5;b=3+5*r6;c=2+3*r7;
+                if(type.rowUnits.isEmpty()) y=Math.max(FLOOR+c*1.5+2,ground-(14+56*r8));
+                else {
+                    int depth=mineralDepth(type,x,z,ground,r8);
+                    if(depth<0) return null;
+                    y=ground-depth;
+                }
+                p0=.17+.16*r9; // fraction of the marble lens with ruby clusters
+            }
+            case SANDSTONE_OPAL->{
+                if(room<32) return null;
+                a=9+12*r5;b=5+7*r6;c=1.4+1.2*r7;
+                int depth=mineralDepth(type,x,z,ground,r8);
+                if(depth<0||ground-depth<FLOOR+8) return null;
+                y=ground-depth;
+                p0=.035*sgn1*r9;p1=.025*sgn2*r10;
             }
             case MARBLE_LAPIS->{
                 if(room<50) return null;
@@ -595,6 +658,8 @@ public final class Deposits {
         long base=Noise.mix(a.seed^0xC41DL);var out=new ArrayList<Deposit>();
         zoned(out,a,Type.SKARN_IRON,Aureole.Zone.SKARN,1+(int)(draw(base,1)*3),.2,.8,base,0x11);
         zoned(out,a,Type.SKARN_COPPER,Aureole.Zone.SKARN,(int)(draw(base,2)*2.4),.2,.8,base,0x22);
+        zoned(out,a,Type.SKARN_LEAD_ZINC,Aureole.Zone.SKARN,(int)(draw(base,5)*2.4),.2,.8,base,0x55);
+        zoned(out,a,Type.MARBLE_RUBY,Aureole.Zone.MARBLE,(int)(draw(base,6)*1.6),.25,.75,base,0x66);
         zoned(out,a,Type.MARBLE_LAPIS,Aureole.Zone.MARBLE,(int)(draw(base,3)*2.6),.25,.75,base,0x33);
         zoned(out,a,Type.PEGMATITE_EMERALD,Aureole.Zone.HORNFELS,(int)(draw(base,4)*1.8),0,.35,base,0x44);
         return out;
