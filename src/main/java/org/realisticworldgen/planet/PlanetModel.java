@@ -13,10 +13,11 @@ import org.realisticworldgen.planet.riverform.ValleyFloorOptions;
 
 /** Immutable, bounded global fields. Construct once; safely publish before sampling. */
 public final class PlanetModel {
-    /** 239. Volcanoes form groups and gaps along the arc crest and snow builds up in layers.
+    /** 240. Dry lowlands can have harvester ant clearings when Mobs is installed.
+     *  239. Volcanoes form groups and gaps along the arc crest and snow builds up in layers.
      *  238. A fallen tree in sable country may have a hollow trunk when Mobs is installed.
      *  Keep new decoration separate from the solid logs of version 237. */
-    public static final int ALGORITHM_VERSION=239;
+    public static final int ALGORITHM_VERSION=240;
     /** R384. Metres under the salar clause's own height bar at which the sampler still asks the pan rule, so a column
      *  the plane would RAISE onto a datum is asked as well as one it would cut. The bar is read on the cells and the
      *  gate here on the column, and a pan's own floor sits below its cells' mean by exactly this sort of margin. */
