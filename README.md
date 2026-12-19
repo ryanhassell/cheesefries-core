@@ -4,7 +4,16 @@ A shared library for finite planet worlds. Core builds the terrain model that Wo
 
 Core by itself leaves the vanilla world picker unchanged. Add World Generator to create a planet.
 
-## World loading fix
+## Warm riverbanks in 0.10.0
+
+**Start a new generation 240 planet.** Keep generation 239 saves on Core 0.9.1 and World Generator 0.10.1 with Biomes 0.3.3 and Mobs 0.52.0 if installed. Keep older saves on their original versions.
+
+Core now identifies stretches of exposed bank along warm rivers where World Generator can lay down clay. The river keeps its existing shape and water level. Generation 240 also allows harvester ant clearings in dry country when Mobs is installed.
+
+<details>
+<summary>Earlier releases and save compatibility</summary>
+
+## Generation 239 world loading fix
 
 When a planet loaded a volcanic crater, terrain workers could wait on one another indefinitely. Core 0.9.1 lets workers finish sampling before they share the result. This applies to crater lakes and lava pools. Terrain generation stays at 239 and existing generation 239 saves are supported.
 
@@ -56,13 +65,15 @@ In a two-season check on one Small planet, precipitation became less frequent at
 
 While a planet was loading, an oasis waiting for erosion data could block other ponds and stall terrain preparation. Core now lets each pond finish independently. The water level calculation and generation algorithm 238 are unchanged.
 
-## Install 0.9.1
+</details>
 
-Existing generation 239 planets are supported. Install matching versions on the client and server. Keep your previous installation for older saves.
+## Install 0.10.0
 
-Download [`cheesefries-core-0.9.1.jar`](https://github.com/ryanhassell/cheesefries-core/releases/download/v0.9.1/cheesefries-core-0.9.1.jar) and place it in the instance’s `mods` folder. Remove the previous jar and any old combined Realistic Worldgen jar.
+**Start a new generation 240 planet.** Keep generation 239 saves on Core 0.9.1 and World Generator 0.10.1 with Biomes 0.3.3 and Mobs 0.52.0 if installed. Keep older saves on their original versions. Install matching versions on the client and server.
 
-Core runs on its own. Add [World Generator 0.10.1](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.10.1) to create planets. Use Minecraft Java Edition **26.3**, Java **25**, Fabric Loader **0.19.5** and Fabric API **0.160.5+26.3**.
+Download [`cheesefries-core-0.10.0.jar`](https://github.com/ryanhassell/cheesefries-core/releases/download/v0.10.0/cheesefries-core-0.10.0.jar) and place it in the instance’s `mods` folder. Remove the previous jar and any old combined Realistic Worldgen jar.
+
+Core runs on its own. Add [World Generator 0.11.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.11.0) to create planets. Use Minecraft Java Edition **26.3**, Java **25**, Fabric Loader **0.19.5** and Fabric API **0.160.5+26.3**.
 
 ## Build from source
 
@@ -70,6 +81,6 @@ With JDK 25, run `./gradlew build` or `.\gradlew.bat build` on Windows. The inst
 
 ## Related mods
 
-[World Generator 0.10.1](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.10.1) · [Biomes 0.3.3](https://github.com/ryanhassell/cheesefries-biomes/releases/tag/v0.3.3) · [Mobs 0.34.0](https://github.com/ryanhassell/cheesefries-mobs/releases/tag/v0.34.0)
+[World Generator 0.11.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.11.0) · [Biomes 0.4.0](https://github.com/ryanhassell/cheesefries-biomes/releases/tag/v0.4.0) · [Mobs 0.53.0](https://github.com/ryanhassell/cheesefries-mobs/releases/tag/v0.53.0)
 
 Released under the [MIT license](LICENSE).
