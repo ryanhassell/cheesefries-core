@@ -103,7 +103,7 @@ public final class SedimentTransport {
             // stony shore actually is. Without this, provenance alone decided a beach: oceanic crust is
             // volcanic province, so every coastal cell whose own production outweighed its river supply
             // surfaced in basalt and tuff, which is most of them on a small planet.
-            boolean surf=depth>-5&&depth<6&&!(slope>.15&&rock.hardness>.62);
+            boolean surf=depth>-5&&depth<6&&!(slope>.15&&rock.hardness>.62&&steepBank(grid,height,i,to));
             // The complement of that inside the same band, named because it needs its own answer: a shore the
             // surf could NOT sort is steep ground cut into hard rock with the waves breaking on it, and what
             // such a shore shows is the parent rock, not whatever grade happened to settle. Provenance used to
@@ -167,6 +167,23 @@ public final class SedimentTransport {
         for(int i=0;i<count;i++) cover[i]=(float)Math.log1p(deposition(i));
         production=produced;totalDeposition=deposited;
         if(Math.abs(production-totalDeposition)>Math.max(1e-7,production*1e-8))throw new IllegalStateException("Sediment transport failed mass conservation");
+    }
+    /** A steep receiver alone can be a shelf break below a flat beach.
+     *  Require steep hard ground rising behind the waterline too. Both
+     *  slopes use actual neighbour distances, including diagonal links. */
+    static boolean steepBank(PlanetGrid grid,float[] heights,int i,int to) {
+        if(to<0) return false;
+        double rise=.15*grid.config.cellWidth();
+        int sea=grid.config.seaLevel();
+        boolean downhill=false,inland=false;
+        for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++) {
+            if(dx==0&&dz==0) continue;
+            int j=grid.neighbor(i,dx,dz);
+            double required=dx==0||dz==0?rise:rise*Math.sqrt(2);
+            if(j==to&&heights[i]-heights[j]>required) downhill=true;
+            if(heights[j]-Math.max(sea,heights[i])>required) inland=true;
+        }
+        return downhill&&inland;
     }
     /** Whether a cell lies on a delta lobe in air hot and wet enough for mangroves: the one test the sediment
      *  classes and the coast classes both read. */

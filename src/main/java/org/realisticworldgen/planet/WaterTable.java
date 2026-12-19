@@ -195,7 +195,11 @@ public final class WaterTable {
                     head[i]=(float)next;
                 }
                 if(change<TOLERANCE) {sweep++;break;}
-                // Not converging: when the largest change is no smaller after a thousand sweeps than it was at the hundredth, stop early.
+                // A nearly isolated, dry pocket can still drain slowly after
+                // 1,000 sweeps. Accelerate just this tail on fine grids.
+                // A divergent run still falls back to Gauss-Seidel.
+                if(sweep==1000&&w<=64&&w0==OMEGA&&change<.1) w0=1.8;
+                // Stop a divergent run early if the largest change still exceeds one block.
                 if(sweep==1000&&change>1) break;
             }
             if(change<TOLERANCE||w0==1.0) break;
