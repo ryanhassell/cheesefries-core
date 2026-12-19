@@ -807,13 +807,29 @@ public final class PlanetModel {
         double noise=Noise.lerp(1,.62+.5*(1+Noise.value(seed*1013L+from*389L,along/(6*width),0,0)),join);
         double riffle=rivers.waterfall(from)!=null?noise
                 :!rhythm?1:Noise.lerp(noise,Noise.lerp(1,rivers.poolRiffle(from,t)*rivers.stepPool(from,t),rivers.rhythmJoin(from,t)),rivers.rapidCalm(from,t));
-        double shaped=rivers.depthLimit(from)*riffle*(1+.45*rivers.bend(from,t));
-        double depth=Math.max(Math.min(2.8,.7+.32*Math.log1p(drainage.accumulation[from])),shaped)+rivers.plungeDepth(from,t);
+        // The discharge and hydraulic width change by reach. Ease their depth terms over the
+        // same final 8% as the noise fade. At a shared vertex both sides then use the receiving
+        // section, even where the integer water surface drops by a block. Keep the continuous
+        // pool and bend profiles at the actual station. Leave falls and rapid beds alone.
+        double section=rivers.depthLimit(from),floor=channelDepthFloor(from);
+        if(t>.92 && rivers.waterfall(from)==null && rivers.rapidCalm(from,1)==1) {
+            int next=rivers.stemSuccessor(from);
+            if(next>=0 && rivers.waterfall(next)==null && rivers.rapidCalm(next,0)==1) {
+                double keep=1-(1-join)*rivers.rapidCalm(from,t);
+                section=Noise.lerp(rivers.depthLimit(next),section,keep);
+                floor=Noise.lerp(channelDepthFloor(next),floor,keep);
+            }
+        }
+        double shaped=section*riffle*(1+.45*rivers.bend(from,t));
+        double depth=Math.max(floor,shaped)+rivers.plungeDepth(from,t);
         // [rivers] A head fades in rather than starting as a pool: at the very top of an unfed reach the section
         // is one block of water over the bed, and it deepens to the full profile over the reach's first stretch.
         // RR-7 depth: with the headwaters switch on a head's depth follows its discharge, d ~ Q^.4 (3.5), instead of the fade.
         if(riverForm.headwaters()) return depth*rivers.headDepthFactor(from,t,depth);
         return Noise.lerp(Math.min(depth,RiverNetwork.HEAD_DEPTH),depth,rivers.headFade(from,t));
+    }
+    private double channelDepthFloor(int from) {
+        return Math.min(2.8,.7+.32*Math.log1p(drainage.accumulation[from]));
     }
     /** Final depth used by the surface sampler at one non-fall river section, including its rapid shallowing.
      * Package authority for derived hydrology; keeping this beside {@link #channelDepth} prevents a second copy of the

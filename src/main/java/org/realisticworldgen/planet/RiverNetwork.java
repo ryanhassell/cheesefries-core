@@ -1763,7 +1763,12 @@ public final class RiverNetwork {
         double crest=leveeCrest(flood)*(Double.isFinite(overbankSupport)?Noise.clamp(overbankSupport,0,1):0);
         if(crest<=0||dry<=0)return result;
         double rise=Noise.smooth(Noise.clamp((nearest-1)/.25,0,1)),fall=1-Noise.smooth(Noise.clamp((nearest-1.4)/(1.1+.95*flood),0,1));
-        double levee=bankWater+1+crest*(1-.6*Noise.smooth(Noise.clamp((nearest-1.25)/(1.25+.95*flood),0,1)));
+        // A tapered bank or a sea outlet can be lower than bankfull. A trace of
+        // sediment must not fill that entire gap when the supply crosses zero.
+        // Scale only missing fill with the supported fraction of a full crest.
+        double full=bankWater+1;
+        double base=result<full?Noise.lerp(result,full,crest/MAX_LEVEE_CREST):full;
+        double levee=base+crest*(1-.6*Noise.smooth(Noise.clamp((nearest-1.25)/(1.25+.95*flood),0,1)));
         return Noise.lerp(result,Math.max(result,levee),rise*fall*dry);
     }
     /** R407. The containment part of {@link #bank} alone, for a reach that is not the nearest: the ground raised to hold
@@ -1777,10 +1782,11 @@ public final class RiverNetwork {
     }
     /** Where a reach's bank lets go of the ground, in half-widths: the bank blend's own end with no floodplain. */
     public static final double BANK_REACH=2.5;
+    private static final double MAX_LEVEE_CREST=2.6;
     /** Levee crest above the bankfull plain, metres; zero off floodplain reaches. The floodplain field is
      *  bilinear over cells of which only the channel cells carry a value, so at a floodplain reach it reads
      *  about half the reach's own floodiness; the ramp is set against the field, not the reach value. */
-    public static double leveeCrest(double flood) {return 2.6*Noise.smooth(Noise.clamp((flood-.08)/.3,0,1));}
+    public static double leveeCrest(double flood) {return MAX_LEVEE_CREST*Noise.smooth(Noise.clamp((flood-.08)/.3,0,1));}
     /** Support for an overbank ridge from stored transport, existing alluvium and usable valley floor.
      * This bounded procedural weight is not a sediment-volume budget. A bare rock corridor, a fully
      * confined channel or a reach receiving no sediment cannot acquire a fresh ridge merely because
@@ -1860,6 +1866,13 @@ public final class RiverNetwork {
         /** RR-9 calibration (3.2 allows ONE step of .05 once): karst groundwater .35 -> .30, contact spring .5 -> .45 (headwaters branch only; SPRING stays for the legacy law), seep groundwater .25 -> .20. */
         KARST_GROUNDWATER=.30,SPRING_HW=.45,SEEP_GROUNDWATER=.20;
     public double depthLimit(int from) {return chDepth[from];}
+    /** The next reach of this stem, excluding tributary mouths and breaks in the network. */
+    int stemSuccessor(int from) {
+        int slot=offset[from];
+        if(slot<0) return -1;
+        int next=stemNext[slot/(STEPS+1)];
+        return next<0?-1:slotCell[next];
+    }
     public double floodiness(int from) {return chFlood[from];}
     public double reachLength(int from) {var grown=bigCurve(from);return grown==null?reachMeters[from]:grown.length*grid.config.cellWidth();}
     public boolean wideScan(int cell) {return wideScan[cell]||wideValleys();}
