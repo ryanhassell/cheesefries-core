@@ -13,7 +13,7 @@ import org.realisticworldgen.planet.riverform.ValleyFloorOptions;
 
 /** Immutable, bounded global fields. Construct once; safely publish before sampling. */
 public final class PlanetModel {
-    /** 240. Dry lowlands can have harvester ant clearings when Mobs is installed.
+    /** 240. Exposed clay on warm cut banks. Mobs adds dryland ant clearings and hot spring nesting scrapes.
      *  239. Volcanoes form groups and gaps along the arc crest and snow builds up in layers.
      *  238. A fallen tree in sable country may have a hollow trunk when Mobs is installed.
      *  Keep new decoration separate from the solid logs of version 237. */

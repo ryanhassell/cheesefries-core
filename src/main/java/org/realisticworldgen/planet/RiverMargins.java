@@ -80,6 +80,12 @@ public final class RiverMargins {
                 rivers.anastomosis(best),fall,rivers.nearFall(best));
     }
 
+    /** Exposed cut-bank material in the existing river margin. No change to the bed, rim or waterline. */
+    public static boolean clayBank(Reach reach,double temperature,double moisture) {
+        return reach!=null&&!reach.fall()&&!reach.nearFall()&&reach.bend()>=.08
+                &&Sands.chemical(temperature,moisture)>=.55;
+    }
+
     // ---------------------------------------------------------------- the three questions
 
     /** The hydraulic gradient at and below which a reach is slack water all along its margins, and the one at which its
