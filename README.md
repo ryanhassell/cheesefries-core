@@ -4,6 +4,12 @@ A shared library for finite planet worlds. Core builds the terrain model that Wo
 
 Core by itself leaves the vanilla world picker unchanged. Add World Generator to create a planet.
 
+## Cold caves and frozen waterfalls in 0.13.0
+
+Cold cave entrances still gather snow and ice. The generator no longer creates standalone Ice Caves or custom icicles. Glaciers, volcanic ice tunnels and frozen waterfalls remain.
+
+**Start a new generation 243 planet.** This set still targets Minecraft Java 26.3. It removes custom content and does not add the vanilla 26.4 biome. Keep generation 242 worlds on Core 0.12.0 and World Generator 0.13.0, with Biomes 0.4.3 and Mobs 0.56.0 if installed. Keep older worlds on their original versions. Back up saves and use matching client and server versions.
+
 ## Smoother river junctions and shorelines in 0.12.0
 
 Riverbeds now follow the water more closely where two sections of a river meet. Natural levees taper away as the sediment supply runs out. The shoreline test distinguishes shallow shelves from steep banks, and dry pockets in the groundwater simulation settle more reliably.
@@ -85,13 +91,13 @@ While a planet was loading, an oasis waiting for erosion data could block other 
 
 </details>
 
-## Install 0.12.0
+## Install 0.13.0
 
-**Start a new generation 242 planet.** Keep generation 241 worlds on Core 0.11.0 and World Generator 0.12.0, with Biomes 0.4.2 and Mobs 0.55.0 if installed. Keep older worlds on their original versions. Back up your worlds and install matching versions on the client and server.
+**Start a new generation 243 planet.** This set still targets Minecraft Java 26.3. It removes custom content and does not add the vanilla 26.4 biome. Keep generation 242 worlds on Core 0.12.0 and World Generator 0.13.0, with Biomes 0.4.3 and Mobs 0.56.0 if installed. Keep older worlds on their original versions. Back up saves and use matching client and server versions.
 
-Download [`cheesefries-core-0.12.0.jar`](https://github.com/ryanhassell/cheesefries-core/releases/download/v0.12.0/cheesefries-core-0.12.0.jar) and place it in the instance’s `mods` folder. Remove the previous jar and any old combined Realistic Worldgen jar.
+Download [`cheesefries-core-0.13.0.jar`](https://github.com/ryanhassell/cheesefries-core/releases/download/v0.13.0/cheesefries-core-0.13.0.jar) and place it in the instance’s `mods` folder. Remove the previous jar and any old combined Realistic Worldgen jar.
 
-Core runs on its own. Add [World Generator 0.13.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.13.0) to create planets. Use Minecraft Java Edition **26.3**, Java **25**, Fabric Loader **0.19.5** and Fabric API **0.160.5+26.3**.
+Core runs on its own. Add [World Generator 0.14.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.14.0) to create planets. Use Minecraft Java Edition **26.3**, Java **25**, Fabric Loader **0.19.5** and Fabric API **0.160.5+26.3**.
 
 ## Build from source
 
@@ -99,6 +105,6 @@ With JDK 25, run `./gradlew build` or `.\gradlew.bat build` on Windows. The inst
 
 ## Related mods
 
-[World Generator 0.13.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.13.0) · [Biomes 0.4.3](https://github.com/ryanhassell/cheesefries-biomes/releases/tag/v0.4.3) · [Mobs 0.56.0](https://github.com/ryanhassell/cheesefries-mobs/releases/tag/v0.56.0)
+[World Generator 0.14.0](https://github.com/ryanhassell/cheesefries-worldgen/releases/tag/v0.14.0) · [Biomes 0.5.0](https://github.com/ryanhassell/cheesefries-biomes/releases/tag/v0.5.0) · [Mobs 0.57.0](https://github.com/ryanhassell/cheesefries-mobs/releases/tag/v0.57.0)
 
 Released under the [MIT license](LICENSE).
