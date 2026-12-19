@@ -96,17 +96,18 @@ public final class CaveRivers {
      *  section away from both of its ends, or one whose sections fall in a stretch a sump cuts away, ends up narrow. At .34,
      *  once R251 made rivers longer, 28% of LARGE's rivers had a wide section; .25 holds it near one in five. */
     static final double WIDENED=.25;
-    /** The share of rivers PICKED to end in a sump instead of resurging, before those forced to by the coast. Most short
+    /** The share of rivers PICKED to end in a sump instead of resurging, before the additional attempts at the coast. Most short
      *  rivers have no stretch where a whole flood fits under dry rock, and those resurge whatever they were picked for,
      *  so this lands near one river in three on LARGE. */
     static final double SUMPS=.5;
     /** Arc length of the flooded tube below a sump, and how steeply it dives, in blocks per block of arc. */
     static final double TUBE=24,DIVE=.55;
-    /** How far from open sea a resurgence may be. A mouth on the last reach of a river pours into water that meets the
-     *  ocean within a few hundred blocks, and from the mouth that reads as a cave emptying into the sea: 16 mouths on
-     *  LARGE were within 200 blocks of it, the nearest 51. A river that close to the coast ends in a sump instead,
-     *  at a water table there within a few blocks of sea level, which is what coastal karst does. */
+    /** Coastal karst prefers a sump. Where the covered reach cannot hold one, keep the
+     *  ordinary resurgence as a spring. A coastal spring can feed an anchialine system. */
     static final double COAST=320;
+    /** Sample the same rings as AnchialineCaves. Coarse terrain can stand above a cut
+     *  shoreline, so allow a coastal cell well above the fine sampler's waterline. */
+    static final double SEA_STEP=24,SEA_COARSE=24;
     /** R243: how far down from each column's ground a shaft's lip flares, and how fast. Soil depth, so what slumps is soil. */
     static final double SOIL=3,FLARE=.85;
     /** R243: how steeply the walls of an open cut lean back, in blocks outward per block up. At .9 the mouth of a resurgence was
@@ -163,11 +164,10 @@ public final class CaveRivers {
     private final Map<Long,CompletableFuture<List<Candidate>>> raw=new ConcurrentHashMap<>();
     private final Map<Long,CompletableFuture<Tile>> built=new ConcurrentHashMap<>();
     /** Why a walked candidate was thrown away, for the reports only: 0 no dry bank out of the surface river, 1 a
-     *  resurgence at the datum, 2 a walk too short to be a river, 3 a mouth that never went under cover, 4 A RIVER AT
-     *  THE COAST THAT FOUND NO SUMP -- which is the one the anchialine caves live on, because a coastal river that
-     *  cannot sump is not built at all. Counted without synchronising, as {@link AnchialineCaves}'s funnel is: a lost
-     *  increment costs a report a digit and nothing else. */
-    private final int[] rejected=new int[6];
+     *  resurgence at the datum, 2 a walk too short to be a river, 3 a mouth that never went under cover,
+     *  4 a river standing above the water table. These diagnostics do not drive generation. */
+    private final int[] rejected=new int[5];
+    private int coastalSprings;
     private static final int BG_RIVERS=0,BG_FEEDS=1,BG_ATTEMPTS=2,BG_NO_FEED=3,BG_NO_SLOT=4,BG_LOW_FLOW=5,
             BG_NO_JUNCTION=6,BG_NO_RECHARGE=7,BG_WALK=8,BG_LINEAGE=9,BG_ROOF=10,BG_DRY_HEAD=11,
             BG_HOST=12,BG_TABLE=13,BG_ACCEPTED=14,BG_WALK_EDGE=15,BG_WALK_HOST=16,BG_WALK_OWNERSHIP=17,
@@ -184,8 +184,8 @@ public final class CaveRivers {
     public String census() {
         return String.format(java.util.Locale.ROOT,"%d candidates walked; rejected: %d with no dry bank out of the "
                         +"surface river, %d resurging at the datum, %d too short to be a river, %d whose mouth never "
-                        +"went under cover, %d AT THE COAST WITH NO SUMP TO END IN, %d STANDING OVER THE WATER TABLE",
-                walked,rejected[0],rejected[1],rejected[2],rejected[3],rejected[4],rejected[5])
+                        +"went under cover, %d STANDING OVER THE WATER TABLE; %d coastal springs retained",
+                walked,rejected[0],rejected[1],rejected[2],rejected[3],rejected[4],coastalSprings)
                 +String.format(java.util.Locale.ROOT,"; before the walk: %d river cells seen, %d in carbonate country, "
                         +"%d points dropped for no hillside within 300 m up the bank",seen,inKarst,noHillside);
     }
@@ -1083,19 +1083,20 @@ public final class CaveRivers {
         // Nothing downstream of the sump is open to the air, so no water in it can be seen to rise; upstream it is the
         // same never-falling profile it always was.
         double sump=Double.NaN;
-        // Near open sea the river may not resurge at all: see COAST. Asked only of a river that has survived everything
-        // else, because 72 terrain samples on every candidate walked tripled the cost of building LARGE.
+        // Defer fine coastal sampling until after the cover and length gates.
         boolean coast=false,ocean=false;double seaDist=Double.POSITIVE_INFINITY;
-        // The coarse field first: no cell within eight blocks of sea level in reach means no sea, and that is most rivers.
-        // Eight, not zero: a coastal cell stands above the waterline in the coarse field while the sampler cuts sea into
-        // it, and a bar at sea level let seven mouths within 200 blocks of the ocean through.
         double cw=model.config.cellWidth();int reach=(int)Math.ceil((COAST+cw)/cw);
         int gx=(int)Math.round(x[0]/cw-.5),gz=(int)Math.round(z[0]/cw-.5);
-        for(int dz=-reach;dz<=reach&&!ocean;dz++) for(int dx=-reach;dx<=reach&&!ocean;dx++) ocean=model.height(grid.index(face,gx+dx,gz+dz))<sea+8;
-        if(ocean) for(int k=0;k<24&&!coast;k++) for(double radius=COAST*.4;radius<=COAST&&!coast;radius+=COAST*.3) {
-            double a=k*Math.PI/12;var q=sampleLocal(face,x[0]+Math.cos(a)*radius,z[0]+Math.sin(a)*radius);
-            coast=q.height()<sea-2&&wet(q)&&Math.floor(q.water())==sea;
-            if(coast) seaDist=radius;
+        for(int dz=-reach;dz<=reach&&!ocean;dz++) for(int dx=-reach;dx<=reach&&!ocean;dx++) ocean=model.height(grid.index(face,gx+dx,gz+dz))<sea+SEA_COARSE;
+        // Outward order matters. The first wet ring sets the distance to the sea.
+        if(ocean) for(double r=SEA_STEP;r<=COAST&&!coast;r+=SEA_STEP) {
+            int steps=Math.max(16,(int)Math.round(r/5));
+            for(int k=0;k<steps&&!coast;k++) {
+                double a=2*Math.PI*k/steps+r*.017;
+                var q=sampleLocal(face,x[0]+Math.cos(a)*r,z[0]+Math.sin(a)*r);
+                coast=q.height()<sea-2&&wet(q)&&Math.floor(q.water())==sea;
+                if(coast) seaDist=r;
+            }
         }
         int cut=deepCut;
         if(deepPlan==null&&(coast||Noise.unit(h^0x63L)<SUMPS)) {
@@ -1125,7 +1126,6 @@ public final class CaveRivers {
                     if(flat) cut=i;
                 }
             }
-            if(cut<0&&coast) {rejected[4]++;return null;}
         }
         if(cut>=0) {
             {
@@ -1179,7 +1179,8 @@ public final class CaveRivers {
             openings.add(new Opening(Opening.CENOTE,arc[i],x[i],z[i],2.4+2.0*Noise.unit(Noise.mix(h^0xE3L^i)),level[i],ground));
             next=arc[i]+every;
         }
-        if(standsOverTheTable(face,x,z,arc,level,n)) {rejected[5]++;return null;}
+        if(standsOverTheTable(face,x,z,arc,level,n)) {rejected[4]++;return null;}
+        if(coast&&Double.isNaN(sump)) coastalSprings++;
         Branch[] branches=branches(c,near,h,x,z,arc,level,covered,sump);
         int sourceCell=c.from();double gravel=model.transport.carried(0,sourceCell),sand=model.transport.carried(1,sourceCell);
         double silt=model.transport.carried(2,sourceCell),clay=model.transport.carried(3,sourceCell);
