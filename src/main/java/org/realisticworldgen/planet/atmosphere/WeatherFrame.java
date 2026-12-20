@@ -61,6 +61,8 @@ public final class WeatherFrame {
     final SysRec[] systems;
     /** Severe vortices (SV-1), sorted by id; empty while none is alive (SV-20: {@link VortexParams#ENABLED} is on). */
     final VortexRec[] vortices;
+    /** Physical vx,z in record order. Absent on ordinary packet windows, whose bytes encode travel only. */
+    private final double[] vortexVelocities;
     final int clamped;
 
     /** The empty vortex list of a frame without one (never mutated). */
@@ -88,7 +90,26 @@ public final class WeatherFrame {
                  int globalCellsX, int globalCellsZ, double cellWidth, PlanetConfig.Topology topology, int health,
                  float seasonPhase, float sunFrac, byte[] grid, CellRec[] cells, SysRec[] systems, VortexRec[] vortices,
                  int clamped, double motionScale) {
+        this(step, tick, sourceId, originX, originZ, cellsX, cellsZ, globalCellsX, globalCellsZ, cellWidth, topology,
+                health, seasonPhase, sunFrac, grid, cells, systems, vortices, clamped, motionScale, null);
+    }
+
+    WeatherFrame(long step, long tick, long sourceId, int originX, int originZ, int cellsX, int cellsZ,
+                 int globalCellsX, int globalCellsZ, double cellWidth, PlanetConfig.Topology topology, int health,
+                 float seasonPhase, float sunFrac, byte[] grid, CellRec[] cells, SysRec[] systems, VortexRec[] vortices,
+                 int clamped, double motionScale, double[] physicalXZ) {
         this.motionScale = AtmosMotion.clamp(motionScale);
+        if (physicalXZ != null && physicalXZ.length != 2 * vortices.length) {
+            throw new IllegalArgumentException("Expected two velocity components per vortex");
+        }
+        this.vortexVelocities = physicalXZ == null || physicalXZ.length == 0 ? null : physicalXZ.clone();
+        if (vortexVelocities != null) {
+            for (double v : vortexVelocities) {
+                if (!Float.isFinite((float) (v * this.motionScale))) {
+                    throw new IllegalArgumentException("Invalid vortex velocity");
+                }
+            }
+        }
         this.step = step;
         this.tick = tick;
         this.sourceId = sourceId;
@@ -162,6 +183,55 @@ public final class WeatherFrame {
 
     /** A copy of the vortex records (cyclones, tornadoes, waterspouts), sorted by id; empty when there are none. */
     public VortexRec[] vortices() { return vortices.clone(); }
+
+    /**
+     * Physical (vx, vz) pairs in the requested order, m/s. Select from the same source and step by
+     * (kind, idLow), since the packet may filter records or shift their wrapped positions.
+     * Returns null if any key is missing or ambiguous, or only quantised travel is available.
+     */
+    double[] physicalVortexVelocities(VortexRec[] selected) {
+        if (selected.length == 0) return new double[0];
+        if (vortexVelocities == null) return null;
+        double[] result = new double[2 * selected.length];
+        for (int i = 0; i < selected.length; i++) {
+            VortexRec r = selected[i];
+            int found = -1;
+            for (int j = 0; j < vortices.length; j++) {
+                if (vortices[j].kind() == r.kind() && vortices[j].idLow() == r.idLow()) {
+                    if (found >= 0) return null;
+                    found = j;
+                }
+            }
+            if (found < 0) return null;
+            System.arraycopy(vortexVelocities, 2 * found, result, 2 * i, 2);
+        }
+        return result;
+    }
+
+    /** Copy with physical (vx, vz) pairs in this frame's record order, preserving the generating scale. */
+    WeatherFrame withPhysicalVortexVelocities(double[] physicalXZ) {
+        return new WeatherFrame(step, tick, sourceId, originX, originZ, cellsX, cellsZ, globalCellsX, globalCellsZ,
+                cellWidth, topology, health, seasonPhase, sunFrac, grid, cells, systems, vortices, clamped,
+                motionScale, java.util.Objects.requireNonNull(physicalXZ));
+    }
+
+    boolean hasPhysicalVortexVelocities() { return vortexVelocities != null; }
+
+    double vortexCarryX(int i) {
+        return vortexVelocities != null ? vortexVelocities[2 * i] : vortices[i].vx() * VortexRec.VELOCITY_STEP / motionScale;
+    }
+
+    double vortexCarryZ(int i) {
+        return vortexVelocities != null ? vortexVelocities[2 * i + 1] : vortices[i].vz() * VortexRec.VELOCITY_STEP / motionScale;
+    }
+
+    double vortexTravelX(int i) {
+        return vortexVelocities != null ? vortexVelocities[2 * i] * motionScale : vortices[i].vx() * VortexRec.VELOCITY_STEP;
+    }
+
+    double vortexTravelZ(int i) {
+        return vortexVelocities != null ? vortexVelocities[2 * i + 1] * motionScale : vortices[i].vz() * VortexRec.VELOCITY_STEP;
+    }
 
     /** Decodes one field of grid cell {@code cell} (a local index, {@code gz · cellsX + gx}) to a float in game units. */
     public float value(int cell, Field f) {
