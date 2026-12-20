@@ -499,7 +499,8 @@ public final class PlanetModel {
      *  screen's count of them. Reads the fields as they stand, from any thread; builds nothing. */
     public List<String> landformsBuilt() {
         Object[] built={sodaLakes,sulfurFlats,blueHoles,brinePools,travertineTerraces,hotSprings,limnicLakes,tiankengs,anchialineCaves,
-                stoneForests,fairyChimneys,patternedGround,thermokarst,beaverColonies,otterHolts,prairiePotholes,termiteMounds,glaciers,
+                stoneForests,fairyChimneys,patternedGround,thermokarst,beaverColonies,otterHolts,
+                prairiePotholes!=null&&prairiePotholes.placed()?prairiePotholes:null,termiteMounds,glaciers,
                 mudVolcanoes,crystalCaves,frozenFalls,lavaTubes,obsidianFlows,peatBogs,saltCaves,bioBays,hydrothermalVents,
                 rainbowMountains,geyserBasins,yardangs,gypsumDunes,salars,slotCanyons,volcanoes.lakesWarm()?volcanoes:null};
         var names=new ArrayList<String>();
@@ -1371,8 +1372,8 @@ public final class PlanetModel {
         return built;
     }
     /** R391. Prairie potholes: the kettle-pocked till plains the ice sheet left behind, under open grass. Lazy for the
-     *  fairy chimneys' reason, on its own lock: built from finished columns ({@link #column}), never read by the
-     *  sampler; each field's ponds are laid out on its first touch. */
+     *  fairy chimneys' reason. The first lookup indexes possible fields. Warm-up or a possible hit resolves
+     *  their placement from finished columns. Each field's ponds are laid out on its first touch. */
     private volatile PrairiePotholes prairiePotholes;
     private final Object prairiePotholeLock=new Object();
     public PrairiePotholes prairiePotholes() {
@@ -1902,7 +1903,7 @@ public final class PlanetModel {
         // beside them rather than inside them.
         java.util.List<Runnable> builds=java.util.List.of(this::geyserBasins,this::travertineTerraces,this::hotSprings,this::saltCaves,
                 this::obsidianFlows,this::crystalCaves,this::peatBogs,this::stoneForests,this::fairyChimneys,
-                this::limnicLakes,this::thermokarst,this::patternedGround,this::sulfurFlats,this::lavaTubes,this::prairiePotholes,
+                this::limnicLakes,this::thermokarst,this::patternedGround,this::sulfurFlats,this::lavaTubes,()->prairiePotholes().fields(),
                 this::brinePools,this::hydrothermalVents,this::mudVolcanoes,this::blueHoles,this::bioBays,this::tiankengs,
                 this::anchialineCaves,this::glaciers,this::frozenFalls,this::termiteMounds,this::beaverColonies,this::otterHolts,
                 this::slotCanyons,()->KelpForests.of(this),()->Hyperarid.of(this),()->Lomas.of(this),()->Fynbos.of(this),

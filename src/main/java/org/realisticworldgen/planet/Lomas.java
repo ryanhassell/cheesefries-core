@@ -102,9 +102,6 @@ public final class Lomas {
     private final Hyperarid desert;
     private final long seed;
     private final int sea;
-    /** The rising water carried ashore, per coarse cell: {@link Hyperarid#ashore}, built once here so the two rules
-     *  read one field. */
-    private final float[] lift;
     /** Per cell, whether a lomas could stand anywhere near it: the cheap gate the sampler-free claim opens with. */
     private final boolean[] near;
     private final String census;
@@ -113,14 +110,14 @@ public final class Lomas {
     public static Lomas of(PlanetModel planet) {
         var built=planet.derived(Lomas.class);
         if(built!=null) return built;
-        built=new Lomas(planet);
-        return planet.derive(Lomas.class,built);
+        return planet.deriveOnce(Lomas.class,()->new Lomas(planet));
     }
 
     Lomas(PlanetModel model) {
         this.model=model;grid=model.grid;seed=model.seed;sea=model.config.seaLevel();
+        // Construction only reads the desert's completed fields. Its claim consults Lomas
+        // at query time, so calling that claim here would create a construction cycle.
         desert=Hyperarid.of(model);
-        lift=Hyperarid.ashore(model);
         int count=grid.count;
         near=new boolean[count];
         int coastal=0,lifted=0,banded=0;
@@ -130,7 +127,7 @@ public final class Lomas {
             // with water rising off it. Everything finer is asked per column.
             if(desert.cellPotential(i)<=0&&!desert.nearCell(i)) continue;
             coastal++;
-            if(lift[i]<LIFT_LOW) continue;
+            if(desert.rising(i)<LIFT_LOW) continue;
             lifted++;
             // The cell's own ground has to come near the band: a cell whose whole 3x3 stands far over the fog carries
             // none of it. Read on the coarse height, with the cell's relief as the margin, because the sampler's
@@ -152,7 +149,7 @@ public final class Lomas {
     public int bandCells() {return cells;}
     public boolean nearCell(int cell) {return near[cell];}
     /** The rising water at a coarse cell, as {@link Hyperarid#ashore} carried it. */
-    public double rising(int cell) {return lift[cell];}
+    public double rising(int cell) {return desert.rising(cell);}
 
     /** Whether a column is ground a lomas could stand on at all: the cheap gates, before any field is read. Over the
      *  berm, so R227's shore keeps the strip the waves work; under the fog's ceiling plus its own depth, which is the
@@ -175,7 +172,7 @@ public final class Lomas {
         if(!near[grid.index(p.face(),(int)Math.floor((p.u()+1)*.5*grid.n-.5),(int)Math.floor((p.v()+1)*.5*grid.n-.5))]) return NONE;
         double dry=ramp(desert.strength(blockX,blockZ),DESERT_LOW,DESERT_FULL);
         if(dry<=0) return NONE;
-        double rising=ramp(grid.interpolateCubic(lift,p.face(),p.u(),p.v()),LIFT_LOW,LIFT_FULL);
+        double rising=ramp(desert.rising(p),LIFT_LOW,LIFT_FULL);
         if(rising<=0) return NONE;
         // The ceiling, which is the fog's own: whole under it and gone over the bank's depth, so the band's top edge is
         // the top of the layer rather than a level line drawn through it.
@@ -259,8 +256,10 @@ public final class Lomas {
      *  ground, so a cave beneath keeps the biome the depth parameter or a cave claim gave it, and the air a player
      *  stands in on the band -- which is the air the fog is in -- stays the lomas's. */
     public boolean claims(int blockX,int blockY,int blockZ) {
+        // No band means an empty near mask. Every candidate is strictly above the berm.
+        if(cells==0||blockY<=sea+Shores.BERM-8||blockY>sea+CoastalFog.RISE+24) return false;
         var s=model.column(blockX,blockZ);
-        return blockY>=s.height()-8&&blockY<=sea+CoastalFog.RISE+24&&lomas(s,blockX,blockZ);
+        return blockY>=s.height()-8&&lomas(s,blockX,blockZ);
     }
 
     private CubeProjection.FacePoint warped(int blockX,int blockZ) {

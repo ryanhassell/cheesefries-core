@@ -1,6 +1,7 @@
 package org.realisticworldgen.planet;
 
 import java.util.*;
+import java.util.function.IntToDoubleFunction;
 
 /** R215. Kelp forests: Monterey Bay, the Channel Islands, the Cape of Good Hope, southern Chile, Tasmania. Giant kelp grows
  *  in dense forests on the cold coasts where deep water wells up, because there and nowhere else the three things it needs
@@ -105,9 +106,7 @@ public final class KelpForests {
     public static KelpForests of(PlanetModel planet) {
         var built=planet.derived(KelpForests.class);
         if(built!=null) return built;
-        // A race can build this twice, which is wasted work and nothing worse: the answer is deterministic.
-        built=new KelpForests(planet);
-        return planet.derive(KelpForests.class,built);
+        return planet.deriveOnce(KelpForests.class,()->new KelpForests(planet));
     }
 
     KelpForests(PlanetModel model) {
@@ -116,26 +115,33 @@ public final class KelpForests {
         upwellingScale=upwellingScale(model);
     }
 
+    // The scale depends on the grid and the ocean alone. Asking for it from the desert must
+    // neither build kelp's rock field nor wait for any other biome to finish.
+    private record CoastalScale(double value) {}
+
     /** The {@link #UPWELLING_QUANTILE} of rising water over the sea within {@link #COAST_CELLS} of land: what strong coastal
      *  upwelling measures on this planet. The field is normalised by its single strongest cell anywhere, which is not a coast's
      *  measure. */
     static double upwellingScale(PlanetModel model) {
-        var grid=model.grid;int sea=model.config.seaLevel();
-        int[] near=OceanFloor.shoreDistance(grid,heights(model),sea,COAST_CELLS+1);
-        var rising=new ArrayList<Float>();
-        for(int i=0;i<grid.count;i++) {
-            if(model.height(i)>sea||near[i]>COAST_CELLS) continue;
-            double up=model.circulation.upwelling(i);
-            if(up>0) rising.add((float)up);
-        }
-        if(rising.isEmpty()) return 1;
-        Collections.sort(rising);
-        return Math.max(1e-4,rising.get((int)Math.min(rising.size()-1,Math.floor(rising.size()*UPWELLING_QUANTILE))));
+        return model.deriveOnce(CoastalScale.class,()->new CoastalScale(measureScale(model.grid,
+                model.config.seaLevel(),model::height,model.circulation::upwelling))).value();
     }
-    private static float[] heights(PlanetModel model) {
-        float[] h=new float[model.grid.count];
-        for(int i=0;i<h.length;i++) h[i]=model.height(i);
-        return h;
+
+    static double measureScale(PlanetGrid grid,int sea,IntToDoubleFunction height,IntToDoubleFunction upwelling) {
+        float[] values=new float[grid.count];
+        for(int i=0;i<grid.count;i++) values[i]=(float)height.applyAsDouble(i);
+        int[] near=OceanFloor.shoreDistance(grid,values,sea,COAST_CELLS+1);
+        // Reuse the height scratch for the positive coastal samples. The write index never
+        // passes the cell just read, and sorting floats preserves the original rounded quantile.
+        int count=0;
+        for(int i=0;i<grid.count;i++) {
+            if(values[i]>sea||near[i]>COAST_CELLS) continue;
+            double up=upwelling.applyAsDouble(i);
+            if(up>0) values[count++]=(float)up;
+        }
+        if(count==0) return 1;
+        Arrays.sort(values,0,count);
+        return Math.max(1e-4,values[Math.min(count-1,(int)Math.floor(count*UPWELLING_QUANTILE))]);
     }
 
     /** How much of a coarse sea cell's bed is rock a holdfast can take, 0..1.

@@ -172,6 +172,8 @@ public final class Hyperarid {
     /** Per coarse cell: the five clauses' geometric mean (cold coast, rising water, rain shadow, dry, stable ground)
      *  under the frost guard, zero everywhere the ground could not be this desert at all. */
     private final float[] potential;
+    /** Normalised upwelling carried inland, also read by the fog belt on this planet. */
+    private final float[] lift;
     /** Per cell, whether any cell within the reach of the mask's warp and its cubic read carries potential. */
     private final boolean[] near;
     private final double area;
@@ -182,15 +184,14 @@ public final class Hyperarid {
     public static Hyperarid of(PlanetModel planet) {
         var built=planet.derived(Hyperarid.class);
         if(built!=null) return built;
-        built=new Hyperarid(planet);
-        return planet.derive(Hyperarid.class,built);
+        return planet.deriveOnce(Hyperarid.class,()->new Hyperarid(planet));
     }
 
     Hyperarid(PlanetModel model) {
         this.model=model;grid=model.grid;seed=model.seed;sea=model.config.seaLevel();
         int count=grid.count;
         potential=new float[count];
-        float[] lift=ashore(model);
+        lift=ashore(model);
         int rings=Yardangs.rings(model,SHADOW_METRES);
         int[] stage=new int[5];// land, cold coast, rising water, in a rain shadow, hyperarid
         double cellArea=model.config.cellWidth()*model.config.cellWidth()/1e6,kept=0;
@@ -331,6 +332,10 @@ public final class Hyperarid {
     /** Square kilometres of potential kept, weighted: the size of the planet's hyperarid country. */
     public double area() {return area;}
     public double cellPotential(int cell) {return potential[cell];}
+    double rising(int cell) {return lift[cell];}
+    double rising(CubeProjection.FacePoint point) {
+        return grid.interpolateCubic(lift,point.face(),point.u(),point.v());
+    }
     public boolean nearCell(int cell) {return near[cell];}
 
     /** The four clauses at a column, read off the coarse grid at a warped point so no edge is a contour between cell
@@ -379,6 +384,9 @@ public final class Hyperarid {
     /** The biome's claim at a block: its column is hyperarid and the block is no more than eight under that column's
      *  ground, so a cave beneath keeps the biome the depth parameter or a cave claim gave it. */
     public boolean claims(int blockX,int blockY,int blockZ) {
+        // A zero total means no potential anywhere. Checking strongCells instead would miss
+        // marginal cells that pass after interpolation, edge noise and dither.
+        if(area==0||blockY<=sea+Shores.BERM-8) return false;
         var s=model.column(blockX,blockZ);
         return blockY>=s.height()-8&&desert(s,blockX,blockZ);
     }

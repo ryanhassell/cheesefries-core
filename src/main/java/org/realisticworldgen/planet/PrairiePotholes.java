@@ -170,10 +170,14 @@ public final class PrairiePotholes {
     }
 
     private final PlanetModel model;
-    private final List<Field> fields;
-    private final Map<Long,int[]> bins;
+    private record Attempt(int district,int cell,double x,double z,double radius,long seed) {}
+    private record Plan(List<Attempt[]> draws,CandidateBins possible) {}
+    // Clearing pending publishes the completed placement and releases the attempts and their index.
+    private volatile Plan pending;
+    private List<Field> fields;
+    private Map<Long,int[]> bins;
     private final int districts,candidateCells;
-    private final String census;
+    private String census;
     private final Map<Integer,Layout> layouts=new ConcurrentHashMap<>();
 
     public static PrairiePotholes of(PlanetModel model) {return model.prairiePotholes();}
@@ -224,37 +228,87 @@ public final class PrairiePotholes {
             }
         }
         candidates.sort(Comparator.comparingDouble(Candidate::radius).reversed().thenComparingLong(Candidate::seed));
-        var placed=new ArrayList<Field>();int[] rejected=new int[5];// 0 edge, 1 wet or broken centre, 2 not flat, 3 rings, 4 crowded
+        // Every possible draw depends only on coarse fields. A remote biome query need not sample
+        // finished columns (and build erosion tiles) anywhere on the planet to reject this feature.
+        var possible=new CandidateBins();
+        var draws=new ArrayList<Attempt[]>(candidates.size());
         for(var c:candidates) {
             int[] run=members.get(c.district());double[] weight=weights.get(c.district());
-            Field field=null;int reason=-1;
-            for(int attempt=0;attempt<5&&field==null;attempt++) {
+            var attempts=new Attempt[5];
+            draws.add(attempts);
+            for(int attempt=0;attempt<attempts.length;attempt++) {
                 long draw=Noise.mix(c.seed()^(long)attempt*0x632BE59BD9B4E019L);
                 double pick=Noise.unit(draw^2)*weight[weight.length-1];
-                int k=0;while(k<run.length-1&&weight[k]<pick) k++;
-                int cell=run[k];
+                int cell=run[drawIndex(weight,pick)];
                 double[] centre=grid.block(grid.face(cell),grid.x(cell)+Noise.unit(draw^3)-.5,grid.z(cell)+Noise.unit(draw^4)-.5);
                 double radius=c.radius()*(.72+.28*potential[cell])*(attempt<3?1:.7);
                 if(radius<RADIUS_MIN*.45) break;
-                var tried=validate(c.district(),cell,centre[0],centre[1],radius,c.seed(),placed);
-                if(tried instanceof Field f) field=f;else reason=(Integer)tried;
+                attempts[attempt]=new Attempt(c.district(),cell,centre[0],centre[1],radius,c.seed());
+                possible.add(centre[0],centre[1],radius);
+            }
+        }
+        districts=holding;
+        pending=new Plan(draws,possible);
+    }
+
+    boolean placed() {return pending==null;}
+
+    /** The first cumulative weight at least as large as the draw, including ties. */
+    static int drawIndex(double[] weight,double pick) {
+        int lo=0,hi=weight.length-1;
+        while(lo<hi) {
+            int mid=(lo+hi)>>>1;
+            if(weight[mid]<pick) lo=mid+1;else hi=mid;
+        }
+        return lo;
+    }
+
+    private boolean relevant(int minX,int minZ,int maxX,int maxZ) {
+        var plan=pending;
+        if(plan!=null) {
+            if(!plan.possible().overlaps(minX,minZ,maxX,maxZ)) return false;
+            place(plan);
+        }
+        return !fields.isEmpty();
+    }
+
+    // A possible hit, explicit census or warm-up still resolves every candidate in the original
+    // order. Earlier acceptances affect spacing and numbering, even across district boundaries.
+    private void place(Plan plan) {
+        if(plan==null) return;
+        synchronized(plan) {
+            if(pending==null) return;
+            validateAll(plan.draws());
+            pending=null;
+        }
+    }
+
+    private void validateAll(List<Attempt[]> draws) {
+        var placed=new ArrayList<Field>();int[] rejected=new int[5];// 0 edge, 1 wet or broken centre, 2 not flat, 3 rings, 4 crowded
+        for(var attempts:draws) {
+            Field field=null;int reason=-1;
+            for(var a:attempts) {
+                if(a==null) break;
+                var tried=validate(a.district(),a.cell(),a.x(),a.z(),a.radius(),a.seed(),placed);
+                if(tried instanceof Field f) {field=f;break;}
+                reason=(Integer)tried;
             }
             if(field==null) {if(reason>=0) rejected[reason]++;continue;}
             placed.add(field);
         }
-        fields=List.copyOf(placed);districts=holding;
+        fields=List.copyOf(placed);
         var building=new HashMap<Long,List<Integer>>();
         for(var f:fields) {
-            int span=(int)Math.ceil(f.radius()*REACH)+16;
-            for(int bz=Math.floorDiv((int)Math.floor(f.z()-span),FIELD_BIN);bz<=Math.floorDiv((int)Math.floor(f.z()+span),FIELD_BIN);bz++)
-                for(int bx=Math.floorDiv((int)Math.floor(f.x()-span),FIELD_BIN);bx<=Math.floorDiv((int)Math.floor(f.x()+span),FIELD_BIN);bx++)
+            int span=binSpan(f.radius());
+            for(int bz=bin(f.z()-span);bz<=bin(f.z()+span);bz++)
+                for(int bx=bin(f.x()-span);bx<=bin(f.x()+span);bx++)
                     building.computeIfAbsent(key(bx,bz),k->new ArrayList<>()).add(f.id());
         }
         bins=new HashMap<>();
         for(var e:building.entrySet()) bins.put(e.getKey(),e.getValue().stream().mapToInt(Integer::intValue).toArray());
         census=String.format(Locale.ROOT,"%d pothole fields on %d till plains (%d plains, %d candidates, %d cells); candidates rejected: "
                         +"%d at a face edge, %d wet or broken at the centre, %d not flat enough, %d whose rings are not open ground, %d crowding a field",
-                fields.size(),(int)fields.stream().mapToInt(Field::district).distinct().count(),holding,candidates.size(),cells,
+                fields.size(),(int)fields.stream().mapToInt(Field::district).distinct().count(),districts,draws.size(),candidateCells,
                 rejected[0],rejected[1],rejected[2],rejected[3],rejected[4]);
     }
 
@@ -316,26 +370,30 @@ public final class PrairiePotholes {
         double gx=(at.u()+1)*grid.n*.5-.5,gz=(at.v()+1)*grid.n*.5-.5,margin=(radius*REACH+2*SEARCH+32)/cw+2;
         if(gx-margin<0||gz-margin<0||gx+margin>grid.n-1||gz+margin>grid.n-1) return 0;
         for(var o:placed) if(o.face()==face&&Math.hypot(o.x()-x,o.z()-z)<(o.radius()+radius)*REACH+GAP) return 4;
-        double[] px=new double[9],pz=new double[9];var samples=new PlanetModel.Sample[9];
+        double[] px=new double[9],pz=new double[9];
         for(int k=0;k<9;k++) {
             double r=k==0?0:SEARCH,angle=k==0?0:(k-1)*Math.PI/4;
             px[k]=Math.floor(x+r*Math.cos(angle))+.5;pz[k]=Math.floor(z+r*Math.sin(angle))+.5;
             if(grid.facePoint(px[k],pz[k]).face()!=face) return 0;
-            samples[k]=model.column((int)Math.floor(px[k]),(int)Math.floor(pz[k]));
         }
-        var centre=samples[0];
         // The cell the centre actually lands in, snapped to a block middle and projected onto its face, must qualify:
         // the same guard R394's rule needed on CUBE, where a field drawn in one cell had its middle in the next.
         if(potential(model,grid.cellAt(Math.floor(x)+.5,Math.floor(z)+.5))<=0) return 1;
-        if(!plain(centre)) return 1;
+        // A rejected centre does not need the eight surrounding erosion samples.
         double low=Double.MAX_VALUE,high=-Double.MAX_VALUE;
-        for(var s:samples) {low=Math.min(low,s.height());high=Math.max(high,s.height());}
+        for(int k=0;k<9;k++) {
+            var s=model.column((int)Math.floor(px[k]),(int)Math.floor(pz[k]));
+            if(k==0&&!plain(s)) return 1;
+            low=Math.min(low,s.height());high=Math.max(high,s.height());
+        }
         if(high-low>SEARCH*.7) return 2;
         for(double share:new double[]{.5,.9}) {
             int points=8,good=0;
             for(int a=0;a<points;a++) {
                 double angle=2*Math.PI*(a+.5*share)/points,qx=x+radius*share*Math.cos(angle),qz=z+radius*share*Math.sin(angle);
                 if(grid.facePoint(qx,qz).face()!=face) return 0;
+                // Still check every face for the census, but skip columns once the vote is settled.
+                if(good>=points*.6||good+(points-a)<points*.6) continue;
                 var r=model.column((int)Math.floor(qx),(int)Math.floor(qz));
                 if(!Double.isFinite(r.water())&&r.height()>sea+ABOVE_SEA&&r.channelDistance()>CHANNEL_CLEAR) good++;
             }
@@ -352,14 +410,38 @@ public final class PrairiePotholes {
     static final int SEARCH=26;
     private static long key(int bx,int bz) {return (long)bx<<32^(bz&0xFFFFFFFFL);}
 
-    public List<Field> fields() {return fields;}
+    private static int binSpan(double radius) {return (int)Math.ceil(radius*REACH)+16;}
+    private static int bin(double coordinate) {return Math.floorDiv((int)Math.floor(coordinate),FIELD_BIN);}
+
+    /** Union of possible field bins. Pack 8 by 8 bins per word to keep this temporary index small. */
+    static final class CandidateBins {
+        private final Map<Long,Long> words=new HashMap<>();
+        private static long bit(int bx,int bz) {return 1L<<((bz&7)*8+(bx&7));}
+        void add(double x,double z,double radius) {
+            // Placement snaps to block centres before indexing, including at negative bin edges.
+            x=Math.floor(x)+.5;z=Math.floor(z)+.5;
+            int span=binSpan(radius);
+            for(int bz=bin(z-span);bz<=bin(z+span);bz++)
+                for(int bx=bin(x-span);bx<=bin(x+span);bx++)
+                    words.merge(key(bx>>3,bz>>3),bit(bx,bz),(a,b)->a|b);
+        }
+        boolean overlaps(int minX,int minZ,int maxX,int maxZ) {
+            if(words.isEmpty()) return false;
+            for(int bz=bin(minZ);bz<=bin(maxZ);bz++)
+                for(int bx=bin(minX);bx<=bin(maxX);bx++)
+                    if((words.getOrDefault(key(bx>>3,bz>>3),0L)&bit(bx,bz))!=0) return true;
+            return false;
+        }
+    }
+
+    public List<Field> fields() {place(pending);return fields;}
     public int districts() {return districts;}
     public int candidateCells() {return candidateCells;}
-    public String census() {return census;}
+    public String census() {place(pending);return census;}
 
     /** Whether any field can reach a chunk whose north-west block is (minX, minZ): the generator's per-chunk gate. */
     public boolean touches(int minX,int minZ) {
-        if(fields.isEmpty()) return false;
+        if(!relevant(minX-1,minZ-1,minX+16,minZ+16)) return false;
         for(int bz=Math.floorDiv(minZ-1,FIELD_BIN);bz<=Math.floorDiv(minZ+16,FIELD_BIN);bz++)
             for(int bx=Math.floorDiv(minX-1,FIELD_BIN);bx<=Math.floorDiv(minX+16,FIELD_BIN);bx++) if(bins.containsKey(key(bx,bz))) return true;
         return false;
@@ -377,6 +459,7 @@ public final class PrairiePotholes {
     }
     /** The field whose outline a column stands furthest inside, or null. */
     public Field field(int blockX,int blockZ) {
+        if(!relevant(blockX,blockZ,blockX,blockZ)) return null;
         int[] ids=bins.get(key(Math.floorDiv(blockX,FIELD_BIN),Math.floorDiv(blockZ,FIELD_BIN)));
         if(ids==null) return null;
         Field best=null;double least=1;
@@ -394,7 +477,7 @@ public final class PrairiePotholes {
 
     /** Every pond whose blocks can fall inside the block rectangle, inclusive. */
     public List<Pond> near(int minX,int minZ,int maxX,int maxZ) {
-        if(fields.isEmpty()) return List.of();
+        if(!relevant(minX,minZ,maxX,maxZ)) return List.of();
         var seen=new HashSet<Integer>();List<Pond> found=null;
         for(int bz=Math.floorDiv(minZ,FIELD_BIN);bz<=Math.floorDiv(maxZ,FIELD_BIN);bz++)
             for(int bx=Math.floorDiv(minX,FIELD_BIN);bx<=Math.floorDiv(maxX,FIELD_BIN);bx++) {
@@ -418,7 +501,7 @@ public final class PrairiePotholes {
      *  chimneys' and the patterned ground's are: every entry is a pure function of its column, so a lost or repeated
      *  computation changes no answer. */
     public Ground ground(int blockX,int blockZ) {
-        if(fields.isEmpty()) return null;
+        if(placed()&&fields.isEmpty()) return null;
         long k=key(blockX,blockZ);int slot=(int)(Noise.mix(k^SALT)&(recent.length-1));
         Held held=recent[slot];
         if(held==null||held.key()!=k) {
