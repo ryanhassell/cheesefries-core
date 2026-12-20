@@ -162,6 +162,7 @@ public final class RiverCurrents {
     /** The current and exact authored-water Y range in a surface column, independent of the queried Y. */
     public Current column(int x,int z) {
         if(model.config.topology()==PlanetConfig.Topology.CUBE)return Current.NONE;
+        x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         int minX=Math.floorDiv(x,16)*16,minZ=Math.floorDiv(z,16)*16;
         long key=((long)minX<<32)^(minZ&0xffffffffL);
         int slot=(int)Noise.mix(key)&(CACHE_SLOTS-1);
@@ -179,6 +180,7 @@ public final class RiverCurrents {
      */
     public Flow flow(int x,int z) {
         if(model.config.topology()==PlanetConfig.Topology.CUBE)return Flow.NONE;
+        x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         int minX=Math.floorDiv(x,16)*16,minZ=Math.floorDiv(z,16)*16;
         long key=((long)minX<<32)^(minZ&0xffffffffL);
         int slot=(int)Noise.mix(key)&(CACHE_SLOTS-1);

@@ -16,6 +16,7 @@ public final class RiverRapidBeds {
 
     /** Exact cover at one final model column. Standing water, falls, banks and non-rapid reaches return NONE. */
     public static Cover at(PlanetModel model,int x,int z) {
+        x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         return at(model,x,z,model.column(x,z));
     }
 
@@ -23,6 +24,8 @@ public final class RiverRapidBeds {
     public static Cover at(PlanetModel model,int x,int z,PlanetModel.Sample sample) {
         // A rapid's own one-block falling face is part of the rapid, not the named-waterfall exclusion below.
         if(sample.rapid()<=0||sample.channelDistance()>=1||!Double.isFinite(sample.riverWater()))return Cover.NONE;
+        // The terrain sampler folds a wrapped column before computing its boulder lattice.
+        x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         var face=model.grid.facePoint(x,z);
         double gx=(face.u()+1)*model.grid.n*.5-.5,gz=(face.v()+1)*model.grid.n*.5-.5;
         if(Double.isFinite(model.lakes.water(model.grid,face.face(),gx,gz,sample.height()))

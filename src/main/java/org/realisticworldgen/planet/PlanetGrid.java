@@ -48,6 +48,14 @@ public final class PlanetGrid {
         }
         return index(0,(int)Math.floor((blockX/config.side()+.5)*n),(int)Math.floor((blockZ/config.side()+.5)*n));
     }
+    /** One block axis in the wrapped sampler's half-open interval. Other layouts keep their original coordinates. */
+    int wrapBlock(int block) {
+        if(config.topology()!=PlanetConfig.Topology.WRAPPED)return block;
+        int side=config.side(),half=side/2;
+        if(block>=-half&&block<half)return block;
+        int r=Math.floorMod(block,side);
+        return r>=half?r-side:r;
+    }
     /** Block X/Z of a point in face grid coordinates (cell centres at integer gx, gz). */
     public double[] block(int face,double gx,double gz) {
         if(config.topology()==PlanetConfig.Topology.CUBE) return CubeAtlas.world(config.side(),face,2*(gx+.5)/n-1,2*(gz+.5)/n-1);
