@@ -54,6 +54,58 @@ class TimelineTravelTests {
     }
 
     @Test
+    void repeatedClearWindowsCannotRestartOrTruncateThePreviousRainFade() {
+        var wet = new SamplerTestFrames.Grid(64, 512).all(PRECIP, .01).all(CLOUD_LOW, .9);
+        var dry = new SamplerTestFrames.Grid(64, 512);
+        var p = at(wet, 32);
+        var once = settled(wet, 32);
+        var repeated = settled(wet, 32);
+        var rolling = settled(wet, 32);
+        for (var t : new AtmosphereTimeline[]{once, repeated, rolling}) {
+            t.offerWindow(251, packet(dry, 32, 2, 251));
+            t.offerWindow(251, packet(dry, 32, 3, 251));
+        }
+        for (int g = 251; g <= 650; g++) {
+            if (g % 20 == 0) {
+                repeated.offerWindow(g, packet(dry, 32, 2, g));
+                repeated.offerWindow(g, packet(dry, 32, 3, g));
+            }
+            if (g % 100 == 0) rolling.offerWindow(g, packet(dry, 32, g / 100 + 1, g));
+            once.advance(g, p, p);
+            var expected = once.sampleAt(p.x(), 65, p.z(), 63, 0, null);
+            for (var t : new AtmosphereTimeline[]{repeated, rolling}) {
+                t.advance(g, p, p);
+                var actual = t.sampleAt(p.x(), 65, p.z(), 63, 0, null);
+                assertEquals(expected.rainIntensity, actual.rainIntensity, 1e-6, "rain tick " + g);
+                assertEquals(expected.cloudLow, actual.cloudLow, 1e-6, "cloud tick " + g);
+            }
+        }
+    }
+
+    @Test
+    void aResendStillAdvancesPacketOrderingAndMovingWeatherKeepsItsCorrection() {
+        var grid = new SamplerTestFrames.Grid(64, 512).all(WIND_Z, 15);
+        grid.set(32, 32, CLOUD_LOW, .8);
+        var t = settled(grid, 32);
+        var probe = at(grid, 32);
+        var copy = packet(grid, 32, 2, 251);
+        t.offerWindow(251, copy);
+        assertEquals(0, t.fadeLength());
+        var different = new SamplerTestFrames.Grid(64, 512).all(PRECIP, .01);
+        t.offerWindow(251, packet(different, 32, 2, 10));
+        assertSame(copy.near(), t.advance(251, probe, probe).frameA());
+
+        // Although the next two grids are identical, their wind carries the
+        // isolated cloud between cells. A new time bracket can change its read.
+        for (int g = 252; g <= 325; g++) t.advance(g, probe, probe);
+        t.offerWindow(326, packet(grid, 32, 4, 326));
+        assertTrue(t.fadeLength() > 0);
+        var tower = new SamplerTestFrames.Grid(64, 512)
+                .cell(SamplerTestFrames.storm(42, 0, 0, 1, 1), .01);
+        assertFalse(tower.frame(2, 847).stationary());
+    }
+
+    @Test
     void pointSurfaceKeepsItsWindAndSkinAcrossTheSeamInEitherPacketOrder() {
         var grid = new SamplerTestFrames.Grid(64, 512).all(WIND_X, 10);
         grid.topology = PlanetConfig.Topology.WRAPPED;

@@ -756,8 +756,12 @@ public final class AtmosphereTimeline {
         }
     }
 
-    private boolean same(Sel p, Sel q) {
-        return p.a == q.a && p.b == q.b && p.hold == q.hold && (p.extrap > 0) == (q.extrap > 0);
+    // Identical resends must not retime active fades or evict a real correction from the
+    // bounded layer list. A different bracket is equivalent only for an unchanged still field.
+    private static boolean sameWeather(WeatherFrame a, WeatherFrame b, Sel next) {
+        if (!a.sameFields(next.a) || !b.sameFields(next.b)) return false;
+        if (a.tick == next.a.tick && b.tick == next.b.tick) return true;
+        return a.sameFields(b) && a.stationary();
     }
 
     /** Runs {@code change}; when the displayed truth at the current weather tick differs, adds the difference to the offsets. */
@@ -776,7 +780,7 @@ public final class AtmosphereTimeline {
         double oldExtrap = sel2.extrap;
         change.run();
         select(wt, holding, sel);
-        if (oldA != null && (sel.a != oldA || sel.b != oldB)) {
+        if (oldA != null && (sel.a != oldA || sel.b != oldB) && !sameWeather(oldA, oldB, sel)) {
             // freeze the old pair as it was shown at this tick and ease its difference to the new pair out, so the sampled
             // scalars and the cells never step and the old slope is never carried on
             freeze(new Layer(oldA, oldB, oldExtrap, sel.a, sel.b, sel.extrap, wt), g);
