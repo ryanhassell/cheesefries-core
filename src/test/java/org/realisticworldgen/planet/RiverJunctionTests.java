@@ -36,6 +36,23 @@ class RiverJunctionTests {
     }
 
     @Test
+    void rapidCoverReachesTheWidenedBedAndUsesItsTerrainRatio() {
+        var m = Fixture.MODEL;
+        for (int[] p : new int[][]{{2889, -1268}, {2889, -1267}, {2906, -1279}}) {
+            int x = p[0], z = p[1];
+            var sample = m.column(x, z);
+            assertEquals(5741, m.channelOwner(x, z));
+            assertTrue(sample.rapid() > 0 && sample.channelDistance() < 1);
+            var cover = RiverRapidBeds.at(m, x, z, sample);
+            assertTrue(cover.present(), () -> x + "," + z);
+            assertEquals(5741, cover.reach());
+            assertEquals(sample.channelDistance(), cover.ratio());
+            assertEquals(RiverTypes.where(m, x, z).t(), cover.parameter());
+            assertEquals(cover, RiverRapidBeds.at(m, x, z));
+        }
+    }
+
+    @Test
     void onlyTheNearestTrunkOnTheSameWaterPlaneCanReceiveThePool() {
         assertEquals(1, OwnerScan.poolYield(75.1, .4, 75.9, .5, 74.8));
         assertEquals(0, OwnerScan.poolYield(75.1, .4, 74.9, .5, 75.8));
