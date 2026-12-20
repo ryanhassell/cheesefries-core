@@ -341,6 +341,8 @@ public final class AtmosphereTimeline {
     private void discardView() {
         held.clear();
         clockInit = reanchorHold = holding = shownValid = heldValid = false;
+        est = lastGame = 0;
+        lastRate = 1;
         heldHa = heldHb = null;
         heldSel.a = heldSel.b = sel.a = sel.b = sel2.a = sel2.b = null;
         selF.a = selF.b = selN.a = selN.b = null;
@@ -390,6 +392,7 @@ public final class AtmosphereTimeline {
         anchored = true;
         anchorGame = c.serverGameTime();
         anchorWT = c.targetWeatherTick();
+        if (!clockInit && !held.isEmpty()) est = anchorWT + (lastGame - anchorGame);
     }
 
     /**
@@ -423,6 +426,12 @@ public final class AtmosphereTimeline {
             offerClock(clock);
         }
         correcting(() -> insert(frame, far, clock));
+        // A render read can occur as soon as the first frame and clock are present,
+        // before advance initializes the tick state. Use this world's time for that read.
+        if (!clockInit) {
+            lastGame = gameTime;
+            if (anchored) est = anchorWT + (lastGame - anchorGame);
+        }
         if (first && !held.isEmpty()) {
             introStartGame = gameTime;
             if (lastPoint != null && lastPoint.surfaceValid()) {
