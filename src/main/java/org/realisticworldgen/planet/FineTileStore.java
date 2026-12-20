@@ -144,14 +144,20 @@ final class FineTileStore {
     FineErosion.Tile load(int face,int tx,int tz) {
         Path file=file(face,tx,tz);
         byte[] bytes;
-        try {bytes=Files.readAllBytes(file);} catch(IOException e) {misses.incrementAndGet();return null;}
         try {
-            if(bytes.length<16) throw new IOException("short");
+            if(!plainPath(file.getParent().toAbsolutePath().normalize(),false)) {
+                misses.incrementAndGet();return null;
+            }
+            bytes=FineTileFiles.read(file);
+        } catch(IOException|RuntimeException e) {misses.incrementAndGet();return null;}
+        try {
+            if(bytes==null||bytes.length<29) throw new IOException("not a tile");
             var crc=new CRC32();crc.update(bytes,0,bytes.length-8);
             var in=new DataInputStream(new ByteArrayInputStream(bytes));
             if(in.readInt()!=MAGIC||in.readInt()!=FORMAT||in.readInt()!=face||in.readInt()!=tx) throw new IOException("header");
             if(in.readInt()!=tz) throw new IOException("header");
-            int flags=in.readByte();
+            int flags=in.readUnsignedByte();
+            if(flags>15) throw new IOException("tile flags");
             float[] change=null;FineErosion.Sparse deposit=null,talus=null,planed=null;
             if((flags&1)!=0) {
                 int n=in.readInt();if(n!=FineErosion.SIDE*FineErosion.SIDE) throw new IOException("size");
@@ -165,8 +171,8 @@ final class FineTileStore {
             hits.incrementAndGet();
             return new FineErosion.Tile(change,deposit,talus,planed);
         } catch(IOException|RuntimeException e) {
+            // A failed decode does not establish ownership. Only a verified rebuild may replace it.
             rejected.incrementAndGet();
-            try {Files.deleteIfExists(file);} catch(IOException ignored) {}
             return null;
         }
     }
@@ -192,20 +198,14 @@ final class FineTileStore {
             whole.write(body);
             try(var out=new DataOutputStream(whole)) {out.writeLong(crc.getValue());}
             Path target=file(face,tx,tz);
-            Path home=shard(face,tx,tz);
-            Path temporary=home.resolve("w"+Long.toHexString(System.nanoTime())+"_"+ProcessHandle.current().pid()+".tmp");
-            try {
-                // A shard may be new, swept by another process, or unavailable on an earlier
-                // attempt. Let the write establish whether its directory still exists.
-                byte[] data=whole.toByteArray();
-                try {Files.write(temporary,data);}
-                catch(NoSuchFileException missing) {
-                    Files.createDirectories(home);
-                    Files.write(temporary,data);
-                }
-                Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-                stored.incrementAndGet();
-            } finally {Files.deleteIfExists(temporary);}
+            // A long-lived store may have had a directory replaced since it was opened.
+            if(!plainPath(dir.toAbsolutePath().normalize(),false)) return;
+            Path home=target.getParent();
+            if(Files.notExists(home,LinkOption.NOFOLLOW_LINKS)) {
+                try {Files.createDirectory(home);}
+                catch(java.nio.file.FileAlreadyExistsException raced) { /* check the winner below */ }
+            }
+            if(directory(home)&&FineTileFiles.publish(target,whole.toByteArray())) stored.incrementAndGet();
         } catch(IOException|RuntimeException e) {
             // A full disk or a directory swept from under us costs only the saving; the tile itself is already in hand.
         }

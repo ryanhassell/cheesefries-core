@@ -1,5 +1,8 @@
 package org.realisticworldgen.planet;
 
+import java.io.IOException;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 
 /**
@@ -946,17 +949,52 @@ public final class BearDens {
     }
     static BearDens sitedOrCached(PlanetModel model,java.nio.file.Path sidecar,int cellX0,int cellZ0,int cellX1,int cellZ1) {
         if(sidecar==null) return new BearDens(model,cellX0,cellZ0,cellX1,cellZ1);
+        byte[] previous=null;
+        boolean writable=false;
         try {
-            if(java.nio.file.Files.isRegularFile(sidecar)) {
-                var c=readSidecar(sidecar,model,cellX0,cellZ0,cellX1,cellZ1);
+            sidecar=sidecar.toAbsolutePath();
+            previous=sidecarBytes(sidecar,false);
+            writable=previous==null||samePlanet(previous,model);
+            if(writable&&previous!=null) {
+                var c=readSidecar(previous,cellX0,cellZ0,cellX1,cellZ1);
                 if(c!=null) return new BearDens(model,c);
             }
         } catch(java.io.IOException|RuntimeException e) {/* stale or damaged: scan again */}
         var sited=new BearDens(model,cellX0,cellZ0,cellX1,cellZ1);
-        try {writeSidecar(sidecar,model,sited,cellX0,cellZ0,cellX1,cellZ1);} catch(java.io.IOException|RuntimeException e) {/* read-only folder: the next load scans again */}
+        if(writable) try {writeSidecar(sidecar,previous,model,sited,cellX0,cellZ0,cellX1,cellZ1);} catch(java.io.IOException|RuntimeException e) {/* read-only folder: the next load scans again */}
         return sited;
     }
-    private static void writeSidecar(java.nio.file.Path path,PlanetModel model,BearDens b,int x0,int z0,int x1,int z1) throws java.io.IOException {
+    /** Null means absent. Refuse redirects, including NTFS junctions (directory and other), even above a missing parent. */
+    private static byte[] sidecarBytes(Path path,boolean createParents) throws IOException {
+        Path dir=path.getRoot();
+        for(Path name:path.getParent()) {
+            if(name.toString().equals("..")) throw new IOException("ambiguous bear den parent");
+            dir=dir.resolve(name);
+            if(Files.notExists(dir,LinkOption.NOFOLLOW_LINKS)) {
+                if(!createParents) return null;
+                Files.createDirectory(dir);
+            }
+            var attrs=Files.readAttributes(dir,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+            if(!attrs.isDirectory()||attrs.isOther()||attrs.isSymbolicLink()) throw new IOException("unsafe bear den parent");
+        }
+        if(Files.notExists(path,LinkOption.NOFOLLOW_LINKS)) return null;
+        var attrs=Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(!attrs.isRegularFile()||attrs.isOther()||attrs.isSymbolicLink()||attrs.size()>16L*1024*1024)
+            throw new IOException("unsafe bear den sidecar");
+        try(var in=new java.io.DataInputStream(Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS))) {
+            byte[] raw=new byte[(int)attrs.size()];
+            in.readFully(raw);
+            if(in.read()!=-1) throw new IOException("bear den sidecar changed");
+            return raw;
+        }
+    }
+    /** A damaged payload can be repaired only if the complete identity header belongs to this planet. */
+    private static boolean samePlanet(byte[] raw,PlanetModel model) throws IOException {
+        var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(raw));
+        return in.readInt()==SIDECAR_MAGIC&&in.readInt()==SIDECAR_FORMAT&&in.readInt()==PlanetModel.ALGORITHM_VERSION
+                &&in.readLong()==model.seed&&in.readLong()==model.fingerprint();
+    }
+    private static void writeSidecar(Path path,byte[] previous,PlanetModel model,BearDens b,int x0,int z0,int x1,int z1) throws java.io.IOException {
         var bytes=new java.io.ByteArrayOutputStream();
         try(var out=new java.io.DataOutputStream(bytes)) {
             out.writeInt(SIDECAR_MAGIC);out.writeInt(SIDECAR_FORMAT);out.writeInt(PlanetModel.ALGORITHM_VERSION);out.writeLong(model.seed);out.writeLong(model.fingerprint());
@@ -973,33 +1011,32 @@ public final class BearDens {
         var crc=new java.util.zip.CRC32();crc.update(body);
         var all=new java.io.ByteArrayOutputStream();all.writeBytes(body);
         try(var out=new java.io.DataOutputStream(all)) {out.writeLong(crc.getValue());}
-        var dir=path.toAbsolutePath().getParent();java.nio.file.Files.createDirectories(dir);
-        var tmp=java.nio.file.Files.createTempFile(dir,"bear-dens-",".tmp");
+        // Siting can take seconds. Do not replace a new occupant or a concurrent repair.
+        if(!Arrays.equals(previous,sidecarBytes(path,true))) return;
+        var tmp=Files.createTempFile(path.getParent(),"bear-dens-",".tmp");
         try {
-            java.nio.file.Files.write(tmp,all.toByteArray());
-            java.nio.file.Files.move(tmp,path,java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        } finally {java.nio.file.Files.deleteIfExists(tmp);}
+            Files.write(tmp,all.toByteArray(),StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+            if(previous==null) Files.move(tmp,path);
+            else Files.move(tmp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        } finally {Files.deleteIfExists(tmp);}
     }
-    /** The cached siting, or null when the file belongs to another planet, algorithm, fingerprint or window; throws on a damaged file. */
-    private static Cached readSidecar(java.nio.file.Path path,PlanetModel model,int x0,int z0,int x1,int z1) throws java.io.IOException {
-        if(java.nio.file.Files.size(path)>16L*1024*1024) throw new java.io.IOException("bear den sidecar too large");
-        var raw=java.nio.file.Files.readAllBytes(path);
+    /** A verified planet's cached siting, or null for another window. Throws on a damaged payload. */
+    private static Cached readSidecar(byte[] raw,int x0,int z0,int x1,int z1) throws java.io.IOException {
         if(raw.length<8) throw new java.io.IOException("bear den sidecar truncated");
         var crc=new java.util.zip.CRC32();crc.update(raw,0,raw.length-8);
         long stored=new java.io.DataInputStream(new java.io.ByteArrayInputStream(raw,raw.length-8,8)).readLong();
         if(stored!=crc.getValue()) throw new java.io.IOException("bear den sidecar checksum");
         var in=new java.io.DataInputStream(new java.io.ByteArrayInputStream(raw,0,raw.length-8));
-        if(in.readInt()!=SIDECAR_MAGIC||in.readInt()!=SIDECAR_FORMAT) return null;
-        if(in.readInt()!=PlanetModel.ALGORITHM_VERSION||in.readLong()!=model.seed||in.readLong()!=model.fingerprint()) return null;
+        in.skipNBytes(3*Integer.BYTES+2*Long.BYTES); // checked by samePlanet
         if(in.readInt()!=x0||in.readInt()!=z0||in.readInt()!=x1||in.readInt()!=z1) return null;
-        int n=in.readInt();if(n<0||n>1_000_000) throw new java.io.IOException("bear den sidecar count");
+        int n=in.readInt();if(n<0||n>1_000_000||n>in.available()/26) throw new java.io.IOException("bear den sidecar count");
         var picks=new ArrayList<Placement>(n);
         for(int i=0;i<n;i++) picks.add(new Placement(in.readLong(),in.readInt(),in.readInt(),in.readDouble(),Size.valueOf(in.readUTF())));
         int cand=in.readInt(),sited=in.readInt(),m=in.readInt();
         var rej=new EnumMap<Reject,Integer>(Reject.class);
         for(int i=0;i<m;i++) rej.put(Reject.valueOf(in.readUTF()),in.readInt());
         var census=in.readUTF();
-        int na=in.readInt();if(na<0||na>2_000_000) throw new java.io.IOException("bear den sidecar answers");
+        int na=in.readInt();if(na<0||na>2_000_000||na!=in.available()/9) throw new java.io.IOException("bear den sidecar answers");
         var answers=new HashMap<Long,Boolean>(na*2);
         for(int i=0;i<na;i++){long k=in.readLong();answers.put(k,in.readBoolean());}
         if(in.available()!=0) throw new java.io.IOException("bear den sidecar trailing data");
