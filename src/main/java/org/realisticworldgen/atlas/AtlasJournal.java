@@ -23,6 +23,7 @@ public final class AtlasJournal {
     private final int sideChunks;
     private final ByteArrayOutputStream pending=new ByteArrayOutputStream();
     private int pendingRecords;
+    private long verifiedSize=-1;
     public AtlasJournal(Path file,int sideChunks) {this.file=file;this.sideChunks=sideChunks;}
     public Path file() {return file;}
     public boolean exists() throws IOException {return Files.exists(file)&&Files.size(file)>=HEADER_BYTES;}
@@ -36,15 +37,44 @@ public final class AtlasJournal {
     public void flush(Consumer<String> warning) throws IOException {
         if(pendingRecords==0) return;
         Files.createDirectories(file.getParent());
-        if(Files.exists(file)&&!headerMatches()) {
-            Path quarantine=file.resolveSibling(file.getFileName()+".corrupt-"+java.util.UUID.randomUUID());
-            Files.move(file,quarantine);warning.accept("Preserved unreadable atlas journal as "+quarantine+"; a new journal was started.");
+        if(Files.exists(file)) {
+            if(!headerMatches()) {
+                Path quarantine=file.resolveSibling(file.getFileName()+".corrupt-"+java.util.UUID.randomUUID());
+                Files.move(file,quarantine);warning.accept("Preserved unreadable atlas journal as "+quarantine+"; a new journal was started.");
+            } else {
+                // Replay stops at the first torn record. Appending after it would hide every new visit
+                // and let a later rebuild overwrite newer tile data with the pre-crash observations.
+                long size=Files.size(file);
+                if(size!=verifiedSize&&!completeTail(size)) replay(sample->{},warning);
+            }
         }
         try(var channel=FileChannel.open(file,StandardOpenOption.CREATE,StandardOpenOption.WRITE,StandardOpenOption.APPEND)) {
             if(channel.size()==0) write(channel,header());
             write(channel,pending.toByteArray());channel.force(false);
+            verifiedSize=channel.size();
         }
         pending.reset();pendingRecords=0;
+    }
+    /** A healthy reopen needs just the last frame, even on a large atlas. Only a failed check
+     *  calls the forward reader, which alone determines the safe truncation offset. */
+    private boolean completeTail(long size) throws IOException {
+        if(size==HEADER_BYTES) return true;
+        int n=(int)Math.min(size-HEADER_BYTES,MAX_RECORD+8);
+        var tail=ByteBuffer.allocate(n);
+        try(var channel=FileChannel.open(file,StandardOpenOption.READ)) {
+            channel.position(size-n);
+            while(tail.hasRemaining()) if(channel.read(tail)<0) throw new EOFException("Atlas journal changed during tail check");
+        }
+        for(int start=0;start+8<n;start++) {
+            int length=n-start-8;
+            if(tail.getInt(start)!=length) continue;
+            var crc=new CRC32();
+            crc.update(tail.array(),start+4,length);
+            if((int)crc.getValue()!=tail.getInt(n-4)) continue;
+            try {decode(tail.array(),start+4,length);return true;}
+            catch(IOException ignored) {} // A matching length inside a payload need not be a frame.
+        }
+        return false;
     }
     /** Replays verified records in write order and truncates a torn tail so later appends stay readable. */
     public Replay replay(Consumer<AtlasSample> sink,Consumer<String> warning) throws IOException {
@@ -60,7 +90,7 @@ public final class AtlasJournal {
                 byte[] payload=in.readNBytes(length);int stored=in.readInt();
                 if(payload.length!=length||stored!=crc(payload)) break;
                 AtlasSample sample;
-                try(var record=new DataInputStream(new ByteArrayInputStream(payload))) {sample=AtlasSample.read(record);if(record.available()!=0) break;}
+                try {sample=decode(payload,0,length);}
                 catch(IOException e) {break;}
                 sink.accept(sample);records++;valid+=8+length;
             }
@@ -92,6 +122,13 @@ public final class AtlasJournal {
         try(var in=new DataInputStream(Files.newInputStream(file))) {return in.readInt()==MAGIC&&in.readInt()==FORMAT&&in.readInt()==sideChunks;}
     }
     private byte[] header() {return ByteBuffer.allocate(HEADER_BYTES).putInt(MAGIC).putInt(FORMAT).putInt(sideChunks).array();}
+    private static AtlasSample decode(byte[] bytes,int offset,int length) throws IOException {
+        try(var record=new DataInputStream(new ByteArrayInputStream(bytes,offset,length))) {
+            var sample=AtlasSample.read(record);
+            if(record.available()!=0) throw new IOException("Trailing atlas sample bytes");
+            return sample;
+        }
+    }
     private static byte[] encode(AtlasSample sample) throws IOException {
         var bytes=new ByteArrayOutputStream(96);sample.write(new DataOutputStream(bytes));return bytes.toByteArray();
     }

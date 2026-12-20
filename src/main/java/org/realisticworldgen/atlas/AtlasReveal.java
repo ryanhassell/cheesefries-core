@@ -76,7 +76,9 @@ public final class AtlasReveal {
         }
         return total;
     }
-    /** The revealed chunk of a footprint nearest its centre, as {x, z}, or null when none is revealed. */
+    /** The revealed chunk of a footprint nearest its centre, as {x, z}, or null when none is revealed.
+     *  Break ties by lower z then lower x, matching the whole-planet choice and the store's row order.
+     *  Equivalent personal and shared grants can list the same ground in different orders. */
     public int[] representative(Region footprint) {
         double cx=(footprint.minX+footprint.maxX)/2.0,cz=(footprint.minZ+footprint.maxZ)/2.0;
         if(all) return new int[]{(int)Math.floor(cx),(int)Math.floor(cz)};
@@ -84,8 +86,10 @@ public final class AtlasReveal {
         for(var r:regions) {
             var c=r.clip(footprint);if(c==null) continue;
             int x=(int)Math.clamp(Math.floor(cx),c.minX,c.maxX),z=(int)Math.clamp(Math.floor(cz),c.minZ,c.maxZ);
-            double d=Math.hypot(x-cx,z-cz);
-            if(d<nearest) {nearest=d;best=new int[]{x,z};}
+            double dx=x-cx,dz=z-cz,d=dx*dx+dz*dz;
+            if(best==null||d<nearest||d==nearest&&(z<best[1]||z==best[1]&&x<best[0])) {
+                nearest=d;best=new int[]{x,z};
+            }
         }
         return best;
     }

@@ -97,8 +97,11 @@ public final class SeasonCalendar {
         public static Part ofPhase(Season season, double phase) {
             double into = wrap(phase - season.start);
             if (into >= 0.25) return null;
-            if (into < 1.0 / 12.0) return EARLY;
-            if (into < 1.0 / 6.0) return MID;
+            // Each third starts on a whole tick. Recover it before comparing so that a
+            // hemisphere shift or the query's float phase cannot move the boundary.
+            long tick = Math.round(into * Year.TICKS);
+            if (tick < Year.TICKS / 12) return EARLY;
+            if (tick < Year.TICKS / 6) return MID;
             return LATE;
         }
     }
