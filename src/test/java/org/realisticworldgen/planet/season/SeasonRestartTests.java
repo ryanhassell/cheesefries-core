@@ -98,4 +98,62 @@ class SeasonRestartTests {
             }
         }
     }
+
+    @Test void unloadedServiceNeverPinsHistoryAndReactivatedSnapshotFollowsTheNewClock() {
+        long[] head = {SeasonLedgerCursor.NO_LEDGER};
+        var cursor = new SeasonLedgerCursor(() -> head[0]);
+        assertEquals(SeasonLedgerCursor.NO_LEDGER, cursor.supplier().getAsLong());
+        head[0] = WINTER + 1200;
+        cursor.snapshotWritten(WINTER);
+        cursor.markAlive();
+        assertEquals(WINTER, cursor.report());
+        cursor.markDead();
+        assertEquals(WINTER + 1200, cursor.report());
+        head[0] = SeasonLedgerCursor.NO_LEDGER;
+        assertEquals(SeasonLedgerCursor.NO_LEDGER, cursor.report());
+        // The adapter binds a fresh field snapshot before restarting a worker.
+        head[0] = SUMMER + 1200;
+        cursor.snapshotWritten(SUMMER);
+        cursor.markAlive();
+        assertEquals(SUMMER, cursor.report());
+    }
+
+    @Test void weatherLossAfterAValidFrameReturnsToTheClimatology() {
+        boolean[] available = {true};
+        var frames = new FrameSeasonForcing(fallback, 2, new FrameSeasonForcing.FrameSource() {
+            public boolean available() { return available[0]; }
+            public FrameSeasonForcing.Sample sample(int i, long t) {
+                return i == 0 ? new FrameSeasonForcing.Sample(10, .001, .8, 2) : null;
+            }
+        });
+        var base = fallback.slice(0, 1200);
+        var live = frames.slice(0, 1200);
+        assertEquals(1, frames.lastFrameCells());
+        assertEquals(base.temperature(0) + 10, live.temperature(0));
+        assertEquals(base.temperature(1), live.temperature(1));
+        available[0] = false;
+        var offline = frames.slice(0, 1200);
+        assertEquals(0, frames.lastFrameCells());
+        assertEquals(base.temperature(0), offline.temperature(0));
+        assertEquals(base.precipitationMm(0), offline.precipitationMm(0));
+    }
+
+    @Test void aWholeYearOffsetCannotChangeTheSeasonField() {
+        long epoch = (Long.MAX_VALUE / Year.TICKS - 1) * Year.TICKS;
+        for (long year : new long[]{epoch, -epoch, -Year.TICKS}) {
+            field.spinUp(fallback, 0);
+            var other = field.twin();
+            other.spinUp(fallback, year);
+            for (long t = 0; t < Year.TICKS; t += 1200) {
+                field.step(fallback.slice(t, t + 1200));
+                other.step(fallback.slice(year + t, year + t + 1200));
+                for (int i = 0; i < field.size(); i++) {
+                    assertEquals(field.flags(i), other.flags(i));
+                    assertEquals(field.s(i), other.s(i));
+                    assertEquals(field.g(i), other.g(i));
+                    assertEquals(field.frost(i), other.frost(i));
+                }
+            }
+        }
+    }
 }

@@ -175,25 +175,28 @@ public final class SeasonLaws {
 
     /** Daylight (day fraction 0..0.5) overlapping [from, to), in days. */
     public static double daylightDays(long from, long to) {
-        return daylightUnits(to) - daylightUnits(from);
+        return wholeDays(from, to) * 0.5 + (daylightWithin(to) - daylightWithin(from));
     }
 
     /** Integral of {@code max(0, sin(2 pi f))} over [from, to), in days (the mean over a day is {@code 1/pi}). */
     public static double sunIntegralDays(long from, long to) {
-        return sunUnits(to) - sunUnits(from);
+        return wholeDays(from, to) / Math.PI + (sunWithin(to) - sunWithin(from));
     }
 
-    private static double daylightUnits(long t) {
-        long d = Math.floorDiv(t, DAY_TICKS);
-        double f = Math.floorMod(t, DAY_TICKS) / (double) DAY_TICKS;
-        return d * 0.5 + Math.min(f, 0.5);
+    // Remove whole days before converting to double. Near the long limits an
+    // absolute day count can lose most of a 1,200-tick slice to rounding.
+    private static long wholeDays(long from, long to) {
+        return Math.floorDiv(to, DAY_TICKS) - Math.floorDiv(from, DAY_TICKS);
     }
 
-    private static double sunUnits(long t) {
-        long d = Math.floorDiv(t, DAY_TICKS);
+    private static double daylightWithin(long t) {
         double f = Math.floorMod(t, DAY_TICKS) / (double) DAY_TICKS;
-        double within = f <= 0.5 ? (1 - StrictMath.cos(2 * Math.PI * f)) / (2 * Math.PI) : 1 / Math.PI;
-        return d / Math.PI + within;
+        return Math.min(f, 0.5);
+    }
+
+    private static double sunWithin(long t) {
+        double f = Math.floorMod(t, DAY_TICKS) / (double) DAY_TICKS;
+        return f <= 0.5 ? (1 - StrictMath.cos(2 * Math.PI * f)) / (2 * Math.PI) : 1 / Math.PI;
     }
 
     // ---- photoperiod

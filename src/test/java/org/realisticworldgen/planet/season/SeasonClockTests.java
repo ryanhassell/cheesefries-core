@@ -9,6 +9,30 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SeasonClockTests {
+    @Test void aDistantYearKeepsTheSameSunAtEachFineStep() {
+        long epoch = (Long.MAX_VALUE / Year.TICKS - 1) * Year.TICKS;
+        for (long year : new long[]{epoch, -epoch, -Year.TICKS}) {
+            for (long t = 0; t < Year.TICKS; t += 1200) {
+                assertEquals(SeasonLaws.daylightDays(t, t + 1200),
+                        SeasonLaws.daylightDays(year + t, year + t + 1200), 1e-12);
+                assertEquals(SeasonLaws.sunIntegralDays(t, t + 1200),
+                        SeasonLaws.sunIntegralDays(year + t, year + t + 1200), 1e-12);
+            }
+        }
+    }
+
+    @Test void aNonWrappingCoatWindowIsOnlyOpenBetweenItsTwoEdges() {
+        assertFalse(SeasonCoat.inWindow(.24, 0, .25, .50));
+        assertTrue(SeasonCoat.inWindow(.25, 0, .25, .50));
+        assertFalse(SeasonCoat.inWindow(.50, 0, .25, .50));
+        assertEquals(SeasonCoat.Coat.SUMMER, SeasonCoat.coatAt(.8, -14, 0, .25, .50));
+        assertEquals(SeasonCoat.Coat.WINTER, SeasonCoat.coatAt(.4, -14, 0, .25, .50));
+        assertTrue(RabbitCoatRule.wantsWhite(.875, -14, 0));
+        assertTrue(RabbitCoatRule.wantsWhite(.05, -14, 0));
+        assertFalse(RabbitCoatRule.wantsWhite(.375, -14, 0));
+        assertFalse(RabbitCoatRule.wantsWhite(.875, 1, 0));
+    }
+
     @Test void extremeTicksStillApplyTheExactRateAndOnlySaturateTheFinalResult() {
         var identity = SeasonCalendar.identity();
         for (long tick : new long[]{Long.MIN_VALUE, -1, 0, Long.MAX_VALUE}) {

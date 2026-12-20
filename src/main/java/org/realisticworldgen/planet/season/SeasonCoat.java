@@ -24,7 +24,7 @@ public final class SeasonCoat {
     public static boolean inWindow(double localPhase, double offset, double from, double until) {
         double p = localPhase - offset;
         p -= Math.floor(p);
-        return p >= from || p < until;
+        return from < until ? p >= from && p < until : p >= from || p < until;
     }
 
     /** Distance on the phase circle, in [0, .5]. */

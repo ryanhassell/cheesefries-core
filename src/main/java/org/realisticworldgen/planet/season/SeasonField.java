@@ -204,9 +204,11 @@ public final class SeasonField {
             return w < 0 ? w + 1 : w;
         }
 
-        static Phase of(SeasonForcing.Slice sl, double shift) {
-            double xs = sl.seasonFrom() / (double) Year.TICKS + shift;
-            double xe = sl.seasonTo() / (double) Year.TICKS + shift;
+        static Phase of(long start, double duration, double shift) {
+            // Keep the end relative to the start so a crossing still advances
+            // through New Year, without rounding away the local time of day.
+            double xs = start / (double) Year.TICKS + shift;
+            double xe = (start + duration) / Year.TICKS + shift;
             double mid = ((xs + xe) / 2) % 1.0;
             if (mid < 0) mid += 1;
             long ke = (long) Math.floor(xe - SeasonLaws.RESET_PHASE);
@@ -224,11 +226,15 @@ public final class SeasonField {
         long len = sl.lengthTicks();
         if (len <= 0) throw new IllegalArgumentException("empty slice");
         double dtW = len / (double) SeasonLaws.DAY_TICKS;
-        double dtS = Math.max(0, (sl.seasonTo() - sl.seasonFrom()) / (double) SeasonLaws.DAY_TICKS);
+        long from = sl.seasonFrom(), to = sl.seasonTo();
+        long elapsed = to - from;
+        double duration = to <= from ? 0 : elapsed >= 0 ? elapsed : (double) to - from;
+        double dtS = duration / SeasonLaws.DAY_TICKS;
         boolean fine = sl.fine();
         boolean endsAtNight = sl.endsAtNight();
         double daylight = SeasonLaws.daylightDays(sl.fromTick(), sl.toTick());
-        Phase north = Phase.of(sl, 0), south = Phase.of(sl, 0.5);
+        long start = Math.floorMod(from, Year.TICKS);
+        Phase north = Phase.of(start, duration, 0), south = Phase.of(start, duration, 0.5);
         double gainDay = SeasonLaws.gain(dtW, SeasonLaws.TDAY_TAU);
         double gainWeek = SeasonLaws.gain(dtW, SeasonLaws.TWEEK_TAU);
         double gainWet = SeasonLaws.gain(dtW, SeasonLaws.WET_TAU);
