@@ -54,6 +54,36 @@ class TimelineTravelTests {
     }
 
     @Test
+    void pointSurfaceKeepsItsWindAndSkinAcrossTheSeamInEitherPacketOrder() {
+        var grid = new SamplerTestFrames.Grid(64, 512).all(WIND_X, 10);
+        grid.topology = PlanetConfig.Topology.WRAPPED;
+        var point = WindowCodec.decodePoint(WindowCodec.encodePoint(new WindowCodec.Point(847, 0, 0,
+                new WindowCodec.Clock(0, 0, 1), true, .35f, .1f, .9f, .05f, false, 0, 0, 0, 16368, 256)));
+        var reference = new AtmosphereTimeline();
+        var early = new AtmosphereTimeline();
+        early.offerPoint(0, point);
+        var window = packet(grid, 63, 0, 0);
+        reference.offerWindow(0, window);
+        reference.offerPoint(0, point);
+        early.offerWindow(0, window);
+        var p = at(grid, 63);
+        reference.advance(250, p, p);
+        early.advance(250, p, p);
+        for (int offset : new int[]{0, 32, 128, 192, 256, 512}) {
+            int x = 16368 + offset;
+            var local = reference.sampleAt(x, 65, 256, 63, 0, null);
+            for (var timeline : new AtmosphereTimeline[]{reference, early}) {
+                var copy = timeline.sampleAt(x - 32768, 65, 256, 63, 0, null);
+                assertEquals(local.windX, copy.windX);
+                assertEquals(local.surfaceC, copy.surfaceC);
+                assertEquals(local.surfaceC, timeline.sampleAt(x, 65, 256, 63, 0, null).surfaceC);
+            }
+        }
+        assertTrue(reference.sampleAt(16368, 65, 256, 63, 0, null).windX < 4);
+        assertTrue(reference.sampleAt(16880, 65, 256, 63, 0, null).windX > 9);
+    }
+
+    @Test
     void nearbyAndAdjacentWrappedWindowsStillFadeNormally() {
         for (boolean wrapped : new boolean[]{false, true}) {
             var wet = new SamplerTestFrames.Grid(64, 512).all(PRECIP, .01);

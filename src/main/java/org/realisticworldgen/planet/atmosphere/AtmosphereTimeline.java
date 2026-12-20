@@ -129,9 +129,12 @@ public final class AtmosphereTimeline {
 
     /** The surface of the last point packet, faded to neutral with distance from where it was sampled. */
     private static final class FadeSurface implements WeatherSampler.Surface {
-        final double px, pz, windFactor, moisture, water, sky, waterNeutral;
+        final double px, pz, windFactor, moisture, water, sky, waterNeutral, sideX, sideZ;
 
-        FadeSurface(WindowCodec.Point p, double waterNeutral) {
+        FadeSurface(WindowCodec.Point p, double waterNeutral, WeatherFrame frame) {
+            double width = wrapWidth(frame);
+            sideX = width * frame.globalCellsX;
+            sideZ = width * frame.globalCellsZ;
             px = p.blockX();
             pz = p.blockZ();
             windFactor = p.windFactor();
@@ -142,7 +145,12 @@ public final class AtmosphereTimeline {
         }
 
         double weight(double x, double z) {
-            double d = StrictMath.hypot(x - px, z - pz);
+            double dx = x - px, dz = z - pz;
+            if (sideX > 0) {
+                dx -= sideX * Math.rint(dx / sideX);
+                dz -= sideZ * Math.rint(dz / sideZ);
+            }
+            double d = StrictMath.hypot(dx, dz);
             return AtmosMath.clamp((SURFACE_NEUTRAL - d) / (SURFACE_NEUTRAL - SURFACE_FULL), 0, 1);
         }
 
@@ -358,8 +366,15 @@ public final class AtmosphereTimeline {
         if (lastPoint != null && p.clock().serverGameTime() < lastPoint.clock().serverGameTime()) return;
         lastPoint = p;
         offerClock(p.clock());
+        // A point can precede its first window. Wait for the topology and the
+        // neutral water value instead of treating the map as bounded and dry.
+        if (held.isEmpty()) {
+            pointStale = p.staleTicks();
+            pointGame = gameTime;
+            return;
+        }
         double waterNeutral = waterNeutral();
-        FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral) : null;
+        FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral, held.getLast().frame) : null;
         int stale = p.staleTicks();
         correcting(() -> {
             // the first surface is taken at once (the intro ramp covers it); later ones fade in
@@ -408,7 +423,12 @@ public final class AtmosphereTimeline {
             offerClock(clock);
         }
         correcting(() -> insert(frame, far, clock));
-        if (first && !held.isEmpty()) introStartGame = gameTime;
+        if (first && !held.isEmpty()) {
+            introStartGame = gameTime;
+            if (lastPoint != null && lastPoint.surfaceValid()) {
+                surface = new FadeSurface(lastPoint, waterNeutral(), frame);
+            }
+        }
     }
 
     private static boolean coversCentre(WeatherFrame old, WeatherFrame next) {
