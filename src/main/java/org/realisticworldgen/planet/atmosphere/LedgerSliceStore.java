@@ -107,7 +107,7 @@ public final class LedgerSliceStore {
     /** Retained slices at which compaction starts; 0 (the default) leaves compaction off. */
     private int compactAt;
     private long compactions, compactedSlices, compactionBlocked;
-    /** Model cells that may be wet in the open slice (duplicates allowed): the cheap way to snapshot it. */
+    /** Model cells that may be wet in the open slice, tracked on the first positive deposit. */
     private int[] openTouched = new int[256];
     private int openTouchedCount;
 
@@ -164,9 +164,14 @@ public final class LedgerSliceStore {
             ignoredInputs++;
             return;
         }
+        liquid = deposit(liquid);
+        solid = deposit(solid);
+        // The save omits empty cells. Counting dry writes as deposits made skipTo
+        // disagree after reload and grew openTouched on every write to a dry cell.
+        if (liquid == 0.0 && solid == 0.0) return;
         if (openLiquid[modelCell] == 0.0 && openSolid[modelCell] == 0.0) trackOpen(modelCell);
-        openLiquid[modelCell] += deposit(liquid);
-        openSolid[modelCell] += deposit(solid);
+        openLiquid[modelCell] += liquid;
+        openSolid[modelCell] += solid;
         openDirty = true;
     }
 

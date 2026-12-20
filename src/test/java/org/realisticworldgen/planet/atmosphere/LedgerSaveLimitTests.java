@@ -11,6 +11,34 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LedgerSaveLimitTests {
     @Test
+    void dryInputsCannotChangeWhetherAnOpenSliceCanAdvanceAcrossReload() {
+        var store = new LedgerSliceStore(1, 1);
+        for (int i = 0; i < 4096; i++) store.add(0, 0, -0.0);
+        store.add(0, -1, Double.NaN);
+        assertEquals(2, store.counters().clampedValues());
+        assertEquals(0, store.openSnapshot().cells().length);
+        var restored = roundTrip(store);
+        assertTrue(store.openEmpty());
+        assertTrue(store.skipTo(LedgerSliceStore.SLICE_TICKS));
+        assertTrue(restored.skipTo(LedgerSliceStore.SLICE_TICKS));
+    }
+
+    @Test
+    void realWaterOrARecordedDryAtmosphereStillPreventsSkipping() {
+        for (int kind = 0; kind < 3; kind++) {
+            var store = new LedgerSliceStore(1, 1);
+            if (kind == 0) store.add(0, Double.MIN_VALUE, 0);
+            if (kind == 1) store.add(0, 0, 1);
+            if (kind == 2) store.addMeans(0, 100, 0, 0, 0, 0, 0, 0);
+            store.add(0, 0, 0);
+            var restored = roundTrip(store);
+            assertFalse(store.openEmpty());
+            assertFalse(store.skipTo(LedgerSliceStore.SLICE_TICKS));
+            assertFalse(restored.skipTo(LedgerSliceStore.SLICE_TICKS));
+        }
+    }
+
+    @Test
     void evenDryVeryLargeSlicesCanExceedTheReadLimitBeforeCompaction() {
         // Simulate the six dense float means without allocating 258 MiB.
         long drySlice = 24L * 512 * 512;
@@ -57,7 +85,7 @@ class LedgerSaveLimitTests {
         assertEquals(consumers, store.consumersSnapshot());
     }
 
-    private static void roundTrip(LedgerSliceStore store) {
+    private static LedgerSliceStore roundTrip(LedgerSliceStore store) {
         var bytes = new ByteArrayOutputStream();
         assertNull(store.encode(new DataOutputStream(bytes)));
         var restored = new LedgerSliceStore(1, 1);
@@ -67,5 +95,7 @@ class LedgerSaveLimitTests {
         assertEquals(store.consumersSnapshot(), restored.consumersSnapshot());
         assertEquals(store.openLiquid(0), restored.openLiquid(0));
         assertEquals(store.openSolid(0), restored.openSolid(0));
+        assertEquals(store.openEmpty(), restored.openEmpty());
+        return restored;
     }
 }
