@@ -184,7 +184,7 @@ public final class SeasonField {
      */
     public void spinUp(SeasonForcing forcing, long nowTick) {
         long day = SeasonLaws.DAY_TICKS;
-        long start = nowTick - Year.DAYS * day;
+        long start = Math.subtractExact(nowTick, Year.DAYS * day);
         clearState();
         var first = forcing.slice(start, start + day);
         for (int i = 0; i < n; i++) {
