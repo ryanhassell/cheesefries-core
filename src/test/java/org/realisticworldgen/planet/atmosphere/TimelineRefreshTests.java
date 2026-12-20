@@ -71,6 +71,37 @@ class TimelineRefreshTests {
     }
 
     @Test
+    void replayingTheSameStalePointCannotResetItsAgeOrBringRainBack() {
+        var t = running();
+        var stale = point(1, 10200, 1, 1);
+        t.offerPoint(10200, stale);
+        assertEquals(0, t.advance(11400, PROBE, PROBE).staleFactor());
+        t.offerPoint(11401, point(1, 10200, 1, 1));
+        assertEquals(0, t.advance(11401, PROBE, PROBE).staleFactor());
+        assertEquals(0, t.sampleAt(0, 65, 0, 63, 0, null).rainIntensity);
+        t.offerPoint(11402, point(1, 11402, 0, 1));
+        assertEquals(1, t.advance(11402, PROBE, PROBE).staleFactor());
+    }
+
+    @Test
+    void aPausedBurstBlendsOnceToTheNewestSurface() {
+        var burst = new AtmosphereTimeline();
+        var once = new AtmosphereTimeline();
+        for (var t : new AtmosphereTimeline[]{burst, once}) {
+            t.offerWindow(0, packet(1, 0, 0, 0, false));
+            t.offerPoint(0, point(1, 0, 0, 1));
+        }
+        for (int i = 1; i <= 4096; i++) burst.offerPoint(100, point(1, i, 0, i % 2 == 0 ? .25f : .8f));
+        once.offerPoint(100, point(1, 4096, 0, .25f));
+        for (int g = 100; g <= 145; g++) {
+            burst.advance(g, PROBE, PROBE);
+            once.advance(g, PROBE, PROBE);
+            assertEquals(once.sampleAt(0, 65, 0, 63, 0, null).windX,
+                    burst.sampleAt(0, 65, 0, 63, 0, null).windX);
+        }
+    }
+
+    @Test
     void aLongStallResumesAndDoesNotReplayTheHeldStorm() {
         var t = running();
         long generation = t.generation();

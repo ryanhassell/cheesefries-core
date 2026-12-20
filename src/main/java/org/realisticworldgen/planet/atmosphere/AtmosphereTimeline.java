@@ -220,12 +220,11 @@ public final class AtmosphereTimeline {
             return t * t * (3 - 2 * t);
         }
 
-        /** Drops a finished blend underneath this one. */
-        void settle() {
-            if (from instanceof BlendSurface b) {
-                b.settle();
-                if (b.w() >= 1) from = b.to;
-            }
+        /** Keep only blends that can still affect the surface at the given game time. */
+        WeatherSampler.Surface settled(double gameTime) {
+            if (gameTime - start >= SURFACE_BLEND_TICKS) return to;
+            if (from instanceof BlendSurface b) from = b.settled(gameTime);
+            return this;
         }
 
         @Override
@@ -365,7 +364,9 @@ public final class AtmosphereTimeline {
         if (!held.isEmpty() && (int) held.get(held.size() - 1).frame.sourceId != p.sourceIdLow()) return;
         // Points and windows have different cadences. Order the surface and stale age against the last point.
         if (lastPoint != null && lastPoint.sourceIdLow() != p.sourceIdLow()) forget();
-        if (lastPoint != null && p.clock().serverGameTime() < lastPoint.clock().serverGameTime()) return;
+        // Replaying an identical stale point must not restart its age at receipt time.
+        if (lastPoint != null && (p.clock().serverGameTime() < lastPoint.clock().serverGameTime()
+                || p.equals(lastPoint))) return;
         lastPoint = p;
         offerClock(p.clock());
         // A point can precede its first window. Wait for the topology and the
@@ -379,7 +380,10 @@ public final class AtmosphereTimeline {
         FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral, held.getLast().frame) : null;
         int stale = p.staleTicks();
         correcting(() -> {
-            // the first surface is taken at once (the intro ramp covers it); later ones fade in
+            // A paused tick can receive a backlog. Only its final target can have
+            // positive weight. Keep at most one blend per tick of the fade window.
+            while (surface instanceof BlendSurface b && b.start >= gameTime) surface = b.from;
+            if (surface instanceof BlendSurface b) surface = b.settled(gameTime);
             surface = surface == null ? next : new BlendSurface(surface, next, gameTime, waterNeutral);
             pointStale = stale;
             pointGame = gameTime;
@@ -516,10 +520,7 @@ public final class AtmosphereTimeline {
             offFeet[i] = decayed(i, offFeet[i], decay);
         }
 
-        if (surface instanceof BlendSurface bs) {
-            bs.settle();
-            if (bs.w() >= 1) surface = bs.to;
-        }
+        if (surface instanceof BlendSurface bs) surface = bs.settled(g);
         if (!layers.isEmpty() && g - fadeStart >= fadeLen) layers.clear();
         Held newest = held.get(held.size() - 1);
         boolean late = wt - newest.frame.tick > WeatherSampler.DEAD_RECKON_TICKS;
