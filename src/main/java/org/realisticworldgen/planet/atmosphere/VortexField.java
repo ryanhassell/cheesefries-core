@@ -202,8 +202,11 @@ final class VortexField {
         }
         x += vx * extraS;
         z += vz * extraS;
-        x = WeatherSampler.fold(x, p.sideX);
-        z = WeatherSampler.fold(z, p.sideZ);
+        // A bounded storm may still affect this edge while its centre is out in the halo.
+        if (p.wrapped) {
+            x = WeatherSampler.fold(x, p.sideX);
+            z = WeatherSampler.fold(z, p.sideZ);
+        }
         v.x = (float) x;
         v.z = (float) z;
         v.vx = (float) vx;
@@ -554,8 +557,8 @@ final class VortexField {
         v.kind = CellView.KIND_TC_TOWER;
         v.stage = (byte) ConvectiveCell.Stage.MATURE.ordinal();
         v.generation = 0;
-        v.x = (float) WeatherSampler.fold(t.x, c.sideX);
-        v.z = (float) WeatherSampler.fold(t.z, c.sideZ);
+        v.x = (float) (c.wrapped ? WeatherSampler.fold(t.x, c.sideX) : t.x);
+        v.z = (float) (c.wrapped ? WeatherSampler.fold(t.z, c.sideZ) : t.z);
         v.vx = (float) t.vx;
         v.vz = (float) t.vz;
         v.r = (float) (t.r0 * t.weight);
