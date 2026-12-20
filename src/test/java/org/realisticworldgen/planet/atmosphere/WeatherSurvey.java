@@ -15,6 +15,17 @@ import org.realisticworldgen.planet.Year;
 final class WeatherSurvey {
     private static final int SAMPLE = 50;
     private static final double WET_RATE = -WeatherSampler.P0 * StrictMath.log(.99);
+    // The same survey class also runs against older releases with a single shared phase.
+    private static final boolean SEPARATE_PHASES = hasSeparatePhases();
+
+    private static boolean hasSeparatePhases() {
+        try {
+            WeatherSampler.Parts.class.getDeclaredField("gridLiquid");
+            return true;
+        } catch (NoSuchFieldException oldSampler) {
+            return false;
+        }
+    }
     private static final String[] GROUP = {"all", "arid", "dry", "mesic", "wet"};
 
     private record Site(int cell, double x, double z, double ground, double latitude) {}
@@ -118,8 +129,8 @@ final class WeatherSurvey {
             if (w.rainIntensity > .05) camera++;
             if (w.rainIntensity >= .15) strong++;
             if (w.snowIntensity > .01) snow++;
-            if (parts.cellRate * parts.rainFrac > WET_RATE) core++;
-            if (parts.gridRate * parts.rainFrac > WET_RATE) grid++;
+            if ((SEPARATE_PHASES ? parts.cellLiquid : parts.cellRate * parts.rainFrac) > WET_RATE) core++;
+            if ((SEPARATE_PHASES ? parts.gridLiquid : parts.gridRate * parts.rainFrac) > WET_RATE) grid++;
             if (w.lightningPotential > 0) flash++;
             rainMm += w.rainMmPerTick * SAMPLE;
         }

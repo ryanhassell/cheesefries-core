@@ -21,8 +21,8 @@ import java.util.Objects;
  * {@code p[3]} the plateau duration in ticks.</li>
  * </ul>
  *
- * <p>Timing: a perturbation is active at step {@code k} when {@code applyStep <= k < endStep}; its ramp is evaluated at the
- * middle tick of the step, {@code 100k + span/2}. Expiry removes it once {@code k >= endStep + 240} (one game day after its
+ * <p>Timing: a perturbation is active from {@code applyStep} up to but excluding {@code endStep}. Tendencies use the
+ * midpoint of the active part of the step. Expiry removes it once {@code k >= endStep + 240} (one game day after its
  * end, the footprint's extra day). Upwind objects are placed at an anchor 6 km or 25 km upwind of the command point (upwind is
  * opposite to {@code V_steer} there; west when the wind is calm), and the perturbation's centre moves to that anchor, so its
  * footprint and tendencies travel with its objects. {@link #apply} is the step-9 entry point. The wind term of 2.2 is
@@ -514,7 +514,7 @@ public final class Perturbations {
         Report r = new Report();
         long k = state.step;
         int span = in.span();
-        long mid = k * AtmosState.STEP_TICKS + span / 2;
+        long startTick = k * AtmosState.STEP_TICKS;
 
         // Expiry: dropped once the footprint's day after the end has passed.
         for (Iterator<Perturbation> it = state.perturbations.iterator(); it.hasNext(); ) {
@@ -550,17 +550,20 @@ public final class Perturbations {
 
         // All overlapping tendencies use the same centres before drift, regardless of command id.
         for (Perturbation p : state.perturbations) {
-            if (k < p.applyStep || k >= p.endStep) continue;
+            int active = activeTicks(p, startTick, span);
+            if (active == 0) continue;
+            long mid = Math.max(startTick, p.applyStep * AtmosState.STEP_TICKS) + active / 2;
             double rampNow = ramp(p, mid);
             if (p.kind == Perturbation.Kind.CLEAR && rampNow > 0) {
                 r.dissipated += dissipate(state, topo, p);
             }
             if (rampNow > 0 && hasGridTendency(p.kind)) {
-                tend(state, statics, topo, p, rampNow, span, mid, in.sunTick(), r);
+                tend(state, statics, topo, p, rampNow, active, mid, in.sunTick(), r);
             }
         }
         for (Perturbation p : state.perturbations) {
-            if (k >= p.applyStep && k < p.endStep) drift(p, topo, steerX, steerZ, in);
+            int active = activeTicks(p, startTick, span);
+            if (active > 0) drift(p, topo, steerX, steerZ, active, in.motionScale());
         }
         state.sortById();
         return r;
@@ -1053,9 +1056,17 @@ public final class Perturbations {
         return changed;
     }
 
+    /** A catch-up step consumes four journal slots. A short command can fit entirely inside one. */
+    private static int activeTicks(Perturbation p, long startTick, int span) {
+        long from = Math.max(startTick, p.applyStep * AtmosState.STEP_TICKS);
+        long to = Math.min(startTick + span, p.endStep * AtmosState.STEP_TICKS);
+        return to > from ? (int) (to - from) : 0;
+    }
+
     /** Move the command footprint at the same weather speed as its storm. */
-    private static void drift(Perturbation p, AtmosTopology topo, double[] steerX, double[] steerZ, StepInput in) {
-        double dt = BLOCKS_PER_TICK_PER_MPS * in.span() * in.motionScale();
+    private static void drift(Perturbation p, AtmosTopology topo, double[] steerX, double[] steerZ,
+                              int active, double motionScale) {
+        double dt = BLOCKS_PER_TICK_PER_MPS * active * motionScale;
         double vx = sampleDouble(steerX, topo, p.x, p.z);
         double vz = sampleDouble(steerZ, topo, p.x, p.z);
         double[] w = topo.wrap(p.x + vx * dt, p.z + vz * dt);

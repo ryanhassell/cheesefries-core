@@ -188,7 +188,7 @@ public final class WeatherSampler {
     // ---- the per-point grid fields, in gather order ------------------------------------------------------------
     static final int F_CL = 0, F_CH = 1, F_CW = 2, F_PR = 3, F_RF = 4, F_FZ = 5, F_FOG = 6, F_RC = 7, F_DZ = 8,
             F_WX = 9, F_WZ = 10, F_TS = 11, F_RH = 12, F_CAPE = 13, F_PP = 14, F_HM = 15, F_LCL = 16, F_EL = 17,
-            F_CM = 18, F_CU = 19, F_TDAY = 20, NF = 21;
+            F_CM = 18, F_CU = 19, F_TDAY = 20, F_LIQUID = 21, NF = 22;
 
     /** Decoded log bytes (cloud water, rate), so a gather never calls {@code pow}. */
     private static final float[] WATER_TABLE = new float[256], RATE_TABLE = new float[256];
@@ -220,6 +220,20 @@ public final class WeatherSampler {
         double skyView(double x, double z);
     }
 
+    /** One immutable interpolation patch per surface. A stationary player reuses the 5x5 water
+     * and horizon scans. Concurrent callers may replace the patch but always read a local snapshot. */
+    private record SkinPatch(int face, int x, int z, double[] water, double[] sky) {
+        static SkinPatch read(PlanetModel model, int face, int x, int z) {
+            double[] water = new double[4], sky = new double[4];
+            for (int i = 0; i < 4; i++) {
+                int cell = model.grid.index(face, x + i % 2, z + i / 2);
+                water[i] = AtmosphereInputs.nearbyWater(model, cell);
+                sky[i] = AtmosphereInputs.skyView(model, cell);
+            }
+            return new SkinPatch(face, x, z, water, sky);
+        }
+    }
+
     /**
      * The surface of a planet model: {@code LocalWind.terrainMultiplierAt} and {@code altitudeMultiplier} (kept, 4.1) and
      * the {@code SurfaceMicroclimate} ground inputs, all through {@link AtmosphereInputs}. The altitude factor uses the
@@ -227,6 +241,21 @@ public final class WeatherSampler {
      */
     public static Surface surfaceOf(PlanetModel model) {
         return new Surface() {
+            private volatile SkinPatch last;
+
+            private double interpolate(double x, double z, boolean water) {
+                var p = model.grid.facePoint(x, z);
+                double gx = (p.u() + 1) * .5 * model.grid.n - .5, gz = (p.v() + 1) * .5 * model.grid.n - .5;
+                int ix = (int) Math.floor(gx), iz = (int) Math.floor(gz);
+                SkinPatch patch = last;
+                if (patch == null || patch.face != p.face() || patch.x != ix || patch.z != iz) {
+                    patch = SkinPatch.read(model, p.face(), ix, iz);
+                    last = patch;
+                }
+                double[] a = water ? patch.water : patch.sky;
+                return Noise.lerp(Noise.lerp(a[0], a[1], gx - ix), Noise.lerp(a[2], a[3], gx - ix), gz - iz);
+            }
+
             @Override
             public double windFactor(double x, double z, double headingRad, double groundY) {
                 var p = model.grid.facePoint(x, z);
@@ -236,17 +265,18 @@ public final class WeatherSampler {
 
             @Override
             public double groundMoisture(double x, double z) {
-                return model.moisture(model.grid.cellAt(x, z));
+                var p = model.grid.facePoint(x, z);
+                return model.grid.interpolate(model.moistureField(), p.face(), p.u(), p.v());
             }
 
             @Override
             public double nearbyWater(double x, double z) {
-                return AtmosphereInputs.nearbyWater(model, model.grid.cellAt(x, z));
+                return interpolate(x, z, true);
             }
 
             @Override
             public double skyView(double x, double z) {
-                return AtmosphereInputs.skyView(model, model.grid.cellAt(x, z));
+                return interpolate(x, z, false);
             }
         };
     }
@@ -343,7 +373,7 @@ public final class WeatherSampler {
         /** At most this many contributing cells are listed (the rest still count in the sums). */
         static final int MAX_CELLS = 24;
         double alpha, gridWx, gridWz, factor, ringWx, ringWz, ringCool, gridTs, lowRaw, texMul, gridRate, cellRate,
-                rainFrac, convective, fog;
+                rainFrac, gridLiquid, cellLiquid, convective, fog;
         boolean ringZone;
         /** The point lies within the reach of a vortex with a positive presence (SV-4); outside it the sample is exactly the vortex-free one. */
         boolean vortexZone;
@@ -357,6 +387,7 @@ public final class WeatherSampler {
         void reset() {
             alpha = gridWx = gridWz = ringWx = ringWz = ringCool = gridTs = lowRaw = gridRate = cellRate = rainFrac = 0;
             convective = fog = 0;
+            gridLiquid = cellLiquid = 0;
             factor = texMul = 1;
             ringZone = false;
             vortexZone = false;
@@ -1370,7 +1401,11 @@ public final class WeatherSampler {
                     acc[F_CL] += wgt * (g[o] & 0xFF) * FrameQuantizer.COVER_STEP;
                     acc[F_CH] += wgt * (g[o + 1] & 0xFF) * FrameQuantizer.COVER_STEP;
                     acc[F_CW] += wgt * WATER_TABLE[g[o + 2] & 0xFF];
-                    acc[F_PR] += wgt * RATE_TABLE[g[o + 3] & 0xFF];
+                    // Interpolate delivered water by phase. A warm dry neighbour has a phase
+                    // fraction but supplies no liquid to a snow shower, and vice versa.
+                    double rate = wgt * RATE_TABLE[g[o + 3] & 0xFF];
+                    acc[F_PR] += rate;
+                    acc[F_LIQUID] += rate * ((g[o + 4] & 0xFF) * FrameQuantizer.COVER_STEP);
                     acc[F_RF] += wgt * (g[o + 4] & 0xFF) * FrameQuantizer.COVER_STEP;
                     acc[F_FZ] += wgt * ((flags >> WeatherFrame.FLAG_FREEZING) & 1);
                     acc[F_FOG] += wgt * ((flags >> WeatherFrame.FLAG_FOG) & 1);
@@ -1733,10 +1768,16 @@ public final class WeatherSampler {
             double groundAir = ts + GAMMA * (hm - ground);
 
             // ---- precipitation
+            // The moving cores and vortex rates are evaluated here, so they still use the
+            // local phase even over a completely dry grid. The grid already carries its split.
             double total = gridP + cellRain;
-            if (va != null) total = total * (1 - va.eye) + va.rain;
-            double rain = total * rainFrac;
-            double snow = total * (1 - rainFrac);
+            double rain = f[F_LIQUID] + cellRain * rainFrac;
+            if (va != null) {
+                total = total * (1 - va.eye) + va.rain;
+                rain = rain * (1 - va.eye) + va.rain * rainFrac;
+            }
+            rain = AtmosMath.clamp(rain, 0, total);
+            double snow = total - rain;
             double rainI = 1 - StrictMath.exp(-rain / P0);
             double snowI = 1 - StrictMath.exp(-snow / P0);
             double stratVirga = 0.25 * (1 - rh) * (1 - rh);
@@ -1894,7 +1935,9 @@ public final class WeatherSampler {
                 parts.texMul = texMul;
                 parts.gridRate = gridP;
                 parts.cellRate = cellRain;
-                parts.rainFrac = rainFrac;
+                parts.gridLiquid = f[F_LIQUID];
+                parts.cellLiquid = cellRain * rainFrac;
+                parts.rainFrac = total > 0 ? rain / total : rainFrac;
                 parts.convective = convective;
                 parts.fog = fogDensity;
             }
