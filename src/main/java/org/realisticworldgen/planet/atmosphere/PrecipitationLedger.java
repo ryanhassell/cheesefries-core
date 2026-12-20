@@ -153,6 +153,8 @@ public final class PrecipitationLedger {
     private final long[] ringEnd = new long[RING_STEPS];
     /** Number of steps recorded in the ring since the ledger began. */
     private long ringSeq;
+    /** First deposit start, kept after ring eviction so a partial first slice stays stable. */
+    private long firstStep = Long.MIN_VALUE;
     private final TreeMap<Integer, Watch> watched = new TreeMap<>();
 
     /** Declared gaps, oldest first (P3-2); in memory only. */
@@ -775,6 +777,7 @@ public final class PrecipitationLedger {
     }
 
     private void recordRing(long startTick, long endTick) {
+        if (ringSeq == 0) firstStep = startTick;
         int slot = (int) Math.floorMod(ringSeq, (long) RING_STEPS);
         ringStart[slot] = startTick;
         ringEnd[slot] = endTick;
@@ -830,9 +833,9 @@ public final class PrecipitationLedger {
     /**
      * Delivered precipitation of one model cell over {@code [fromTick, toTick)} (5.1). The mass of each slice (or of the
      * open slice so far) is exact; inside it, a watched cell whose ring covers the whole slice gets the ring's timing
-     * (each step split linearly), and otherwise the slice's value is spread uniformly over the slice. Ticks the ledger
-     * has no record of (before it began, after its newest step, or in a slice no longer retained) count as dry and make
-     * the result incomplete.
+     * (each step split linearly), and otherwise the slice's value is spread uniformly after any known dry prefix.
+     * Ticks the ledger has no record of (before it began, after its newest step, or in a slice no longer retained)
+     * count as dry and make the result incomplete.
      */
     public CellPrecipitation interval(int modelCell, long fromTick, long toTick) {
         if (modelCell < 0 || modelCell >= models) {
@@ -852,8 +855,9 @@ public final class PrecipitationLedger {
             int k = Arrays.binarySearch(s.cells(), modelCell);
             if (k < 0) continue;
             double sl = s.liquid()[k], ss = s.solid()[k];
-            boolean ring = w != null && s.startTick() >= ringFrom && s.endTick() <= ringTo;
-            double[] part = split(w, ring, sl, ss, s.startTick(), s.endTick(), lo, hi);
+            long start = LedgerView.deliveryStart(s.startTick(), s.endTick(), firstStep, gaps);
+            boolean ring = w != null && start >= ringFrom && s.endTick() <= ringTo;
+            double[] part = split(w, ring, sl, ss, start, s.endTick(), Math.max(lo, start), hi);
             liquid += part[0];
             solid += part[1];
             if (part[2] != 0) timed = false;
@@ -865,8 +869,9 @@ public final class PrecipitationLedger {
                 covered += hi - lo;
                 double ol = store.openLiquid(modelCell), os = store.openSolid(modelCell);
                 if (ol > 0 || os > 0) {
-                    boolean ring = w != null && open >= ringFrom && ledgerTick <= ringTo;
-                    double[] part = split(w, ring, ol, os, open, ledgerTick, lo, hi);
+                    long start = LedgerView.deliveryStart(open, ledgerTick, firstStep, gaps);
+                    boolean ring = w != null && start >= ringFrom && ledgerTick <= ringTo;
+                    double[] part = split(w, ring, ol, os, start, ledgerTick, Math.max(lo, start), hi);
                     liquid += part[0];
                     solid += part[1];
                     if (part[2] != 0) timed = false;
@@ -882,6 +887,7 @@ public final class PrecipitationLedger {
      */
     private double[] split(Watch w, boolean ring, double sliceLiquid, double sliceSolid, long start, long end, long lo,
                            long hi) {
+        if (hi <= lo) return new double[3];
         double uniform = (double) (hi - lo) / (double) (end - start);
         double l = sliceLiquid * uniform, s = sliceSolid * uniform;
         boolean usedUniform = false;
@@ -944,7 +950,7 @@ public final class PrecipitationLedger {
         int k = 0;
         for (int cell : watched.keySet()) watchedNow[k++] = cell;
         LedgerSliceStore.CompactionCounters cc = store.compactionCounters();
-        return new LedgerView(runEpoch, priorClosedThrough, models, grid.count(), ledgerTick,
+        return new LedgerView(runEpoch, priorClosedThrough, models, grid.count(), ledgerTick, firstStep,
                 new ArrayList<>(store.retainedView()), store.openSnapshot(),
                 viewSteps.toArray(new LedgerView.StepRecord[0]), watchedNow, gaps,
                 new LedgerView.Counters(cc.compactions(), cc.compactedSlices(), cc.blocked(), gapsDeclared, gapTicks,
@@ -1164,6 +1170,8 @@ public final class PrecipitationLedger {
             ledgerTick = tick;
             coarseOpen = coarse;
             ringSeq = seq;
+            // Only sequence zero establishes the beginning. Later saves may have evicted it.
+            firstStep = seq > 0 && seq <= RING_STEPS ? rs[0] : Long.MIN_VALUE;
             System.arraycopy(rs, 0, ringStart, 0, RING_STEPS);
             System.arraycopy(re, 0, ringEnd, 0, RING_STEPS);
             watched.clear();

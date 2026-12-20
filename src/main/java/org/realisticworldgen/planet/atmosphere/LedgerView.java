@@ -18,8 +18,8 @@ import java.util.List;
  *
  * <p>{@link #interval} gives exactly the answer the ledger itself gives at the moment the view was taken, for every cell
  * and every interval (same arithmetic, same order, bit for bit): the mass of each slice is exact, a watched cell gets the
- * ring's timing inside a slice the ring covers, the rest is spread uniformly over the slice's own length (a coarse
- * compacted day slice is spread over its whole day). Ticks past {@link #ledgerTick()} are never answered: they count as
+ * ring's timing inside a slice the ring covers, the rest is spread uniformly over the slice after any known dry
+ * prefix. Ticks past {@link #ledgerTick()} are never answered: they count as
  * dry and make the result incomplete, and {@link #slice} of a slice that has not closed is {@code null}.
  *
  * <p>{@code runEpoch} counts how often the worker started a fresh ledger (a second spin-up after the weather clock moved
@@ -45,6 +45,7 @@ public final class LedgerView implements PrecipitationSource.LedgerSource {
     private final int models;
     private final int atmosCells;
     private final long ledgerTick;
+    private final long firstStep;
     private final long openStart;
     private final List<LedgerSlice> slices;
     private final int[] openCells;
@@ -58,11 +59,20 @@ public final class LedgerView implements PrecipitationSource.LedgerSource {
     LedgerView(long runEpoch, long priorClosedThrough, int models, int atmosCells, long ledgerTick,
                List<LedgerSlice> slices, LedgerSliceStore.OpenSlice open, StepRecord[] steps, int[] watched,
                List<Gap> gaps, Counters counters) {
+        this(runEpoch, priorClosedThrough, models, atmosCells, ledgerTick,
+                steps.length != 0 && steps[0].seq() == 0 ? steps[0].startTick() : Long.MIN_VALUE,
+                slices, open, steps, watched, gaps, counters);
+    }
+
+    LedgerView(long runEpoch, long priorClosedThrough, int models, int atmosCells, long ledgerTick, long firstStep,
+               List<LedgerSlice> slices, LedgerSliceStore.OpenSlice open, StepRecord[] steps, int[] watched,
+               List<Gap> gaps, Counters counters) {
         this.runEpoch = runEpoch;
         this.priorClosedThrough = priorClosedThrough;
         this.models = models;
         this.atmosCells = atmosCells;
         this.ledgerTick = ledgerTick;
+        this.firstStep = firstStep;
         this.slices = List.copyOf(slices);
         this.openStart = open.startTick();
         this.openCells = open.cells();
@@ -197,8 +207,9 @@ public final class LedgerView implements PrecipitationSource.LedgerSource {
             int k = Arrays.binarySearch(s.cells(), modelCell);
             if (k < 0) continue;
             double sl = s.liquid()[k], ss = s.solid()[k];
-            boolean ring = w != null && s.startTick() >= ringFrom && s.endTick() <= ringTo;
-            double[] part = split(w, ring, sl, ss, s.startTick(), s.endTick(), lo, hi);
+            long start = deliveryStart(s.startTick(), s.endTick(), firstStep, gaps);
+            boolean ring = w != null && start >= ringFrom && s.endTick() <= ringTo;
+            double[] part = split(w, ring, sl, ss, start, s.endTick(), Math.max(lo, start), hi);
             liquid += part[0];
             solid += part[1];
             if (part[2] != 0) timed = false;
@@ -211,8 +222,9 @@ public final class LedgerView implements PrecipitationSource.LedgerSource {
                 int k = Arrays.binarySearch(openCells, modelCell);
                 double ol = k < 0 ? 0.0 : openLiquid[k], os = k < 0 ? 0.0 : openSolid[k];
                 if (ol > 0 || os > 0) {
-                    boolean ring = w != null && open >= ringFrom && ledgerTick <= ringTo;
-                    double[] part = split(w, ring, ol, os, open, ledgerTick, lo, hi);
+                    long start = deliveryStart(open, ledgerTick, firstStep, gaps);
+                    boolean ring = w != null && start >= ringFrom && ledgerTick <= ringTo;
+                    double[] part = split(w, ring, ol, os, start, ledgerTick, Math.max(lo, start), hi);
                     liquid += part[0];
                     solid += part[1];
                     if (part[2] != 0) timed = false;
@@ -222,8 +234,27 @@ public final class LedgerView implements PrecipitationSource.LedgerSource {
         return new CellPrecipitation(liquid, solid, covered == toTick - fromTick, timed);
     }
 
+    /**
+     * A retry starts a fresh ledger inside an aligned slice. The discarded prefix counts as dry,
+     * so only the remaining ticks share the retry's water. Sequence zero survives a reload in the
+     * existing ring. A later first visible step may reflect eviction and cannot establish a gap.
+     * Never trim earlier slices merged into a compacted day.
+     */
+    static long deliveryStart(long start, long end, long firstStep, List<Gap> gaps) {
+        if (firstStep > start && firstStep < end && firstStep - start < LedgerSliceStore.SLICE_TICKS) {
+            return firstStep;
+        }
+        if (gaps.isEmpty()) return start;
+        long from = start;
+        for (Gap gap : gaps) {
+            if (gap.fromTick() <= from && gap.toTick() > from && gap.toTick() < end) from = gap.toTick();
+        }
+        return from;
+    }
+
     private static double[] split(Ring w, boolean ring, double sliceLiquid, double sliceSolid, long start, long end,
                                   long lo, long hi) {
+        if (hi <= lo) return new double[3];
         double uniform = (double) (hi - lo) / (double) (end - start);
         double l = sliceLiquid * uniform, s = sliceSolid * uniform;
         boolean usedUniform = false;
