@@ -1,5 +1,11 @@
 # Cheesefries' Core
 
+## Local port for Minecraft Java 26.4.1
+
+This source builds a local test jar with the Preview 5 version number. Use Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1. Keep this set separate from the 26.3 jars with the same filenames. Use a fresh test world. Existing saves have not been tested on this port.
+
+The release notes and download links below describe earlier public versions.
+
 A shared library for finite planet worlds. Core builds the terrain model that World Generator uses to place continents, rivers and coastlines. It also provides seasonal climate calculations, planet save data and the exploration atlas.
 
 Core by itself leaves the vanilla world picker unchanged. Add World Generator to create a planet.
@@ -91,7 +97,7 @@ While a planet was loading, an oasis waiting for erosion data could block other 
 
 </details>
 
-## Install 0.13.0
+## Previous release installation for 0.13.0
 
 **Start a new generation 243 planet.** This set still targets Minecraft Java 26.3. It removes custom content and does not add the vanilla 26.4 biome. Keep generation 242 worlds on Core 0.12.0 and World Generator 0.13.0, with Biomes 0.4.3 and Mobs 0.56.0 if installed. Keep older worlds on their original versions. Back up saves and use matching client and server versions.
 
