@@ -1,5 +1,7 @@
 package org.realisticworldgen.planet.atmosphere;
 
+import org.realisticworldgen.planet.PlanetConfig;
+
 /**
  * When a player is sent an atmosphere window and point packet (phase-2 plan P2-2, section 1). Pure: no Minecraft imports;
  * {@code fabric/AtmospherePackets} feeds it the game tick, the newest committed step and the player's position.
@@ -47,6 +49,7 @@ public final class WindowSchedule {
         boolean hasPosition;
         int windows;
         private int[] previousCells;
+        private double wrapX, wrapZ;
         private boolean retry;
 
         /** Build a packet using this player's last successful send, including earlier frames of a join triple. */
@@ -54,10 +57,21 @@ public final class WindowSchedule {
             return WeatherFrame.packetWindow(frame, centreX, centreZ, VortexParams.enabled(), previousCells);
         }
 
-        /** Keep only ids, never the grid or the (now stale) storm positions. */
+        /** Keep only ids and the map periods, never the grid or the (now stale) storm positions. */
         public void sentWindow(WeatherFrame near) {
+            boolean wrapped = near.topology == PlanetConfig.Topology.WRAPPED;
+            wrapX = wrapped ? near.globalCellsX * near.cellWidth : 0;
+            wrapZ = wrapped ? near.globalCellsZ * near.cellWidth : 0;
             previousCells = new int[near.cells.length];
             for (int i = 0; i < previousCells.length; i++) previousCells[i] = near.cells[i].idLow();
+        }
+
+        /** The last window covers nearby copies across a seam. Only a real jump needs a fresh triple. */
+        private boolean teleported(double x, double z) {
+            double dx = x - lastX, dz = z - lastZ;
+            if (wrapX > 0) dx -= wrapX * Math.rint(dx / wrapX);
+            if (wrapZ > 0) dz -= wrapZ * Math.rint(dz / wrapZ);
+            return dx * dx + dz * dz > TELEPORT_BLOCKS * TELEPORT_BLOCKS;
         }
 
         /**
@@ -99,7 +113,7 @@ public final class WindowSchedule {
     public static Plan plan(State s, String dimension, long sourceId, long newestStep, long gameTick, int stagger,
                             double x, double z) {
         boolean fresh = s.dimension == null || !s.dimension.equals(dimension) || s.sourceId != sourceId;
-        boolean teleported = s.hasPosition && !fresh && squared(x - s.lastX, z - s.lastZ) > TELEPORT_BLOCKS * TELEPORT_BLOCKS;
+        boolean teleported = s.hasPosition && !fresh && s.teleported(x, z);
         // Bound repeated failures on one connection. A new source, dimension or
         // rewound server clock must not wait for an old deadline.
         if (s.retry && !fresh && gameTick >= s.lastSendTick && gameTick - s.lastSendTick < MIN_GAP_TICKS) {
@@ -108,6 +122,7 @@ public final class WindowSchedule {
         if (fresh || teleported || s.retry) {
             s.retry = false;
             s.previousCells = null;
+            s.wrapX = s.wrapZ = 0;
             s.dimension = dimension;
             s.sourceId = sourceId;
             s.sentStep = newestStep;
@@ -131,10 +146,6 @@ public final class WindowSchedule {
         s.lastZ = z;
         s.windows++;
         return new Plan(true, false, s.windows % FAR_EVERY == 0, min);
-    }
-
-    private static double squared(double dx, double dz) {
-        return dx * dx + dz * dz;
     }
 
     /** Whether the point packet is due for a player with this stagger at this game tick. */
@@ -161,6 +172,7 @@ public final class WindowSchedule {
     /** Forgets a player (disconnect), so the next join sends the triple. */
     public static void reset(State s) {
         s.previousCells = null;
+        s.wrapX = s.wrapZ = 0;
         s.dimension = null;
         s.sentStep = Long.MIN_VALUE;
         s.seenAt = Long.MIN_VALUE;

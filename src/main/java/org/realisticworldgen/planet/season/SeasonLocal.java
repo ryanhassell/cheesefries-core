@@ -155,7 +155,12 @@ public final class SeasonLocal {
      */
     public static Local sample(Window w, double x, double z, double y) {
         double cb = w.cellBlocks();
-        double u = x / cb - 0.5, v = z / cb - 0.5;
+        return sampleGrid(w, x / cb, z / cb, y);
+    }
+
+    /** As sample, with horizontal offsets from the window origin already expressed in cells. */
+    static Local sampleGrid(Window w, double gx, double gz, double y) {
+        double u = gx - 0.5, v = gz - 0.5;
         int ix0 = (int) Math.floor(u), iz0 = (int) Math.floor(v);
         double fx = u - ix0, fz = v - iz0;
         double wsum = 0, s = 0, tau = 0, tw = 0, wet = 0, anth = 0, nip = 0, frost = 0, flushed = 0, killed = 0, shortn = 0, spr = 0;
@@ -193,7 +198,10 @@ public final class SeasonLocal {
         }
         if (wsum <= 0) return null;
         double inv = 1 / wsum;
-        boolean flushedBit = flushed * inv >= 0.5, shorteningBit = shortn * inv >= 0.5;
+        // Compare before normalising. With ocean corners missing, equal land weights
+        // multiplied by the rounded reciprocal can both fall just below one half.
+        double half = wsum * 0.5;
+        boolean flushedBit = flushed >= half, shorteningBit = shortn >= half;
         double sOut = s * inv;
         // SN-birch: while the days lengthen the display reads the flushed bit FIRST (a flushed crown is green whatever s
         // says) and s only for a crown that has not flushed. Blending s across a flush boundary averaged a flushed cell's
@@ -204,8 +212,8 @@ public final class SeasonLocal {
             if (flushedBit && wFlushed > 0) sOut = sFlushed / wFlushed;
             else if (!flushedBit && wUnflushed > 0) sOut = sUnflushed / wUnflushed;
         }
-        return new Local(sOut, tau * inv, tw * inv, wet * inv, anth * inv, nip * inv >= 0.5, frost * inv >= 0.5,
-                flushedBit, killed * inv >= 0.5, shorteningBit, spr * inv >= 0.5, mode);
+        return new Local(sOut, tau * inv, tw * inv, wet * inv, anth * inv, nip >= half, frost >= half,
+                flushedBit, killed >= half, shorteningBit, spr >= half, mode);
     }
 
     static double clamp(double v, double lo, double hi) {

@@ -46,8 +46,19 @@ public final class CaveRiverFloodRouting {
     public static Result advance(Reach reach,State initial,long fromTick,long toTick,long stormStart,long stormEnd,double excessFlow) {
         if(reach==null||initial==null||fromTick<0||toTick<fromTick||stormStart<0||stormEnd<-1
                 ||stormEnd!=-1&&stormEnd<stormStart||!Double.isFinite(excessFlow)||excessFlow<0
-                ||initial.storage>reach.capacity())throw new IllegalArgumentException("invalid routing input");double storage=initial.storage,inVolume=0,outVolume=0,exported=0,initialStorage=storage;
-        long arrival=addTime(stormStart,reach.lagTicks),departure=stormEnd==-1?Long.MAX_VALUE:addTime(stormEnd,reach.lagTicks),at=fromTick;while(at<toTick){long nextTick=Math.min(toTick,nextLattice(at));if(arrival>at&&arrival<nextTick)nextTick=arrival;if(departure>at&&departure<nextTick)nextTick=departure;long dt=nextTick-at;double middle=at+dt*.5,storm=middle>=arrival&&middle<departure?excessFlow:0;
+                ||initial.storage>reach.capacity())throw new IllegalArgumentException("invalid routing input");
+        double storage=initial.storage,inVolume=0,outVolume=0,exported=0,initialStorage=storage;
+        long arrival=addTime(stormStart,reach.lagTicks);
+        long departure=stormEnd==-1?Long.MAX_VALUE:addTime(stormEnd,reach.lagTicks);
+        long at=fromTick;
+        while(at<toTick) {
+            long nextTick=Math.min(toTick,nextLattice(at));
+            if(arrival>at&&arrival<nextTick)nextTick=arrival;
+            if(departure>at&&departure<nextTick)nextTick=departure;
+            long dt=nextTick-at;
+            // Both event edges split steps, so the left endpoint determines the entire
+            // half-open interval. A floating midpoint can round onto the wrong edge.
+            double storm=at>=arrival&&at<departure?excessFlow:0;
             double base=reach.discharge*VOLUME_PER_PROXY_TICK;
             double incoming=base*(1+storm)*dt,available=storage+incoming;
             double leaving,spill;

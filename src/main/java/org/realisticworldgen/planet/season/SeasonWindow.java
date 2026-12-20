@@ -93,34 +93,23 @@ public final class SeasonWindow implements SeasonLocal.Window {
         return cells[iz * width + ix];
     }
 
-    /** The block column's position in the window frame, reduced into the nearest period on a wrapped planet. */
-    private double localX(double blockX) {
-        double x = blockX - originBlockX();
-        if (!wrapped || wrapX()) return x;
-        return shiftIntoPeriod(x, width * cellBlocks(), side);
-    }
-
-    private double localZ(double blockZ) {
-        double z = blockZ - originBlockZ();
-        if (!wrapped || wrapZ()) return z;
-        return shiftIntoPeriod(z, height * cellBlocks(), side);
-    }
-
-    /** A wrapped planet repeats every {@code period} blocks: pick the copy of {@code v} nearest the window's middle. */
-    private static double shiftIntoPeriod(double v, double extent, double period) {
-        double mid = extent / 2.0;
-        return v - Math.round((v - mid) / period) * period;
+    /** Convert to global cells before subtracting the integer origin. Rounding a fractional
+     *  cell width into a block origin first made coastal votes depend on the player's window. */
+    private double localAxis(double block, int origin, int extent) {
+        double local = (block / side + 0.5) * resolution - origin;
+        if (!wrapped || extent == resolution) return local;
+        return local - Math.round((local - extent / 2.0) / resolution) * (double) resolution;
     }
 
     /** The blended display input at a block position and height, or null when no land cell of the window is within reach. */
     public SeasonLocal.Local sample(double blockX, double blockY, double blockZ) {
-        return SeasonLocal.sample(this, localX(blockX), localZ(blockZ), blockY);
+        return SeasonLocal.sampleGrid(this, localAxis(blockX, originX, width), localAxis(blockZ, originZ, height), blockY);
     }
 
     /** The raw cell nearest a block column (no blending), or null off the window or over the sea. */
     public SeasonLocal.Cell nearestCell(double blockX, double blockZ) {
-        double cb = cellBlocks();
-        int ix = (int) Math.floor(localX(blockX) / cb), iz = (int) Math.floor(localZ(blockZ) / cb);
+        int ix = (int) Math.floor(localAxis(blockX, originX, width));
+        int iz = (int) Math.floor(localAxis(blockZ, originZ, height));
         if (wrapX()) ix = Math.floorMod(ix, width);
         if (wrapZ()) iz = Math.floorMod(iz, height);
         return cell(ix, iz);

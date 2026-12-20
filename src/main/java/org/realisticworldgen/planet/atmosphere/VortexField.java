@@ -172,7 +172,6 @@ final class VortexField {
         v.id = pr.idLow & 0xFFFF_FFFFL;
         v.kind = (byte) near.kind();
         v.stage = (byte) near.stage();
-        v.sense = (byte) (near.anticyclonic() ? -1 : 1);
         v.overWater = near.overWater();
         // continuous over-water fraction: the inflow angle must not snap at a landfall flag flip mid-pair
         v.overWaterFrac = both ? lerp(ra.overWater() ? 1 : 0, rb.overWater() ? 1 : 0, extra > 0 ? 1 : alpha)
@@ -230,6 +229,10 @@ final class VortexField {
         }
 
         boolean cyclone = near.isCyclone();
+        // Match AtmosTropical's rotation at the interpolated, folded centre. North is -z
+        // on both flat topologies. Tornado records already encode an absolute direction.
+        int sense = cyclone ? HollandProfile.sense(-z) : 1;
+        v.sense = (byte) (near.anticyclonic() ? -sense : sense);
         double radA = ra == null ? 0 : cyclone ? ra.rmw() : ra.rc();
         double radB = rb == null ? 0 : cyclone ? rb.rmw() : rb.rc();
         v.vmax = (float) (both ? lerp(ra.vmax(), rb.vmax(), alpha) : near.vmax());
