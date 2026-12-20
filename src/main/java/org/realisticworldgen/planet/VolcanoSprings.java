@@ -73,14 +73,17 @@ public final class VolcanoSprings {
                 double share=FLANK_FROM+(FLANK_TO-FLANK_FROM)*(s+Noise.unit(e.seed()^SALT^0x99L^(b*31L+s)))/STEPS;
                 double r=e.radius()*share;
                 int x=(int)Math.floor(e.x()+Math.cos(angle)*r),z=(int)Math.floor(e.z()+Math.sin(angle)*r);
-                if(!g.dry(x,z)||g.height(x,z)<sea+6) continue;
-                if(g.slope(x,z)>SLOPE_MAX) continue;
+                if(!g.dry(x,z)) continue;
+                double height=g.height(x,z);
+                if(height<sea+6) continue;
+                double slope=g.slope(x,z);
+                if(slope>SLOPE_MAX) continue;
                 double t=g.temperature(x,z);
-                double climate=1+(t<=HotSprings.COLD?.35:0)+(g.height(x,z)>=sea+HotSprings.MOUNTAIN?.15:0)
+                double climate=1+(t<=HotSprings.COLD?.35:0)+(height>=sea+HotSprings.MOUNTAIN?.15:0)
                         -Noise.clamp((t-HotSprings.COLD)*.4,0,.5);
                 double heat=Noise.clamp(e.youth()*(1-.45*(share-FLANK_FROM)/(FLANK_TO-FLANK_FROM))*(.7+.3*warmth),0,1);
                 // A flatter spot wins over a steeper one: the pool has more room.
-                double gentle=1-.5*g.slope(x,z)/SLOPE_MAX;
+                double gentle=1-.5*slope/SLOPE_MAX;
                 all.add(new double[]{x+.5,z+.5,heat*climate*gentle,e.id(),
                         Math.max(HotSprings.HEAT_BAR,.5+.5*heat),Math.max(HotSprings.DISTRICT_BAR,.6),SulfurFlats.Source.MAGMATIC.ordinal()});
             }

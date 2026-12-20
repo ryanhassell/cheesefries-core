@@ -458,8 +458,12 @@ public final class AtmosphereTimeline {
                 if (clock.serverGameTime() < latest.clock.serverGameTime()) return false;
                 discardView();
             }
-            offerClock(clock);
         }
+        // A pre-sleep replay can be too old to keep even with free slots. Reject it before
+        // updating the clock or reporting fresh weather to the client's silence fade.
+        if (!held.isEmpty() && frame.tick < held.getLast().frame.tick - PRUNE_TICKS) return false;
+        if (held.size() >= MAX_FRAMES && frame.step < held.getFirst().frame.step) return false;
+        if (clock != null) offerClock(clock);
         correcting(() -> insert(frame, far, clock));
         // A render read can occur as soon as the first frame and clock are present,
         // before advance initializes the tick state. Use this world's time for that read.
@@ -499,10 +503,7 @@ public final class AtmosphereTimeline {
             }
             if (s > frame.step) break;
         }
-        if (!replaced) {
-            if (held.size() >= MAX_FRAMES && at == 0) return;
-            held.add(at, h);
-        }
+        if (!replaced) held.add(at, h);
         while (held.size() > MAX_FRAMES) held.remove(0);
         long newest = held.get(held.size() - 1).frame.tick;
         while (held.size() > 1 && held.get(0).frame.tick < newest - PRUNE_TICKS) held.remove(0);

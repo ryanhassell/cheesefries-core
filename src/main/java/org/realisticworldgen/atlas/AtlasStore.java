@@ -21,6 +21,7 @@ public final class AtlasStore implements AutoCloseable {
     private record Key(int level,int x,int z) {}
     private static final class Tile { final Cell[] cells=new Cell[64];boolean dirty; }
     private final Path root;
+    private final Path pendingRepair;
     private final Consumer<String> warning;
     private final LinkedHashMap<Key,Tile> cache=new LinkedHashMap<>(128,.75f,true);
     private final AtlasJournal journal;
@@ -32,12 +33,20 @@ public final class AtlasStore implements AutoCloseable {
         this.root=root;this.sideChunks=((sideBlocks+31)/32)*2;this.warning=warning;
         levels=32-Integer.numberOfLeadingZeros(sideChunks-1);
         journal=new AtlasJournal(root.resolve("journal.rwj"),sideChunks);
+        pendingRepair=root.resolve("repair.pending");
+        repairDue=Files.isRegularFile(pendingRepair);
         // A store written before the journal existed has observations only in its tiles. Seed the journal
         // from them once, so the first corruption after an upgrade is as recoverable as any later one.
         if(!journal.exists()&&Files.isDirectory(root.resolve("lod0"))) journal.rewrite(lod0Samples());
         // The journal only grows when an observation changes, but a long-lived world still accumulates
         // superseded records. Past a generous multiple of what the explored chunks need, compact on open.
-        else if(journal.size()>Math.max(JOURNAL_SLACK_BYTES,explored()*JOURNAL_BYTES_PER_CHUNK)) journal.rewrite(lod0Samples());
+        else {
+            long count=explored(); // Reading the root may itself quarantine a tile.
+            // During recovery LOD 0 can be missing observations that only the journal still holds.
+            // Replay before replacing an oversized log. A crash may have left the newest observations
+            // only in the log, or reading the detail tiles for the first time may reveal corruption.
+            if(!repairDue&&journal.size()>Math.max(JOURNAL_SLACK_BYTES,count*JOURNAL_BYTES_PER_CHUNK)) rebuild();
+        }
     }
     public static final long JOURNAL_SLACK_BYTES=8L<<20, JOURNAL_BYTES_PER_CHUNK=512;
     /** Chunk-index origin of the 64x64 cell window a view at this centre reads. Shared with clients so they can key caches identically. */
@@ -165,12 +174,20 @@ public final class AtlasStore implements AutoCloseable {
         }
         return tile;
     }
+    // The service can evict this store or shut down before its next repair pass. Mark it before
+    // moving a tile or rebuilding in place, so reopening the store also retries interrupted repairs.
+    private void requestRepair() throws IOException {
+        if(repairDue) return;
+        Files.createDirectories(root);
+        Files.createFile(pendingRepair);
+        repairDue=true;
+    }
     private void quarantine(Path file,String suffix,String reason) throws IOException {
         Path moved=file.resolveSibling(file.getFileName()+suffix+UUID.randomUUID());
-        Files.move(file,moved);quarantinedFiles++;
         // Losing a parent only loses derived data, and losing LOD 0 leaves stale parents; either way the
         // coarse levels no longer describe LOD 0 and must be recomputed rather than trusted.
-        repairDue=true;
+        requestRepair();
+        Files.move(file,moved);quarantinedFiles++;
         warning.accept("Quarantined atlas tile "+file+" as "+moved.getFileName()+": "+reason+".");
     }
     private void write(Key key,Tile tile) throws IOException {
@@ -202,6 +219,7 @@ public final class AtlasStore implements AutoCloseable {
      *  Nothing here can add a chunk that was not recorded as visited. */
     public RebuildReport rebuild() throws IOException {
         int quarantinedBefore=quarantinedFiles;
+        requestRepair();
         flush();
         long[] restored={0};
         var replay=journal.replay(sample->{
@@ -226,8 +244,10 @@ public final class AtlasStore implements AutoCloseable {
             flush();cache.clear();
         }
         long compacted=journal.rewrite(lod0Samples());
+        long count=explored();
+        Files.deleteIfExists(pendingRepair);
         repairDue=false;
-        return new RebuildReport(replay.records(),restored[0],lodTiles,compacted,quarantinedFiles-quarantinedBefore,explored(),replay.torn());
+        return new RebuildReport(replay.records(),restored[0],lodTiles,compacted,quarantinedFiles-quarantinedBefore,count,replay.torn());
     }
     private static long pack(int x,int z) {return ((long)x<<32)|(z&0xffffffffL);}
     private List<Long> tileKeys(int level) throws IOException {
@@ -275,7 +295,7 @@ public final class AtlasStore implements AutoCloseable {
     public int cachedTiles() {return cache.size();}
     public int migratedTiles() {return migratedTiles;}
     public int quarantinedFiles() {return quarantinedFiles;}
-    /** True once a tile has been quarantined, until {@link #rebuild()} has recomputed the coarse levels. */
+    /** True across reopens after quarantine or an interrupted rebuild, until {@link #rebuild()} succeeds. */
     public boolean repairDue() {return repairDue;}
     public long journalBytes() throws IOException {return journal.size();}
     public void flush() throws IOException {journal.flush(warning);for(var entry:cache.entrySet()) write(entry.getKey(),entry.getValue());}

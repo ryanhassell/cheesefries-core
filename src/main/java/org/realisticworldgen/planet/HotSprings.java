@@ -211,7 +211,6 @@ public final class HotSprings {
             var candidates=listed[d];
             if(candidates.isEmpty()) {noGround++;continue;}
             if(terraces==null) {terraces=TravertineTerraces.of(model);basins=GeyserBasins.of(model);}
-            candidates.sort((a,b)->a[2]!=b[2]?Double.compare(b[2],a[2]):a[0]!=b[0]?Double.compare(a[0],b[0]):Double.compare(a[1],b[1]));
             int placed=0;
             for(int c=0;c<Math.min(TRIES,candidates.size())&&placed<PER_DISTRICT;c++) {
                 double[] cand=candidates.get(c);
@@ -315,31 +314,61 @@ public final class HotSprings {
                 pools,beads,area,cold,mountain,tried,noGround,noPool,edge,crowded,nearTerraces,inBasin,carbonate,onVolcano);
     }
 
-    /** One district's candidate spring columns: a lattice over its hottest cells, kept where the ground is gentle, dry and
-     *  off every other claim, scored by heat and by the country a hot spring reads best in. Sorts the district's own cells,
-     *  hottest first, as it goes. */
+    @FunctionalInterface interface Columns {PlanetModel.Sample get(int x,int z);}
+
     private List<double[]> candidates(List<Integer> members,java.util.Map<Integer,double[]> venting,int sea) {
-        var grid=model.grid;
+        return candidates(model.grid,members,venting,sea,model::column);
+    }
+
+    // Rank is part of the seed. Keep the original score, x, z order and stable ties.
+    private static int rank(double[] a,double[] b) {
+        return a[2]!=b[2]?Double.compare(b[2],a[2]):a[0]!=b[0]?Double.compare(a[0],b[0]):Double.compare(a[1],b[1]);
+    }
+
+    /** Only the first TRIES gentle sites can ever be tried. Score each cell's dry sites first,
+     *  so a site below the current cut never needs four neighbouring terrain samples. Finish
+     *  one cell at a time while its erosion tiles are still local to the worker. */
+    static List<double[]> candidates(PlanetGrid grid,List<Integer> members,java.util.Map<Integer,double[]> venting,
+                                     int sea,Columns columns) {
         members.sort((a,b)->{
             double sa=venting.get(a)[0]*(venting.get(a)[1]+.5),sb=venting.get(b)[0]*(venting.get(b)[1]+.5);
             return sa!=sb?Double.compare(sb,sa):Integer.compare(a,b);
         });
-        var candidates=new ArrayList<double[]>();// x, z, score, cell, heat, district, source
+        var best=new ArrayList<double[]>(TRIES);
+        var batch=new ArrayList<double[]>(LATTICE*LATTICE); // x, z, score, cell, heat, district, source
         for(int m=0;m<Math.min(CELLS_PER_DISTRICT,members.size());m++) {
             int cell=members.get(m);double[] v=venting.get(cell);
+            double base=v[0]*(v[1]+.5);
+            // Climate adds at most .35 for cold and .15 for height. A tie can still win by position.
+            if(best.size()==TRIES&&base*1.5<best.getLast()[2]) break;
+            batch.clear();
             for(int j=0;j<LATTICE;j++) for(int i=0;i<LATTICE;i++) {
                 double[] b=grid.block(grid.face(cell),grid.x(cell)-.5+(i+.5)/LATTICE,grid.z(cell)-.5+(j+.5)/LATTICE);
                 int bx=(int)Math.floor(b[0]),bz=(int)Math.floor(b[1]);
-                var s=model.column(bx,bz);
+                var s=columns.get(bx,bz);
                 if(!dry(s,sea)||s.height()<sea+6||s.channelDistance()<3) continue;
-                if(slope(bx,bz)>SLOPE_MAX) continue;
                 // Cold and mountain country score higher: a steaming pool in snow is what R231 is about. .5 to 1.5.
                 double climate=1+(s.temperature()<=COLD?.35:0)+(s.height()>=sea+MOUNTAIN?.15:0)
                         -Noise.clamp((s.temperature()-COLD)*.4,0,.5);
-                candidates.add(new double[]{bx+.5,bz+.5,v[0]*(v[1]+.5)*climate,cell,v[0],v[1],v[2]});
+                double score=base*climate;
+                if(best.size()==TRIES&&score<best.getLast()[2]) continue;
+                batch.add(new double[]{bx+.5,bz+.5,score,cell,v[0],v[1],v[2]});
+            }
+            batch.sort(HotSprings::rank);
+            for(var candidate:batch) {
+                int index=best.size();
+                while(index>0&&rank(candidate,best.get(index-1))<0) index--;
+                if(index==TRIES) break; // The rest of this sorted cell cannot beat the last accepted site.
+                int x=(int)Math.floor(candidate[0]),z=(int)Math.floor(candidate[1]);
+                double dx=(columns.get(x+3,z).height()-columns.get(x-3,z).height())/6;
+                if(Math.abs(dx)>SLOPE_MAX) continue;
+                double dz=(columns.get(x,z+3).height()-columns.get(x,z-3).height())/6;
+                if(Math.hypot(dx,dz)>SLOPE_MAX) continue;
+                if(best.size()==TRIES) best.removeLast();
+                best.add(index,candidate);
             }
         }
-        return candidates;
+        return best;
     }
     /** Dry, unclaimed ground a spring can rise through: land clear of the shore, off channels, out of wetlands, and not a
      *  salt flat, where the water leaves the ground rather than arriving in it. */
