@@ -1,6 +1,7 @@
 package org.realisticworldgen.planet;
 
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import org.realisticworldgen.planet.riverform.OwnerScan;
 
 /**
  * Static downstream-current authority for the source-water columns authored by the surface-river model.
@@ -162,6 +163,7 @@ public final class RiverCurrents {
     /** The current and exact authored-water Y range in a surface column, independent of the queried Y. */
     public Current column(int x,int z) {
         if(model.config.topology()==PlanetConfig.Topology.CUBE)return Current.NONE;
+        x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         int minX=Math.floorDiv(x,16)*16,minZ=Math.floorDiv(z,16)*16;
         long key=((long)minX<<32)^(minZ&0xffffffffL);
         int slot=(int)Noise.mix(key)&(CACHE_SLOTS-1);
@@ -179,6 +181,7 @@ public final class RiverCurrents {
      */
     public Flow flow(int x,int z) {
         if(model.config.topology()==PlanetConfig.Topology.CUBE)return Flow.NONE;
+        x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         int minX=Math.floorDiv(x,16)*16,minZ=Math.floorDiv(z,16)*16;
         long key=((long)minX<<32)^(minZ&0xffffffffL);
         int slot=(int)Noise.mix(key)&(CACHE_SLOTS-1);
@@ -386,26 +389,35 @@ public final class RiverCurrents {
         return Math.min(MAX_SPEED_BLOCKS_PER_TICK,DISCHARGE_UNIT*intensity);
     }
 
-    /** Mirrors PlanetModel's governing-reach scan. Kept here until PlanetModel exposes an immutable owner reading. */
+    /** Same candidate order as the terrain scan, retaining the runner-up for speed blending. */
     private Owner owner(int x,int z) {
         var face=model.grid.facePoint(x,z);
         double gx=(face.u()+1)*model.grid.n*.5-.5,gz=(face.v()+1)*model.grid.n*.5-.5;
         int cx=(int)Math.round(gx),cz=(int)Math.round(gz);
-        int cell=model.grid.index(face.face(),cx,cz),scan=model.rivers.channelScanRadius(cell);
+        var candidates=model.channels.legacyCandidates(face.face(),cx,cz);
         Cand best=null,second=null;
-        for(int dz=-scan;dz<=scan;dz++)for(int dx=-scan;dx<=scan;dx++) {
-            int from=model.grid.index(face.face(),cx+dx,cz+dz);
-            if(!model.rivers.contains(from)||model.grid.face(from)!=face.face())continue;
+        for(int k=candidates.from();k<candidates.to();k++) {
+            int from=candidates.cells()[k];
             long projection=model.rivers.project(from,gx,gz);
             double t=model.rivers.fallParameter(from,projection);
             double distance=Math.sqrt(RiverNetwork.distanceSquared(projection))*model.config.cellWidth();
             double width=model.rivers.channelWidth(from,t,distance);
             double section=model.rivers.sectionRatio(from,gx,gz);
             boolean migrated=Double.isFinite(section)&&section>=0;
-            double effective=migrated?model.rivers.sampledEnvelope(from,t,width):model.rivers.effectiveWidth(from,width);
+            // sampledEnvelope can lazily build the whole planet's braid plan. The mouth
+            // only narrows it, and no reach outside the blend band can affect either speed.
+            // Migrated sections use their own membership test, not projected distance.
+            if(!migrated) {
+                double limit=Math.max(width,Math.max(model.rivers.effectiveWidth(from,width),model.rivers.braidCap(from)));
+                if(distance>BLEND_MAX_RATIO*limit)continue;
+            }
+            double effective=model.rivers.sampledEnvelope(from,t,width);
             double mouthTip=model.rivers.mouthTip(from,projection,gx,gz,effective);
             effective*=mouthTip;
             double ratio=migrated?section/mouthTip:distance/effective;
+            // In a shared pool the tributary yields the bed to the receiving river.
+            // It must not set the flow key or contribute a second speed there.
+            if(ratio<1&&OwnerScan.yieldToTrunk(model.channels,from,gx,gz,model.config.cellWidth())>0)continue;
             if(migrated&&distance>0&&ratio>0&&Double.isFinite(ratio))effective=distance/ratio;
             if(best==null||ratio<best.ratio) {
                 second=best;

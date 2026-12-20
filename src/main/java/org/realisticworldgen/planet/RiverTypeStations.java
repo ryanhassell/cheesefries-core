@@ -167,37 +167,38 @@ public final class RiverTypeStations {
             }
             boolean marine = rp.stem(s).endKind() == StemParams.EndKind.MARINE;
             RiverTypeLaw.Inputs[] st = new RiverTypeLaw.Inputs[total];
-            RiverTypeLaw.Inputs[] stNo = new RiverTypeLaw.Inputs[total];
-            double[] W = new double[total], bx = new double[total], bz = new double[total], spacing = new double[total];
-            int[] flags = new int[total];
-            int[] reachIdx = new int[total];
+            // Terrain walks every stem to build the braid plan. Only the census retains
+            // a second classification, station lengths and report columns.
+            RiverTypeLaw.Inputs[] stNo = forCensus ? new RiverTypeLaw.Inputs[total] : null;
+            double[] W = forCensus ? new double[total] : null;
+            double[] bx = forCensus ? new double[total] : null, bz = forCensus ? new double[total] : null;
+            int[] flags = forCensus ? new int[total] : null, reachIdx = forCensus ? new int[total] : null;
             double hardSum = 0, aridSum = 0, lenSum = 0;
-            for (int i = 0; i < total; i++) spacing[i] = i == 0 ? arc[1] - arc[0] : i == total - 1 ? arc[i] - arc[i - 1] : (arc[i + 1] - arc[i - 1]) / 2;
-            double[] ownLen = RiverTypeRuns.stationLengths(arc);
+            double[] ownLen = forCensus ? RiverTypeRuns.stationLengths(arc) : null;
+            Set<Integer> seen = new HashSet<>();
             for (int i = 0; i < total; i++) {
                 int c = cellOf[i];
                 double tt = t[i];
                 int j = rp.index(c);
-                reachIdx[i] = j;
                 double halfWidth = rivers.width(c, tt, 0);
                 double Wi = FULL_WIDTH ? 2 * halfWidth : halfWidth;
-                W[i] = Wi;
-                double belt = FineErosion.belt(rivers, c, tt);
-                double rho = FULL_WIDTH ? 2 * belt / Math.max(.5, 2 * halfWidth) : RiverTypeLaw.rhoFromBelt(belt, halfWidth);
+                double rho;
                 ValleyFloorLaw.Stop stopL = null, stopR = null;
                 boolean hasTread = false;
-                if (floors != null) {
-                    int slot = floors.slotOf(c);
-                    if (slot >= 0) {
-                        // VF-5 stores the height of the older floor per reach. The classifier
-                        // independently checks the terrace score at this station.
-                        hasTread = floors.tread(slot) > 0;
-                        rho = floors.rho(slot, kOf[i], Wi);
+                int slot = floors == null ? -1 : floors.slotOf(c);
+                if (slot >= 0) {
+                    hasTread = floors.tread(slot) > 0;
+                    rho = floors.rho(slot, kOf[i], Wi);
+                    if (forCensus) {
                         stopL = floors.stop(slot, kOf[i], ValleyFloors.LEFT);
                         stopR = floors.stop(slot, kOf[i], ValleyFloors.RIGHT);
                     }
+                } else {
+                    double belt = FineErosion.belt(rivers, c, tt);
+                    rho = FULL_WIDTH ? 2 * belt / Math.max(.5, 2 * halfWidth) : RiverTypeLaw.rhoFromBelt(belt, halfWidth);
                 }
-                double S = StationMath.windowSlope(arc, water, i, StationMath.windowBlocks(spacing[i], Wi));
+                double spacing = i == 0 ? arc[1] - arc[0] : i == total - 1 ? arc[i] - arc[i - 1] : (arc[i + 1] - arc[i - 1]) / 2;
+                double S = StationMath.windowSlope(arc, water, i, StationMath.windowBlocks(spacing, Wi));
                 double moisture = rivers.moisture(c), temperature = model.temperature(c);
                 double arid = aridOf(moisture);
                 var prov = model.geology.province(c);
@@ -208,13 +209,13 @@ public final class RiverTypeStations {
                 // different origin and are only appropriate for uncarvedLocal below.
                 int face = grid.face(c);
                 boolean volcanic = model.volcanoes != null && model.volcanoes.reaches(c);
+                double x = 0, z = 0;
                 if (heatFields || volcanic || forCensus) {
                     var pt = rivers.point(c, tt);
                     double[] block = grid.block(face, pt.x(), pt.z());
-                    bx[i] = block[0];
-                    bz[i] = block[1];
+                    x = block[0];
+                    z = block[1];
                 }
-                double x = bx[i], z = bz[i];
                 double heat = 0;
                 // RT-23: the two inputs that were NEUTRAL until the rare valley forms. LAVA: the station stands in a Volcanoes lava lobe or lava field
                 // (the flow the channel cuts through, T26). TROUGH: a PROXY, because Glaciation stores no per-cell trough mask: the reach lies where the
@@ -226,7 +227,7 @@ public final class RiverTypeStations {
                     lava = place != null && (place.part() == Volcanoes.Part.LOBE || place.part() == Volcanoes.Part.FIELD);
                 }
                 boolean trough = Glaciation.accumulation(temperature, moisture, Glaciation.MAXIMUM_COOLING) >= TROUGH_ACCUMULATION;
-                double floorWidth = floors != null && floors.slotOf(c) >= 0 ? rho * Wi : Double.NaN;
+                double floorWidth = slot >= 0 ? rho * Wi : Double.NaN;
                 boolean basin = false;
                 for (var f : sulfur) {
                     if (f.face() != face) continue;
@@ -251,7 +252,7 @@ public final class RiverTypeStations {
                     if (d <= 1500 && f[1] > 0) glacialBetween = true;
                     if (f[2] > 0 && (int) f[3] == posOf[i]) hanging = true;
                 }
-                Set<Integer> seen = new HashSet<>();
+                seen.clear();
                 for (double[] l : lakeAt) if (Math.abs(l[0] - arc[i]) <= 1500) seen.add((int) l[1]);
                 lakes3 = seen.size();
                 boolean mouth = rivers.estuary(c) > 0 || (marine && j == rp.index(cells[m - 1]) && kOf[i] >= 12);
@@ -270,6 +271,10 @@ public final class RiverTypeStations {
                         .peat(peat).frozen(Freezing.freezesMovingWater(temperature)).lava(lava).trough(trough).floorWidth(floorWidth).build();
                 st[i] = in;
                 if (!forCensus) continue;
+                reachIdx[i] = j;
+                W[i] = Wi;
+                bx[i] = x;
+                bz[i] = z;
                 stNo[i] = in.withU(.5);
                 hardSum += ownLen[i] * rivers.hardness(c);
                 aridSum += ownLen[i] * arid;

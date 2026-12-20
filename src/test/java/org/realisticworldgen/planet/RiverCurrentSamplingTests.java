@@ -11,6 +11,11 @@ class RiverCurrentSamplingTests {
                 8192, 128, 32, .70, 1, .45, 63, PlanetConfig.Topology.WRAPPED, true));
         var currents = RiverCurrents.of(model);
         var cache = model.columnCache();
+        int[] plans = {0};
+        model.rivers.attachBraid(() -> {
+            plans[0]++;
+            return BraidPlan.build(model);
+        });
         int x = 768, z = -3920;
         assertTrue(currents.mayHaveRiver(x / 16, z / 16));
         long tiles = model.fineErosion().tilesComputed();
@@ -23,6 +28,7 @@ class RiverCurrentSamplingTests {
         }
         assertEquals(tiles, model.fineErosion().tilesComputed());
         if (ColumnCache.statsEnabled()) assertEquals(misses, cache.misses());
+        assertEquals(0, plans[0], "distant reaches must not build the planet's braid plan");
 
         // Nearby channel hits still need the terrain exclusions and authored Y range.
         int wet = 0, excluded = 0;
@@ -43,5 +49,6 @@ class RiverCurrentSamplingTests {
         }
         assertEquals(47, wet);
         assertEquals(15, excluded);
+        assertEquals(1, plans[0]);
     }
 }

@@ -120,6 +120,30 @@ class RiverStationCoordinatesTests {
     }
 
     @Test
+    void lakeCountsForgetLakesOutsideTheMovingStationWindow() {
+        var m = Fixture.MODEL;
+        var plan = Fixture.PLAN;
+        int[] counts = new int[2];
+        RiverTypeStations.walkWithoutHeat(m, plan, (stem, cells, arc, inputs) -> {
+            int previous = 0;
+            for (int i = 0; i < arc.length; i++) {
+                Set<Integer> expected = new HashSet<>();
+                for (int cell : cells) {
+                    int lake = m.lakes.lake(cell);
+                    if (lake < 0) continue;
+                    double center = plan.stationOf(cell) + .5 * plan.reachLength(cell);
+                    if (Math.abs(arc[i] - center) <= 1500) expected.add(lake);
+                }
+                assertEquals(expected.size(), inputs[i].lakes3km());
+                if (!expected.isEmpty()) counts[0]++;
+                if (previous > expected.size()) counts[1]++;
+                previous = expected.size();
+            }
+        });
+        assertTrue(counts[0] > 0 && counts[1] > 0, "fixture must include a lake leaving the window");
+    }
+
+    @Test
     void eachCensusPickIsAWorldPositionOnItsOwnStem() {
         Set<Station> stations = new HashSet<>();
         for (int stem = 0; stem < Fixture.PLAN.stemCount(); stem++) {

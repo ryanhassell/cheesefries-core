@@ -16,6 +16,7 @@ public final class RiverRapidBeds {
 
     /** Exact cover at one final model column. Standing water, falls, banks and non-rapid reaches return NONE. */
     public static Cover at(PlanetModel model,int x,int z) {
+        x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         return at(model,x,z,model.column(x,z));
     }
 
@@ -23,20 +24,19 @@ public final class RiverRapidBeds {
     public static Cover at(PlanetModel model,int x,int z,PlanetModel.Sample sample) {
         // A rapid's own one-block falling face is part of the rapid, not the named-waterfall exclusion below.
         if(sample.rapid()<=0||sample.channelDistance()>=1||!Double.isFinite(sample.riverWater()))return Cover.NONE;
+        // The terrain sampler folds a wrapped column before computing its boulder lattice.
+        x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         var face=model.grid.facePoint(x,z);
         double gx=(face.u()+1)*model.grid.n*.5-.5,gz=(face.v()+1)*model.grid.n*.5-.5;
         if(Double.isFinite(model.lakes.water(model.grid,face.face(),gx,gz,sample.height()))
                 ||Double.isFinite(sample.water())&&sample.water()>sample.riverWater()+1e-6)return Cover.NONE;
-        int reach=RiverCurrents.of(model).governingReach(x,z);
-        if(reach<0||model.rivers.waterfall(reach)!=null||model.rivers.rapid(reach)==null)return Cover.NONE;
-        long projection=model.rivers.project(reach,gx,gz);
-        double hard=model.rivers.fallParameter(reach,projection);
-        double distance=Math.sqrt(RiverNetwork.distanceSquared(projection))*model.config.cellWidth();
-        double width=model.rivers.channelWidth(reach,hard,distance);
-        double effective=model.rivers.effectiveWidth(reach,width)
-                *model.rivers.mouthTip(reach,projection,gx,gz,model.rivers.effectiveWidth(reach,width));
-        double ratio=distance/Math.max(1e-9,effective);
-        if(ratio>=1)return Cover.NONE;
+        var owner=RiverTypes.where(model,x,z);
+        if(owner==null)return Cover.NONE;
+        int reach=owner.cell();
+        if(model.rivers.waterfall(reach)!=null||model.rivers.rapid(reach)==null)return Cover.NONE;
+        // Terrain already used this ratio for the boulder lattice, including any
+        // widening or migrated section. Rebuilding it from the old width loses the banks.
+        double hard=owner.t(),ratio=sample.channelDistance();
         int lift=model.rivers.boulderLift(model.seed,reach,hard,ratio,x,z);
         Kind kind=kind(model.seed,x,z,sample.rapid(),model.rivers.grain(reach),
                 model.rivers.rapid(reach).boulders(),lift);

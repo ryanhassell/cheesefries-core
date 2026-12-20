@@ -167,7 +167,8 @@ public final class OwnerScan {
      *  plane and climb back to its own grade before reaching the actual junction. Unequal planes keep ordinary geometric
      *  ownership and surface sharing. The tributary keeps its own mouth through the bank band and its ground outside the river. */
     public static final double YIELD=.72;
-    private static double yieldToTrunk(ChannelLayer ch,long e,double gx,double gz,double cellWidth) {
+    /** The priority adjustment shared by terrain and river readers at a tributary mouth. */
+    public static double yieldToTrunk(ChannelLayer ch,long e,double gx,double gz,double cellWidth) {
         long a=ch.trunk(e,0);
         if(a==ChannelLayer.NO_OWNER||ch.waterfall(e)) return 0;
         double ra=trunkRatio(ch,a,gx,gz,cellWidth);
