@@ -360,17 +360,27 @@ public final class AtmosphereTimeline {
 
     /** A delayed window can fill a missing step without rewinding the clock or replacing a newer copy of that step. */
     public void offerWindow(long gameTime, WindowCodec.Window w) {
-        offerFrame(gameTime, w.near(), w.far(), w.clock());
+        tryOfferWindow(gameTime, w);
+    }
+
+    /** A rejected window cannot count as a new packet for the client health fade. */
+    public boolean tryOfferWindow(long gameTime, WindowCodec.Window w) {
+        return offerFrame(gameTime, w.near(), w.far(), w.clock());
     }
 
     /** A decoded point packet: the clock anchor, the surface values and the stale age. A foreign source is dropped. */
     public void offerPoint(long gameTime, WindowCodec.Point p) {
-        if (!held.isEmpty() && (int) held.get(held.size() - 1).frame.sourceId != p.sourceIdLow()) return;
+        tryOfferPoint(gameTime, p);
+    }
+
+    /** Only accepted points may update the client health and freshness indicators. */
+    public boolean tryOfferPoint(long gameTime, WindowCodec.Point p) {
+        if (!held.isEmpty() && (int) held.get(held.size() - 1).frame.sourceId != p.sourceIdLow()) return false;
         // Points and windows have different cadences. Order the surface and stale age against the last point.
         if (lastPoint != null && lastPoint.sourceIdLow() != p.sourceIdLow()) forget();
         // Replaying an identical stale point must not restart its age at receipt time.
         if (lastPoint != null && (p.clock().serverGameTime() < lastPoint.clock().serverGameTime()
-                || p.equals(lastPoint))) return;
+                || p.equals(lastPoint))) return false;
         lastPoint = p;
         offerClock(p.clock());
         // A point can precede its first window. Wait for the topology and the
@@ -378,7 +388,7 @@ public final class AtmosphereTimeline {
         if (held.isEmpty()) {
             pointStale = p.staleTicks();
             pointGame = gameTime;
-            return;
+            return true;
         }
         double waterNeutral = waterNeutral();
         FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral, held.getLast().frame) : null;
@@ -395,6 +405,7 @@ public final class AtmosphereTimeline {
             pointStale = stale;
             pointGame = gameTime;
         });
+        return true;
     }
 
     /** Order anchors by server game time. The target weather tick itself can jump. */
@@ -415,12 +426,12 @@ public final class AtmosphereTimeline {
         offerFrame(gameTime, frame, far, null);
     }
 
-    private void offerFrame(long gameTime, WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
-        if (frame == null) return;
+    private boolean offerFrame(long gameTime, WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
+        if (frame == null) return false;
         if (!held.isEmpty() && sourceId() != frame.sourceId) {
             // A replay of the source we just left is not a new dimension change.
             if (clock != null && departed != null && departed.sourceId == frame.sourceId
-                    && clock.serverGameTime() <= departed.serverGameTime) return;
+                    && clock.serverGameTime() <= departed.serverGameTime) return false;
             WindowCodec.Clock latest = null;
             for (Held h : held) {
                 if (h.clock != null && (latest == null || h.clock.serverGameTime() > latest.serverGameTime())) {
@@ -438,13 +449,13 @@ public final class AtmosphereTimeline {
             Held latest = null;
             for (Held h : held) {
                 if (h.clock == null) continue;
-                if (h.frame.step == frame.step && clock.serverGameTime() < h.clock.serverGameTime()) return;
+                if (h.frame.step == frame.step && clock.serverGameTime() < h.clock.serverGameTime()) return false;
                 if (latest == null || h.clock.serverGameTime() >= latest.clock.serverGameTime()) latest = h;
             }
             // Outside a near window the sampler clamps to its edge. Blending that value
             // into a distant destination makes rain follow the player across the map.
             if (latest != null && !coversCentre(latest.frame, frame)) {
-                if (clock.serverGameTime() < latest.clock.serverGameTime()) return;
+                if (clock.serverGameTime() < latest.clock.serverGameTime()) return false;
                 discardView();
             }
             offerClock(clock);
@@ -462,6 +473,7 @@ public final class AtmosphereTimeline {
                 surface = new FadeSurface(lastPoint, waterNeutral(), frame);
             }
         }
+        return true;
     }
 
     private static boolean coversCentre(WeatherFrame old, WeatherFrame next) {
