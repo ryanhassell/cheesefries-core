@@ -1,5 +1,6 @@
 package org.realisticworldgen.planet;
 
+import org.realisticworldgen.planet.riverform.OwnerScan;
 import org.realisticworldgen.planet.riverform.RiverPlanform;
 import org.realisticworldgen.planet.riverform.RiverType;
 import org.realisticworldgen.planet.riverform.RiverTypeLaw;
@@ -472,12 +473,7 @@ public final class RiverTypes {
      * One scan per call: a caller that paints many blocks of one column keeps the result.
      */
     public static Where where(PlanetModel model, int x, int z) {
-        int reach = RiverCurrents.of(model).governingReach(x, z);
-        if (reach < 0) return null;
-        var face = model.grid.facePoint(x, z);
-        double gx = (face.u() + 1) * model.grid.n * .5 - .5, gz = (face.v() + 1) * model.grid.n * .5 - .5;
-        long projection = model.rivers.project(reach, gx, gz);
-        return new Where(reach, model.rivers.fallParameter(reach, projection));
+        return whereWithin(model, x, z, 1);
     }
 
     /**
@@ -505,71 +501,27 @@ public final class RiverTypes {
         return Double.isFinite(model.lakes.water(model.grid, face.face(), gx, gz, s.height()));
     }
 
-    /**
-     * RT-25b. Like {@link #where} but through the SAMPLER's envelope ({@link RiverNetwork#sampledEnvelope}, widened on a braided,
-     * anastomosing or wandering station) at the soft parameter the lift is read at: the reach and parameter the sampler's bar and
-     * island lift came from. {@link #where} reads the legacy envelope and so loses the widened columns (islands and mid bars of the
-     * multi-thread rivers); a painter that reads what the sampler lifted must find its type here.
-     */
+    /** Like {@link #where}, with the soft parameter used for the bar and island lift. */
     public static Where whereEnvelope(PlanetModel model, int x, int z) {
-        var face = model.grid.facePoint(x, z);
-        double gx = (face.u() + 1) * model.grid.n * .5 - .5, gz = (face.v() + 1) * model.grid.n * .5 - .5;
-        int cx = (int) Math.round(gx), cz = (int) Math.round(gz);
-        int cell = model.grid.index(face.face(), cx, cz), scan = model.rivers.channelScanRadius(cell);
-        int best = -1;
-        long bestProjection = 0;
-        double bestRatio = Double.POSITIVE_INFINITY;
-        for (int dz = -scan; dz <= scan; dz++) for (int dx = -scan; dx <= scan; dx++) {
-            int from = model.grid.index(face.face(), cx + dx, cz + dz);
-            if (!model.rivers.contains(from) || model.grid.face(from) != face.face()) continue;
-            long projection = model.rivers.project(from, gx, gz);
-            double t = model.rivers.fallParameter(from, projection);
-            double distance = Math.sqrt(RiverNetwork.distanceSquared(projection)) * model.config.cellWidth();
-            double width = model.rivers.channelWidth(from, t, distance);
-            double section = model.rivers.sectionRatio(from, gx, gz);
-            boolean migrated = Double.isFinite(section) && section >= 0;
-            double effective = model.rivers.sampledEnvelope(from, t, width);
-            double tip = model.rivers.mouthTip(from, projection, gx, gz, effective);
-            effective *= tip;
-            double ratio = migrated ? section / tip : distance / effective;
-            if (ratio < bestRatio) {best = from; bestProjection = projection; bestRatio = ratio;}
-        }
-        if (best < 0 || !(bestRatio < 1)) return null;
-        double t = model.rivers.waterfall(best) == null ? model.rivers.softParameter(best, bestProjection, gx, gz)
-                : model.rivers.fallParameter(best, bestProjection);
-        return new Where(best, t);
+        return locate(model, x, z, 1, true);
     }
 
-    /**
-     * Like {@link #where} but also for the bank beside the channel: the reach whose channel the column lies within {@code maxRatio}
-     * channel widths of (the ratio of {@code RiverCurrents}'s owner scan; 1 is the channel itself), or null. Used by the arroyo banks of
-     * a dry reach (RT-6a), which {@link #where} cannot see because it stops at the channel's edge.
-     */
+    /** Like {@link #where}, also allowing the bank up to {@code maxRatio} channel half-widths from the axis. */
     public static Where whereWithin(PlanetModel model, int x, int z, double maxRatio) {
-        var face = model.grid.facePoint(x, z);
+        return locate(model, x, z, maxRatio, false);
+    }
+
+    // The thin terrain scan includes the widened envelope and confluence priority. Keep the
+    // winning projection so a bank or rapid query cannot silently return a different reach.
+    private static Where locate(PlanetModel model, int x, int z, double maxRatio, boolean soft) {
+        var face = model.grid.facePoint(model.grid.wrapBlock(x), model.grid.wrapBlock(z));
         double gx = (face.u() + 1) * model.grid.n * .5 - .5, gz = (face.v() + 1) * model.grid.n * .5 - .5;
-        int cx = (int) Math.round(gx), cz = (int) Math.round(gz);
-        int cell = model.grid.index(face.face(), cx, cz), scan = model.rivers.channelScanRadius(cell);
-        int best = -1;
-        long bestProjection = 0;
-        double bestRatio = Double.POSITIVE_INFINITY;
-        for (int dz = -scan; dz <= scan; dz++) for (int dx = -scan; dx <= scan; dx++) {
-            int from = model.grid.index(face.face(), cx + dx, cz + dz);
-            if (!model.rivers.contains(from) || model.grid.face(from) != face.face()) continue;
-            long projection = model.rivers.project(from, gx, gz);
-            double t = model.rivers.fallParameter(from, projection);
-            double distance = Math.sqrt(RiverNetwork.distanceSquared(projection)) * model.config.cellWidth();
-            double width = model.rivers.channelWidth(from, t, distance);
-            double section = model.rivers.sectionRatio(from, gx, gz);
-            boolean migrated = Double.isFinite(section) && section >= 0;
-            double effective = migrated ? model.rivers.sampledEnvelope(from, t, width) : model.rivers.effectiveWidth(from, width);
-            double tip = model.rivers.mouthTip(from, projection, gx, gz, effective);
-            effective *= tip;
-            double ratio = migrated ? section / tip : distance / effective;
-            if (ratio < bestRatio) {best = from; bestProjection = projection; bestRatio = ratio;}
-        }
-        if (best < 0 || !(bestRatio < maxRatio)) return null;
-        return new Where(best, model.rivers.fallParameter(best, bestProjection));
+        var owner = OwnerScan.scan(model.channels, face.face(), (int) Math.round(gx), (int) Math.round(gz),
+                gx, gz, model.config.cellWidth(), model.seed, 0, 0, false);
+        if (!owner.found || !(owner.nearest < maxRatio)) return null;
+        double t = soft && !model.channels.waterfall(owner.entry)
+                ? model.channels.softParameter(owner.entry, owner.projection, gx, gz) : owner.t;
+        return new Where(owner.reach(), t);
     }
 
     /**
