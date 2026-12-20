@@ -64,14 +64,23 @@ public final class FlashGenerator {
      */
     public void generate(WeatherFrame a, WeatherFrame b, double x, double z, double radius, long fromTick, long toTick,
                          List<FlashEvent> out) {
+        // A consumer may request another flash list while receiving this one.
+        if (pairing.a != null) {
+            new FlashGenerator().generate(a, b, x, z, radius, fromTick, toTick, out);
+            return;
+        }
         out.clear();
         if (a == null && b == null) return;
         if (a == null) a = b;
         if (b == null) b = a;
         if (!(radius >= 0) || toTick <= fromTick) return;
-        pairing.pair(a, b);
-        if (pairing.cellA.length == 0) return;
-        long seed = a.sourceId;
+        try (pairing) {
+            pairing.pair(a, b);
+            if (pairing.cellA.length != 0) emit(a.sourceId, x, z, radius, fromTick, toTick, out);
+        }
+    }
+
+    private void emit(long seed, double x, double z, double radius, long fromTick, long toTick, List<FlashEvent> out) {
         double px = WeatherSampler.fin(x), pz = WeatherSampler.fin(z);
         long first = Math.floorDiv(fromTick, BUCKET_TICKS);
         long last = Math.floorDiv(toTick - 1, BUCKET_TICKS);

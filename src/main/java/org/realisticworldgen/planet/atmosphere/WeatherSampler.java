@@ -6,6 +6,7 @@ import org.realisticworldgen.planet.PlanetConfig;
 import org.realisticworldgen.planet.PlanetModel;
 import org.realisticworldgen.planet.SurfaceMicroclimate;
 
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -362,11 +363,12 @@ public final class WeatherSampler {
         }
         if (a == null) a = b;
         if (b == null) b = a;
-        Ctx c = CTX.get();
-        c.pair(a, b);
-        c.at(tick);
-        new Point(c, a, b, x, y, z, groundY, tick, surface, s, parts, extrapolateTicks).run();
-        return s;
+        try (Ctx c = queryContext()) {
+            c.pair(a, b);
+            c.at(tick);
+            new Point(c, a, b, x, y, z, groundY, tick, surface, s, parts, extrapolateTicks).run();
+            return s;
+        }
     }
 
     /**
@@ -426,24 +428,25 @@ public final class WeatherSampler {
         if (a == null) a = b;
         if (b == null) b = a;
         if (!(radius >= 0)) return;
-        Ctx c = CTX.get();
-        c.pair(a, b);
-        c.at(tick);
-        double px = fin(x), pz = fin(z);
-        c.beginQuery();
-        if (c.cull && Double.isFinite(radius)) c.collectBox(px - radius, px + radius, pz - radius, pz + radius);
-        else c.collectAll();
-        c.sortCandidates();
-        for (int j = 0; j < c.candCount; j++) {
-            Live l = c.liveAt(c.cand[j]);
-            if (!(l.r > 0) && !l.hasRing()) continue;
-            double d = c.distance(l.x, l.z, px, pz);
-            if (d <= radius) {
-                c.finish(l);
-                out.add(l.view());
+        try (Ctx c = queryContext()) {
+            c.pair(a, b);
+            c.at(tick);
+            double px = fin(x), pz = fin(z);
+            c.beginQuery();
+            if (c.cull && Double.isFinite(radius)) c.collectBox(px - radius, px + radius, pz - radius, pz + radius);
+            else c.collectAll();
+            c.sortCandidates();
+            for (int j = 0; j < c.candCount; j++) {
+                Live l = c.liveAt(c.cand[j]);
+                if (!(l.r > 0) && !l.hasRing()) continue;
+                double d = c.distance(l.x, l.z, px, pz);
+                if (d <= radius) {
+                    c.finish(l);
+                    out.add(l.view());
+                }
             }
+            if (c.vf.any()) c.vf.virtualCells(c, px, pz, radius, tick, out);
         }
-        if (c.vf.any()) c.vf.virtualCells(c, px, pz, radius, tick, out);
     }
 
     /**
@@ -459,12 +462,13 @@ public final class WeatherSampler {
         if (a == null) a = b;
         if (b == null) b = a;
         if (!(radius >= 0)) return;
-        Ctx c = CTX.get();
-        c.pair(a, b);
-        double px = fin(x), pz = fin(z);
-        for (VortexView v : c.vf.at(c, tick)) {
-            double cx = v.isCyclone() ? v.x : v.cx, cz = v.isCyclone() ? v.z : v.cz;
-            if (c.distance(cx, cz, px, pz) <= radius) out.add(v);
+        try (Ctx c = queryContext()) {
+            c.pair(a, b);
+            double px = fin(x), pz = fin(z);
+            for (VortexView v : c.vf.at(c, tick)) {
+                double cx = v.isCyclone() ? v.x : v.cx, cz = v.isCyclone() ? v.z : v.cz;
+                if (c.distance(cx, cz, px, pz) <= radius) out.add(v);
+            }
         }
     }
 
@@ -476,14 +480,15 @@ public final class WeatherSampler {
         if (a == null) a = b;
         if (b == null) b = a;
         if (!(radius >= 0)) return;
-        Ctx c = CTX.get();
-        c.pair(a, b);
-        double alpha = c.alpha(tick);
-        double extra = c.extra(tick);
-        double px = fin(x), pz = fin(z);
-        for (int i = 0; i < c.sysA.length; i++) {
-            SystemView v = c.systemAt(i, alpha, extra);
-            if (v != null && c.distance(v.x, v.z, px, pz) <= radius) out.add(v);
+        try (Ctx c = queryContext()) {
+            c.pair(a, b);
+            double alpha = c.alpha(tick);
+            double extra = c.extra(tick);
+            double px = fin(x), pz = fin(z);
+            for (int i = 0; i < c.sysA.length; i++) {
+                SystemView v = c.systemAt(i, alpha, extra);
+                if (v != null && c.distance(v.x, v.z, px, pz) <= radius) out.add(v);
+            }
         }
     }
 
@@ -530,6 +535,12 @@ public final class WeatherSampler {
     /** This thread's working state (tests switch its culling off to compare against the full loop). */
     static Ctx context() {
         return CTX.get();
+    }
+
+    private static Ctx queryContext() {
+        Ctx c = CTX.get();
+        // A surface callback or output list can itself query weather. Leave the outer pair intact.
+        return c.a == null ? c : new Ctx();
     }
 
     /** The neutral sample: a calm, clear 15 °C day at sea level. */
@@ -702,7 +713,11 @@ public final class WeatherSampler {
      * The pairing of one frame pair: cell and system records matched by their 32-bit id, plus the geometry of each frame.
      * Shared by the sampler and {@link FlashGenerator}; a pure function of the two frames.
      */
-    static class Pairing {
+    static class Pairing implements AutoCloseable {
+        // Keep the decoded index across samples, but never pin full grids on an idle worker.
+        // Weak identity keys distinguish replacement snapshots at the same source and tick.
+        private WeakReference<WeatherFrame> keyA, keyB;
+        /** Strong only during the query, including any lazily sampled grid reads. */
         WeatherFrame a, b;
         boolean wrapped;
         double sideX, sideZ;
@@ -711,10 +726,21 @@ public final class WeatherSampler {
         Live[] cellA = new Live[0], cellB = new Live[0];
         SysRec[] sysA = new SysRec[0], sysB = new SysRec[0];
 
-        void pair(WeatherFrame fa, WeatherFrame fb) {
-            if (fa == a && fb == b) return;
+        final void pair(WeatherFrame fa, WeatherFrame fb) {
             a = fa;
             b = fb;
+            if (keyA != null && keyA.refersTo(fa) && keyB.refersTo(fb)) return;
+            keyA = keyB = null; // A failed rebuild must not leave a valid cache key.
+            rebuild(fa, fb);
+            keyA = new WeakReference<>(fa);
+            keyB = fa == fb ? keyA : new WeakReference<>(fb);
+        }
+
+        @Override public final void close() {
+            a = b = null;
+        }
+
+        void rebuild(WeatherFrame fa, WeatherFrame fb) {
             wrapped = fa.topology == PlanetConfig.Topology.WRAPPED;
             double cw = cellWidth(fa);
             sideX = fa.globalCellsX * cw;
@@ -1043,9 +1069,8 @@ public final class WeatherSampler {
         final VortexField vf = new VortexField();
 
         @Override
-        void pair(WeatherFrame fa, WeatherFrame fb) {
-            if (fa == a && fb == b) return;
-            super.pair(fa, fb);
+        void rebuild(WeatherFrame fa, WeatherFrame fb) {
+            super.rebuild(fa, fb);
             tickValid = false;
             buildIndex();
             vf.pair(this);
