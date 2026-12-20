@@ -12,7 +12,7 @@ package org.realisticworldgen.planet;
  *     world's deserts are), lows near 60 (the subpolar troughs) and highs at the poles. It is {@code -Z_AMP * cos(3 pi lat)}
  *     with latitude in [-1,1] (90 degrees is 1), which has exactly those extrema, is even in latitude, and has no
  *     slope at the equator or the poles, so it is continuous across a wrapped planet's seam. When latitude is false the
- *     planet has NO bands and this layer is zero. Every shipped preset has latitude false.
+ *     planet has NO bands and this layer is zero.
  *  2. THE THERMAL TERM, from the model's own temperature: warm ground is low, cold ground is high, measured against the
  *     zonal mean of the temperature field (the model's own {@code .9-1.9|latitude|} when it has latitude, zero when it does
  *     not), reduced to sea level (the elevation lapse is not a pressure source: pressure is quoted at sea level) and
@@ -205,6 +205,12 @@ public final class Pressure {
      *  {@link #EXCHANGE_HOURS}, then restarts, and a copy's weight is zero at its restart, so the shear stays bounded and no
      *  restart shows. */
     public double synopticAt(int face,double u,double v,double hours) {
+        // The wave's amplitude reads absolute latitude. Use the same copy as the
+        // wrapped thermal and wind grids even when the caller crossed several seams.
+        if(config.topology()==PlanetConfig.Topology.WRAPPED) {
+            u-=2*Math.floor((u+1)/2);
+            v-=2*Math.floor((v+1)/2);
+        }
         double amp=activityAt(face,u,v);
         double heading=Winds.heading(model,face,u,v);
         double wavelength=config.side()/SYNOPTIC_SCALE,speed=wavelength/PASS_HOURS;
@@ -256,11 +262,12 @@ public final class Pressure {
     public static double at(PlanetModel model,double blockX,double blockZ,long worldTime,float rain,float thunder) {
         var p=model.grid.facePoint(blockX,blockZ);
         var pressure=of(model);
-        return pressure.seaLevelAt(p.face(),p.u(),p.v())+pressure.synopticLive(p.face(),p.u(),p.v(),worldTime)
+        return pressure.seaLevelAt(p.face(),p.u(),p.v())+pressure.synopticAt(p.face(),p.u(),p.v(),exchangeHours(worldTime))
                 -weatherFall(rain,thunder);
     }
-    private double synopticLive(int face,double u,double v,double worldTime) {
-        return synopticAt(face,u,v,worldTime/TICKS_PER_HOUR);
+    private static double exchangeHours(long worldTime) {
+        // Reduce before conversion so the hour offsets in tendency still resolve at large ticks.
+        return Math.floorMod(worldTime,(long)(EXCHANGE_HOURS*TICKS_PER_HOUR))/TICKS_PER_HOUR;
     }
     /** Live pressure at a height: what a barometer reads at y. */
     public static double atStation(PlanetModel model,double blockX,double blockZ,double y,long worldTime,float rain,float thunder) {
@@ -270,7 +277,7 @@ public final class Pressure {
     public static double tendency(PlanetModel model,double blockX,double blockZ,long worldTime) {
         var p=model.grid.facePoint(blockX,blockZ);
         var pressure=of(model);
-        double hours=worldTime/TICKS_PER_HOUR;
+        double hours=exchangeHours(worldTime);
         return pressure.synopticAt(p.face(),p.u(),p.v(),hours+.5)-pressure.synopticAt(p.face(),p.u(),p.v(),hours-.5);
     }
     /** The change of the live pressure, hPa per game hour: the synoptic tendency plus the weather's own fall, for which the
