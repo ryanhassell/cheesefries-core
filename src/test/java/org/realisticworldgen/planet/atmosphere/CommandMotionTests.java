@@ -21,6 +21,35 @@ class CommandMotionTests {
     }
 
     @Test
+    void expiredWindKeepsOnlyItsControllerFootprintEvenAfterReload() {
+        var wind = Perturbations.command(Perturbation.Kind.WIND, 7, 0, 0, 0, 1, 12_000, true, 14, 0);
+        long end = wind.endStep * AtmosState.STEP_TICKS;
+        assertEquals(27_000, end);
+        assertEquals(1, Perturbations.windFactor(wind, 3_000));
+        assertEquals(StrictMath.exp(-(end - 1 - 12_000) / 3000.0), Perturbations.windFactor(wind, end - 1));
+        state.step = wind.endStep;
+        state.perturbations.add(wind);
+        var ledger = new PrecipitationLedger(statics, new float[statics.modelCount()], end);
+        var in = new StepInput(state.step, 100, 3000, List.of());
+        var bytes = AtmosCodec.encode(state, in, ledger, List.of(), AtmosCodec.ServiceCounters.fresh(), AtmosTestPlanets.SEED);
+        assertNotNull(bytes);
+        var restored = AtmosCodec.decode(bytes, AtmosTestPlanets.SEED).parts().state();
+        var worker = AtmosphereStepper.of(AtmosTestPlanets.bounded(), AtmosTestPlanets.SEED, 1);
+        for (var s : List.of(state, restored)) {
+            assertTrue(Perturbations.footprintMask(s, statics.topology())[statics.grid().index(0, 8, 8)]);
+            for (long tick : new long[]{end, end + 50, end + 200, end + 23_999}) {
+                assertEquals(0, Perturbations.windFactor(s.perturbations.getFirst(), tick));
+                assertEquals(0, Perturbations.windAt(s, statics.topology(), 0, 0, tick).x());
+                var low = new double[statics.count()];
+                var calm = low.clone();
+                worker.addPerturbationWind(s, tick, low, calm.clone(), steerX, steerZ);
+                assertArrayEquals(calm, low);
+                assertArrayEquals(calm, steerX);
+            }
+        }
+    }
+
+    @Test
     void speedChangesAffectActiveFootprintsButLeaveWindAndExpiryAlone() {
         Arrays.fill(steerX, 6);
         Arrays.fill(steerZ, -8);
