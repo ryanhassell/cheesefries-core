@@ -112,27 +112,19 @@ public final class Paramos {
     public static Paramos of(PlanetModel planet) {
         var built=planet.derived(Paramos.class);
         if(built!=null) return built;
-        // A race can build this twice, which is wasted work and nothing worse: the answer is deterministic.
-        built=new Paramos(planet);
-        return planet.derive(Paramos.class,built);
+        // Resolve the model-lock dependency before any other caller can wait on this build.
+        planet.ecoregions();
+        return planet.deriveOnce(Paramos.class,()->new Paramos(planet));
     }
 
     Paramos(PlanetModel model) {
         this.model=model;grid=model.grid;seed=model.seed;sea=model.config.seaLevel();
         int count=grid.count;
         climate=new float[count];fill=new float[count];foot=new float[count];crest=new float[count];
-        int reach=reach(grid);
+        mountainBounds(grid,model::height,foot,crest);
         var eco=model.ecoregions();
         for(int i=0;i<count;i++) {
             fill[i]=(float)PeatBogs.fill(model,i);
-            float lo=Float.MAX_VALUE,hi=-Float.MAX_VALUE;
-            // A nine-by-nine stencil over the reach: the mountain's foot and crest, read over a landscape rather than the
-            // neighbouring cells, which would call every knoll on a slope a summit.
-            for(int dz=-4;dz<=4;dz++) for(int dx=-4;dx<=4;dx++) {
-                float h=model.height(grid.neighbor(i,dx*reach/4,dz*reach/4));
-                lo=Math.min(lo,h);hi=Math.max(hi,h);
-            }
-            foot[i]=Math.max(lo,sea);crest[i]=hi;
             if(model.height(i)<=sea) continue;
             int face=grid.face(i);double u=grid.u(i),v=grid.v(i);
             double warm=ramp(eco.thermal(face,u,v,sea),WARM_LOW,WARM_FULL);
@@ -148,6 +140,55 @@ public final class Paramos {
     }
     /** The mountain's reach in coarse cells: a fixed fraction of the planet, so it asks the same question of every preset. */
     static int reach(PlanetGrid grid) {return Math.max(2,grid.n/40);}
+
+    @FunctionalInterface
+    interface Height {float at(int cell);}
+
+    /** Exactly the original 9 by 9 stencil. Min and max separate by axis, so every horizontal
+     *  range can serve all nine vertical offsets. Keep just one column of ranges per face. */
+    static void mountainBounds(PlanetGrid grid,Height height,float[] foot,float[] crest) {
+        int n=grid.n,sea=grid.config.seaLevel(),reach=reach(grid);
+        boolean cube=grid.config.topology()==PlanetConfig.Topology.CUBE;
+        int[] offsets=new int[9];int count=0;
+        for(int d=-4;d<=4;d++) {
+            int offset=d*reach/4;
+            if(count==0||offsets[count-1]!=offset) offsets[count++]=offset;
+        }
+        float[] low=new float[n],high=new float[n];
+        for(int face=0;face<grid.config.faces();face++) for(int x=0;x<n;x++) {
+            for(int z=0;z<n;z++) {
+                int cell=grid.index(face,x,z);
+                float lo=Float.MAX_VALUE,hi=-Float.MAX_VALUE;
+                for(int j=0;j<count;j++) {
+                    float h=height.at(grid.neighbor(cell,offsets[j],0));
+                    lo=Math.min(lo,h);hi=Math.max(hi,h);
+                }
+                low[z]=lo;high[z]=hi;
+            }
+            for(int z=0;z<n;z++) {
+                int cell=grid.index(face,x,z);
+                float lo=Float.MAX_VALUE,hi=-Float.MAX_VALUE;
+                for(int k=0;k<count;k++) {
+                    int row=z+offsets[k];
+                    if(row<0||row>=n) {
+                        // A folded cube edge can rotate the row, and folding twice at a corner
+                        // may select a different cell. Resolve both offsets together there.
+                        if(cube) {
+                            for(int j=0;j<count;j++) {
+                                float h=height.at(grid.neighbor(cell,offsets[j],offsets[k]));
+                                lo=Math.min(lo,h);hi=Math.max(hi,h);
+                            }
+                            continue;
+                        }
+                        row=grid.z(grid.neighbor(cell,0,offsets[k]));
+                    }
+                    lo=Math.min(lo,low[row]);hi=Math.max(hi,high[row]);
+                }
+                foot[cell]=Math.max(lo,sea);crest[cell]=hi;
+            }
+        }
+    }
+
     static double ramp(double value,double low,double full) {return Noise.smooth(Noise.clamp((value-low)/(full-low),0,1));}
 
     /** The climate's clauses over the coarse grid, for the census and for locate's gate. */
