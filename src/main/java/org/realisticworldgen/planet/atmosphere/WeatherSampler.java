@@ -220,6 +220,20 @@ public final class WeatherSampler {
         double skyView(double x, double z);
     }
 
+    /** One immutable interpolation patch per surface. A stationary player reuses the 5x5 water
+     * and horizon scans. Concurrent callers may replace the patch but always read a local snapshot. */
+    private record SkinPatch(int face, int x, int z, double[] water, double[] sky) {
+        static SkinPatch read(PlanetModel model, int face, int x, int z) {
+            double[] water = new double[4], sky = new double[4];
+            for (int i = 0; i < 4; i++) {
+                int cell = model.grid.index(face, x + i % 2, z + i / 2);
+                water[i] = AtmosphereInputs.nearbyWater(model, cell);
+                sky[i] = AtmosphereInputs.skyView(model, cell);
+            }
+            return new SkinPatch(face, x, z, water, sky);
+        }
+    }
+
     /**
      * The surface of a planet model: {@code LocalWind.terrainMultiplierAt} and {@code altitudeMultiplier} (kept, 4.1) and
      * the {@code SurfaceMicroclimate} ground inputs, all through {@link AtmosphereInputs}. The altitude factor uses the
@@ -227,6 +241,21 @@ public final class WeatherSampler {
      */
     public static Surface surfaceOf(PlanetModel model) {
         return new Surface() {
+            private volatile SkinPatch last;
+
+            private double interpolate(double x, double z, boolean water) {
+                var p = model.grid.facePoint(x, z);
+                double gx = (p.u() + 1) * .5 * model.grid.n - .5, gz = (p.v() + 1) * .5 * model.grid.n - .5;
+                int ix = (int) Math.floor(gx), iz = (int) Math.floor(gz);
+                SkinPatch patch = last;
+                if (patch == null || patch.face != p.face() || patch.x != ix || patch.z != iz) {
+                    patch = SkinPatch.read(model, p.face(), ix, iz);
+                    last = patch;
+                }
+                double[] a = water ? patch.water : patch.sky;
+                return Noise.lerp(Noise.lerp(a[0], a[1], gx - ix), Noise.lerp(a[2], a[3], gx - ix), gz - iz);
+            }
+
             @Override
             public double windFactor(double x, double z, double headingRad, double groundY) {
                 var p = model.grid.facePoint(x, z);
@@ -236,17 +265,18 @@ public final class WeatherSampler {
 
             @Override
             public double groundMoisture(double x, double z) {
-                return model.moisture(model.grid.cellAt(x, z));
+                var p = model.grid.facePoint(x, z);
+                return model.grid.interpolate(model.moistureField(), p.face(), p.u(), p.v());
             }
 
             @Override
             public double nearbyWater(double x, double z) {
-                return AtmosphereInputs.nearbyWater(model, model.grid.cellAt(x, z));
+                return interpolate(x, z, true);
             }
 
             @Override
             public double skyView(double x, double z) {
-                return AtmosphereInputs.skyView(model, model.grid.cellAt(x, z));
+                return interpolate(x, z, false);
             }
         };
     }
