@@ -15,6 +15,7 @@ class CoastalShelfTests {
         final float[] h=new float[grid.count];
         final OceanFloor floor;
         final ShoreForms forms;
+        final SedimentTransport transport;
         Coast(long seed,double slope) {
             this(seed,slope,true);
         }
@@ -38,8 +39,10 @@ class CoastalShelfTests {
             floor=new OceanFloor(seed,grid,plates,h,crust,age,boundary,temperature,currents,drainage,rivers,zero);
             var deltas=new Deltas(seed,grid,drainage,rivers,lakes,h,this::surface);
             var landmarks=new Landmarks(seed,grid,drainage,lakes,geology,rivers,floor,h,zero,zero,crust,age,zero,null);
-            forms=new ShoreForms(seed,grid,plates,h,exposed?Coasts.exposure(grid,h):zero,temperature,currents,geology,drainage,
+            float[] exposure=exposed?Coasts.exposure(grid,h):zero;
+            forms=new ShoreForms(seed,grid,plates,h,exposure,temperature,currents,geology,drainage,
                     rivers,deltas,floor,landmarks);
+            transport=new SedimentTransport(grid,drainage,geology,h,zero,temperature,currents,floor,exposure,forms,deltas);
         }
         double surface(int face,double u,double v) {
             double macro=grid.interpolateCubic(h,face,u,v);
@@ -97,5 +100,22 @@ class CoastalShelfTests {
         double raw=c.grid.interpolateCubic(c.h,0,2*(x+.5)/c.grid.n-1,2*(z+.5)/c.grid.n-1);
         assertTrue(SEA-raw>14);
         assertTrue(SEA-c.bed(x,z)<=14);
+    }
+
+    @Test void aDeepContinentalSlopeDoesNotSortAsSurfOnAShallowInputPlane() {
+        var c=new Coast(847,1);
+        int deep=0,mud=0,surfSand=0;
+        for(int i=0;i<c.grid.count;i++) {
+            if(c.floor.zone(i)!=OceanFloor.Province.SLOPE||SEA-c.h[i]>=6) continue;
+            if(SEA-c.bed(c.grid.x(i),c.grid.z(i))<=20) continue;
+            deep++;
+            var kind=c.transport.sediment(i);
+            if(kind==Sediment.SILT||kind==Sediment.CLAY) mud++;
+            if(kind==Sediment.SAND) surfSand++;
+        }
+        assertTrue(deep>0);
+        assertEquals(0,surfSand);
+        assertTrue(mud>=.60*deep);
+        assertEquals(c.transport.production,c.transport.totalDeposition,1e-7);
     }
 }
