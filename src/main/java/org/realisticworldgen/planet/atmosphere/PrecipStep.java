@@ -19,7 +19,7 @@ import java.util.List;
  *
  * <p>Per atmos cell: {@code deliveredMm} is the area mean of the delivered depths of its model cells, the value handed to
  * {@link ClimateController#afterDeposit}; {@code deliveredLiquidMm}, {@code deliveredSolidMm} and {@code drizzleMm} split it
- * for the frame's precipitation rate, rain fraction and drizzle share (divide by {@code span} for mm per tick).
+ * for hydrology and the frame's local rain fraction. The frame's grid rate excludes moving storm stamps.
  *
  * <p>{@code closedSlices} are the slices this step closed, oldest first: none, one, or two when the step jumped past
  * the open slice's edge (a gap, closed before the step) and then ended on or straddled the next edge. {@code splitAt}

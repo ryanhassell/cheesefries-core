@@ -23,7 +23,7 @@ public final class AtmosDiagnostics {
     /** Cloud covers in [0, 1]: low (stratus, cumulus, fog), mid (altostratus, nimbostratus), high (cirrus, anvil debris). */
     public final float[] cloudLow, cloudMid, cloudHigh;
 
-    /** Delivered precipitation in ledger millimetres per tick, and the rain fraction of it in [0, 1]. */
+    /** Scaled stratiform plus drizzle in ledger mm/tick, and the local rain fraction for all sources. */
     public final float[] precip, rainFrac;
 
     /** Drizzle share of the precipitation in [0, 1]; the frame flags a share of at least 0.5 (4.3, bit 3). */

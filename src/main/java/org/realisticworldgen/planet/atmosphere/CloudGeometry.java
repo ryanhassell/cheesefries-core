@@ -51,6 +51,9 @@ public final class CloudGeometry {
     /** The rain-rate scale of 4.1 (mm per tick) that the rain-lowering and nimbostratus rules are relative to. */
     public static final double P0 = 0.0167;
 
+    /** Stratiform rates where the mid deck starts descending and fully joins the low deck, in mm per tick. */
+    private static final double NIMBO_START = 0.1 * P0, NIMBO_FULL = 0.3 * P0;
+
     /**
      * Lowest and highest Y of a planet level (the build range; {@code SolverCarve.TOP_Y} is 703). They bound the
      * terrain inputs (the mean surface {@code h̄} and the local ground), never a cloud height.
@@ -268,7 +271,7 @@ public final class CloudGeometry {
      * {@code hMeanY} mean surface Y; {@code lcl} zLCL (blocks, {@link #lclBlocks}); {@code lclEff} the rain-lowered
      * LCL ({@link #lclEffective}); {@code c} cloud water C; {@code h} high cloud water H; {@code bu} instability Bu;
      * {@code cloudSt}, {@code cloudCu}, {@code cloudMid}, {@code cloudHigh} the four covers; {@code stratiformRate}
-     * the ground stratiform rate (mm per tick) alone: it decides the nimbostratus switch of 2.6.1, and drizzle belongs
+     * the ground stratiform rate (mm per tick) alone: it drives the transition to nimbostratus, and drizzle belongs
      * only in the rate passed as {@code lclEff} through {@link #lclEffective}; {@code tDay} the day-mean temperature;
      * {@code fog} the fog strength 0 to 1 (zero means no fog); {@code rh} the surface relative humidity; {@code groundY}
      * the local ground (NaN means {@code hMeanY}); {@code overWater} whether the column is over water or a coast.
@@ -374,21 +377,16 @@ public final class CloudGeometry {
         double cuThick = 10 + 60 * AtmosMath.smooth((b + 2) / 4);
         double cuT = Math.max(cuB + 10, Math.min(cuB + cuThick, dk + zA));
 
-        // Mid deck: nimbostratus under steady rain (one deep deck from the low base), else altostratus above the nominal
-        // low tops. The rain rule is on the ground stratiform rate alone; the cover only decides whether the deck exists.
-        // Every low top (stratus, cumulus) lies at or below the mid top in both branches: the nimbostratus deck holds
-        // them all, with a 20-block minimum depth.
-        boolean nimbo = rate >= 0.3 * P0;
+        // A hard switch here moved the base by nearly 100 blocks across a smooth rain gradient.
+        // Blend both faces together before the lid, preserving minimum depth and clearance of the low tops.
         double lowTop = Math.max(dk, Math.max(stT, cuT));
-        double midB;
-        double midT;
-        if (nimbo) {
-            midB = stB;
-            midT = Math.max(Math.max(midB + 20, lowTop), dk + 1.1 * zA + 40 * (1 - StrictMath.exp(-cw / 1)));
-        } else {
-            midB = Math.max(lowTop + 10, Math.max(dk + 0.55 * zA, clear));
-            midT = midB + 20 + 60 * (1 - StrictMath.exp(-cw / 1));
-        }
+        double waterDepth = 1 - StrictMath.exp(-cw);
+        double altoB = Math.max(lowTop + 10, Math.max(dk + 0.55 * zA, clear));
+        double altoT = altoB + 20 + 60 * waterDepth;
+        double nimboT = Math.max(Math.max(stB + 20, lowTop), dk + 1.1 * zA + 40 * waterDepth);
+        double join = AtmosMath.smooth((rate - NIMBO_START) / (NIMBO_FULL - NIMBO_START));
+        double midB = (1 - join) * altoB + join * stB;
+        double midT = (1 - join) * altoT + join * nimboT;
 
         // Cirrus: base min(h̄ + 1.6·zA, h̄ + zTrop − 20), thickness 20 + 30·(1 − exp(−H/0.4)). Its base never sits inside the
         // mid deck: it clears the mid top (not only the mid base), so in dry air the cirrus lies above the altostratus.
@@ -403,7 +401,7 @@ public final class CloudGeometry {
         out.stratusOn = sc > 0;
         out.cumulusOn = cc > 0;
         out.midOn = cm > 0;
-        out.midNimbo = cm > 0 && nimbo;
+        out.midNimbo = cm > 0 && rate >= NIMBO_FULL;
         out.highOn = ch > 0;
 
         // The tropopause lid runs over the eight non-fog nominal heights, present or not, so whether it binds does not

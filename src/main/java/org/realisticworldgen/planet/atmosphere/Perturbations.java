@@ -367,6 +367,21 @@ public final class Perturbations {
         return new AtmosMath.Vec2(finiteOr(vx, 0.0), finiteOr(vz, 0.0));
     }
 
+    /** A requested shower can release available water even if the local natural band stays closed. */
+    static double rainBandAt(AtmosState state, AtmosTopology topo, double x, double z, long tick) {
+        double band = 0;
+        for (Perturbation p : state.perturbations) {
+            if (p == null || (p.kind != Perturbation.Kind.RAIN && p.kind != Perturbation.Kind.FREEZING_RAIN
+                    && p.kind != Perturbation.Kind.BLIZZARD)) continue;
+            double r = ramp(p, tick) * clamp(finiteOr(p.intensity, 0), 0, 1);
+            if (r <= 0) continue;
+            double[] sep = topo.separation(p.x, p.z, x, z);
+            double radius = clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M);
+            band = Math.max(band, r * edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius));
+        }
+        return band;
+    }
+
     /**
      * The lift of the perturbations at a block position and tick, m/s: the {@code Σ_pert w_pert} of 2.4. Only a RAIN command
      * with {@code here} lifts ({@code w += 0.3i}, 6.1): {@code 0.3·i·ramp·edgeWeight(d/R)} from its current centre; zero

@@ -214,16 +214,7 @@ public final class AtmosColumn {
     public static final double ICE_TA = -10.0, ICE_SHARE = 0.1;
     /** Latent heating aloft per mm condensed, °C (2.6). */
     public static final double LATENT_HEATING = 0.08;
-    /**
-     * Deep autoconversion threshold (mm) and time scale (ticks) of {@code Pls} (2.6). WX-4: 300 ticks (heavier events: a cloud that the open rain band built rains out in a few steps, not for hours). T29b1: 600 ticks (0.5x). The import-only
-     * land nudge ({@link #LAND_REMOVAL_WEIGHT}) leaves more vapour in rising columns, and at 1,200 ticks deep cloud settles
-     * near {@code 0.4 + 12 × condensation}: the T10 cloud guard of {@code AtmosColumnTests} reached 15.26 mm (limit 15). At
-     * 600 it peaks at 8.4 mm. 300 lowered land rain on the MEDIUM screen (0.171 against 0.182).
-     * WX-4d: 100 ticks, one step: an open band rains the cloud above the threshold out in that step. WX-4e keeps 100 for the dry
-     * columns, which the band never gated (the moisture ramp {@link #releaseTicksFor} takes a moist column to
-     * {@link #RELEASE_TICKS}, 300: a shower of several steps), and the deep release is multiplied by the band's release gate
-     * ({@link Column#releaseGate}), so the cloud is the store between showers.
-     */
+    /** Deep cloud threshold (mm) and the reference time for an isolated column without grid forcing. */
     public static final double DEEP_THRESHOLD = 0.4, DEEP_TICKS = 100.0;
     /**
      * Shallow precipitation (design deviation 5): ice-phase snow from cold cloud and showers from unstable shallow
@@ -239,27 +230,11 @@ public final class AtmosColumn {
     public static final double SHALLOW_RAINOUT = 2.0;
 
     /**
-     * Rain bands (WX-4, fewer and heavier rain events). Measured by the rain-time probe on the SMALL planet before this
-     * change: the wet classes rained 0.90 to 0.99 of the time because lift never stops ({@code w} between 0.6 and 1.2 m/s at
-     * the maritime, tropical, monsoon and lee probes), so a steady trace of 0.2 to 0.3 mm per step fell for days. Real rain is
-     * organised in bands and cells that the grid cannot resolve; this is that organisation. A smooth, deterministic noise
-     * field of space and time ({@link #rainBand}, correlation about {@link #BAND_BLOCKS} blocks and {@link #BAND_STEPS}
-     * steps) opens and closes the <em>lifted condensation</em> of a column: closed, the lift condenses only {@code 1 - on} of its
-     * steady rate, the floor of the moisture ramp ({@link #BAND_MOISTURE_ON}, {@link #BAND_MOISTURE_FULL}; zero above FULL, not
-     * {@link #BAND_SOFT}, which is only the width of the band's soft edge in noise units) and the vapour
-     * waits (the large-scale exchange stops importing into a column that is already above its critical humidity); open, the
-     * lift condenses {@code band / duty} times faster ({@link Column#condGain}), so the long-run mean is unchanged and the same
-     * water falls in fewer and heavier events. Nothing is removed by the gate, and the cloud never accumulates behind it (a
-     * gate on the rain itself was tried first: water conservation then needs about 10 mm of cloud stored between events, so a
-     * guard against 15 mm opens the gate all the time). Supersaturation ({@code Q > Qs}) still condenses at once. The share of
-     * time a band is open (its duty) rises with the cell's model moisture ({@link #bandDuty}).
-     *
-     * <p>WX-4e: the gate on the rain itself that the paragraph above says was tried first is back, and now it works, because the
-     * store is the cloud and not the vapour: all condensation (lifted and supersaturated) goes to {@code C}; the band gates only
-     * the release of {@code C} to the ground ({@link #releaseGateFor}, {@link #RELEASE_TICKS}), so a moist column holds its water
-     * under a thick deck while the band is closed and rains it out in a shower of several steps when the band opens.
-     * {@link #BAND_STEPS} is the band's correlation time, so it sets the length of a shower (open run about 0.6 of it) and, with
-     * the duty, the dry gap between showers (the deck holds 10 to 15 mm on average and tens of mm after the longest gaps).
+     * Rain bands move smoothly in space and time. The climate controls how often a band opens, and
+     * how much vapour condenses under lift. A single release rule then applies to all three paths
+     * to the ground. In particular a dry column receiving advected cloud waits for its own band.
+     * The existing cloud store holds the water between showers, with an overflow valve for long
+     * closures. Band phase is a function of position and step, including across a wrapped edge.
      */
     public static final double BAND_BLOCKS = 5_120.0, BAND_STEPS = 10.0;
     /**
@@ -293,22 +268,9 @@ public final class AtmosColumn {
      * saturation: it rained about 0.73 of the time in the column test. FULL 0.45 closes the band fully from m .45.
      */
     public static final double BAND_MOISTURE_ON = 0.30, BAND_MOISTURE_FULL = 0.45;
-    /**
-     * WX-4e: the cloud holds its water while the band is closed. The band gates the GROUND part of the rain, not only the lifted
-     * condensation: {@code Pls} and {@code Psh} are multiplied by the release gate {@link Column#releaseGate} (see
-     * {@link #releaseGateFor}), {@code RELEASE_FLOOR} while the band is closed and 1 while it is open, and every bit of
-     * condensation, the lifted one and the supersaturation ({@code Q > Qs}, the sea source pushing the air past saturation)
-     * alike, goes to {@code C}, which is the store between showers. Before WX-4e only the lift was gated; the supersaturation
-     * term condensed every step and {@code Pls} passed it to the ground within a step, so the cold, small-store winters and the
-     * sea-fed maritime air rained almost without a break. The floor is the light drizzle that still falls from a thick deck
-     * between showers (under the probe's wet line and, with {@code C} up to a few mm, under the display knee).
-     */
-    public static final double RELEASE_FLOOR = 0.003;
-    /**
-     * WX-4e: time scale (ticks) with which an open band lets the stored cloud water out in a moist column (at full moisture
-     * ramp; the dry ones keep {@link #DEEP_TICKS}). 300 ticks drains about a third of the water above the threshold per 100-tick
-     * step, so a shower lasts several steps instead of one.
-     */
+    /** A closed band holds the full store. A small leak from a thick deck produced persistent rain. */
+    public static final double RELEASE_FLOOR = 0.0;
+    /** One open-band clock for deep rain, shallow showers and drizzle, independent of climate. */
     public static final double RELEASE_TICKS = 300.0;
     /**
      * WX-4e: the runaway bound of the store, NOT a design element. Above {@code RELEASE_VALVE_START} mm of cloud water the release
@@ -390,12 +352,7 @@ public final class AtmosColumn {
         public double cloudEvaporation, highDecay;
         /** True when the drizzle produced was limited by the cloud water left after {@code Pls}. */
         public boolean drizzleLimited;
-        /**
-         * Rain band opening in [0, 1] of this step ({@link AtmosColumn#rainBand}). It acts on the <em>lifted condensation
-         * only</em>, through {@link #condGain} (WX-4c: this javadoc said it scaled {@code Pls} and {@code Psh}, which it never
-         * did; {@link AtmosColumn#condense} reads {@code condGain}, not this field, and the rain itself is ungated). The grid
-         * physics sets it per cell; 1 (always open) leaves a column as it was before WX-4.
-         */
+        /** Opening of the local rain band in [0, 1]. */
         public double rainBand = 1.0;
         /**
          * Gain of the lifted condensation this step (WX-4): {@code rainBand / bandDuty}, so condensation by lift runs mostly
@@ -404,13 +361,9 @@ public final class AtmosColumn {
          * {@link AtmosColumn#BAND_MOISTURE_FULL} up). 1 (the 2.6 rate) for a column no band was set for.
          */
         public double condGain = 1.0;
-        /**
-         * WX-4e: share of the cloud water above the deep threshold that {@code Pls} and {@code Psh} may release this step,
-         * {@link AtmosColumn#releaseGateFor}: {@link AtmosColumn#RELEASE_FLOOR} while the band is closed, 1 while it is open and
-         * for every dry column. 1 (no gate, the WX-4d column) for a column no band was set for.
-         */
+        /** Fraction of the release allowed this step, before overflow protection. */
         public double releaseGate = 1.0;
-        /** WX-4e: time scale (ticks) of {@code Pls}, {@link AtmosColumn#releaseTicksFor}; {@link AtmosColumn#DEEP_TICKS} for a column no band was set for. */
+        /** Release time in ticks. Grid columns share the same time scale. */
         public double releaseTicks = DEEP_TICKS;
         /** State values the grid physics' input check replaced in this column (non-finite or beyond a sanity bound). */
         public int invalid;
@@ -624,29 +577,27 @@ public final class AtmosColumn {
      */
     public static double condGainFor(double band, double duty, double moisture) {
         if (Double.isNaN(moisture) || Double.isNaN(band) || !(duty > 0)) return 1.0;
-        double on = AtmosMath.smooth((moisture - BAND_MOISTURE_ON) / (BAND_MOISTURE_FULL - BAND_MOISTURE_ON));
         double g = Math.min(BAND_GAIN_MAX, band / duty);
-        return 1.0 + (g - 1.0) * on;
+        return 1.0 + (g - 1.0) * moistureRamp(moisture);
+    }
+
+    private static double moistureRamp(double moisture) {
+        return AtmosMath.smooth((moisture - BAND_MOISTURE_ON) / (BAND_MOISTURE_FULL - BAND_MOISTURE_ON));
     }
 
     /**
-     * WX-4e: the share of stored cloud water the ground rain may release this step: {@link #RELEASE_FLOOR} + (1 - floor)·band in
-     * a moist column, blended to 1 for dry columns by the same moisture ramp as {@link #condGainFor} (a dry column keeps the
-     * 2.6 rain, which the band never gated). A NaN moisture or band gives 1.
+     * A single smooth gate for every climate. Moisture already sets the band's duty and condensation
+     * gain. Blending the release back to 1 in dry climates drained imported water even between bands.
+     * Keep the moisture argument for callers of the original column API.
      */
     public static double releaseGateFor(double band, double moisture) {
-        if (Double.isNaN(moisture) || Double.isNaN(band)) return 1.0;
-        double on = AtmosMath.smooth((moisture - BAND_MOISTURE_ON) / (BAND_MOISTURE_FULL - BAND_MOISTURE_ON));
         double b = AtmosMath.clamp(band, 0, 1);
-        double open = RELEASE_FLOOR + (1.0 - RELEASE_FLOOR) * b * b;
-        return 1.0 + (open - 1.0) * on;
+        return b * b;
     }
 
-    /** WX-4e: the time scale of {@code Pls}, {@link #DEEP_TICKS} for a dry column and {@link #RELEASE_TICKS} for a moist one. */
+    /** The cloud drains over several steps even in dry air. */
     public static double releaseTicksFor(double moisture) {
-        if (Double.isNaN(moisture)) return DEEP_TICKS;
-        double on = AtmosMath.smooth((moisture - BAND_MOISTURE_ON) / (BAND_MOISTURE_FULL - BAND_MOISTURE_ON));
-        return DEEP_TICKS + (RELEASE_TICKS - DEEP_TICKS) * on;
+        return RELEASE_TICKS;
     }
 
     private static double openness(double n, double duty) {
@@ -684,19 +635,9 @@ public final class AtmosColumn {
     }
 
     /**
-     * Condensation, stratiform precipitation, drizzle and cloud decay of 2.6 for one step of {@code span} ticks, using the
-     * column's {@code w} and {@code bu} (from {@link #buoyancy}):
-     * <pre>
-     * Cond  = max(0, Q − 0.85·Qs(Ts))·w⁺/(w⁺ + 0.15)·span/1,500 + max(0, Q − Qs(Ts))     (at most Q)
-     * Q −= Cond;  C += 0.9 or 1.0 of it, H += the rest (Ta &lt; −10);  Ta += 0.08·Cond
-     * Pls   = smooth(w/0.05)·max(0, C − 0.4)·span/300;   virga = Pls·0.25·(1 − RH)² → Q;  Ts −= 0.3·virga
-     * Pdz   = drizzle of T35 (shallow, stable, warm cloud; threshold lowered by marine air), at most C − Pls;
-     *         edz → Q
-     * Psh   = (1 − deep)·(1 − warm·stab)·max(0, C − Cdz)·span/300, at most C − Pls − Pdz   (deviation 5)
-     * C −= Pls + Pdz + Psh;  ground stratiform = Pls − virga + Psh;  ground drizzle = Pdz − edz
-     * w ≤ 0: Ec = C·(1 − RH)·span/1,200 → Q;   H −= H·span/6,000 → Q
-     * </pre>
-     * {@code RH} is taken once, after condensation, clamped to [0, 1]. Every removal is limited by what is there, so
+     * Condense lifted and supersaturated vapour, then partition the cloud release among stratiform rain,
+     * drizzle and shallow showers. The release gate acts on all three before evaporation. Humidity is
+     * sampled once after condensation. Each path is limited to the remaining water so that
      * {@code q + c + h + groundStratiform + groundDrizzle} is conserved.
      */
     public static void condense(Column col, int span) {
@@ -725,10 +666,8 @@ public final class AtmosColumn {
         col.ts -= VIRGA_COOLING * virga;
 
         AtmosMicrophysics.Drizzle d = new AtmosMicrophysics.Drizzle();
-        // WX-4e: the drizzle is cloud water leaving to the ground too, so the band's release gate holds it (its formation is linear in
-        // the span). Found by the first probe: a calm, stable winter deck (no Pls, no Psh) drizzled at the wet line with the band closed.
-        // The moist column's shower drains at the release time scale, not the drizzle's 900 ticks, or a calm deck (no Pls) would hold
-        // tens of mm: showerRate is 1 for a column no band was set for and for a dry one (releaseTicks = DEEP_TICKS).
+        // The grid's three paths share the release time. Keep the reference drizzle clock for
+        // standalone columns using DEEP_TICKS.
         double onRelease = AtmosMath.clamp((col.releaseTicks - DEEP_TICKS) / (RELEASE_TICKS - DEEP_TICKS), 0, 1);
         double showerRate = 1 + onRelease * (AtmosMicrophysics.DRIZZLE_TICKS / RELEASE_TICKS - 1);
         AtmosMicrophysics.drizzle(col.c, rh, col.ts, col.bu, col.air, col.w, ticks * gate * showerRate, d);
@@ -1369,7 +1308,7 @@ public final class AtmosColumn {
          * [0, 1]), CAPE, the mean surface (the air's lower boundary {@link AtmosStatics#surfaceY}, which every height of
          * the column is measured from), {@code zLCL}, {@code zEL}, {@code Tday}, the fog flag, the low type, the
          * cell-mean rain fraction and freezing flag, and the column's drizzle share. The delivered precipitation, the wind
-         * and the pressure are the stepper's (T19), which also folds convective cells into the rates.
+         * and the pressure are the stepper's (T19), which publishes convective cores separately.
          */
         public void copyInto(AtmosDiagnostics out, AtmosStatics statics) {
             int n = Math.min(count, out.count);
@@ -1533,6 +1472,14 @@ public final class AtmosColumn {
         double duty = bandDuty(col.moisture);
         col.rainBand = rainBandFor(g, i, state.step, duty, bandDriftBlocks(state.step, span));
         col.condGain = condGainFor(col.rainBand, duty, col.moisture);
+        // Preserve commanded precipitation where dry climates used to release even with no band.
+        // Forcing the gate open in moist columns would dump their entire stored deck on command.
+        if (col.moisture < BAND_MOISTURE_FULL && !state.perturbations.isEmpty()) {
+            var topo = statics.topology();
+            double requested = Perturbations.rainBandAt(state, topo, topo.blockX(g.x(i)), topo.blockZ(g.z(i)),
+                    state.step * AtmosState.STEP_TICKS + span / 2);
+            col.rainBand = Math.max(col.rainBand, requested * (1 - moistureRamp(col.moisture)));
+        }
         col.releaseGate = releaseGateFor(col.rainBand, col.moisture);
         col.releaseTicks = releaseTicksFor(col.moisture);
         byte f = 0;

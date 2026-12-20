@@ -638,25 +638,23 @@ public final class AtmosphereStepper {
     }
 
     /**
-     * The delivered precipitation of the frame (2.9: what the player sees is what the ground receives): the rate in mm per
-     * tick, the rain fraction and the drizzle share of the delivered water where it rained (elsewhere the column's own
-     * phase stays), and each cell's core rate scaled to the delivered rate by {@code K} at its
-     * centre ({@link PrecipitationLedger#kAt}).
+     * Publish each source once, with K at its centre. The sampler interpolates column rain and adds the
+     * moving cores and vortices analytically. Feeding it the ledger's area means would spread a column
+     * twice (tent, then spline) and add the storm stamps again. Keep the ground phase where water landed.
      */
     private void fillPrecipitation(AtmosDiagnostics d, PrecipStep p, AtmosState s, PrecipitationLedger led, int span) {
         int n = d.count;
-        double[] del = p.deliveredMm(), liq = p.deliveredLiquidMm(), drz = p.drizzleMm();
+        double[] del = p.deliveredMm(), liq = p.deliveredLiquidMm();
         // A commanded sandstorm is dry: what the frame shows of the rain is scaled away inside it (Perturbations.dryAirWeights).
         double[] dry = Perturbations.dryAirWeights(s, topo);
         for (int i = 0; i < n; i++) {
-            double total = del[i] * (dry == null ? 1.0 : 1.0 - dry[i]);
-            d.precip[i] = (float) (total / span);
-            if (total > 0) {
+            double base = d.column.stratiformMm[i] + d.column.drizzleMm[i];
+            double keep = dry == null ? 1.0 : 1.0 - dry[i];
+            d.precip[i] = base > 0 ? (float) (base * ClimateController.k(s.lnK[i]) * keep / span) : 0f;
+            if (del[i] > 0) {
                 d.rainFrac[i] = (float) AtmosMath.clamp(liq[i] / del[i], 0, 1);
-                d.drizzleShare[i] = (float) AtmosMath.clamp(drz[i] / del[i], 0, 1);
-            } else {
-                d.drizzleShare[i] = 0f;
             }
+            d.drizzleShare[i] = base > 0 && keep > 0 ? (float) (d.column.drizzleMm[i] / base) : 0f;
         }
         if (dry != null) {
             // The haboob's air is dry all the way up: the low and mid cloud and the cloud water the frame publishes thin out with the
