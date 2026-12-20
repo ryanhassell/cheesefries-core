@@ -1823,11 +1823,19 @@ public final class PlanetModel {
                 for(int k=0;k<ValleyFloors.STATIONS;k++) {double[] q=FloorBoxIndex.axis(grid,rivers,valleyFloors.cell(sl),face,k/(ValleyFloors.STATIONS-1.));a[2*k]=q[0];a[2*k+1]=q[1];}
                 return a;
             });
+            // The index splits boxes at a wrapped edge, but each cached reach stays in
+            // its own continuous block frame. Project the nearest copy of the query.
+            double x=blockX,z=blockZ;
+            if(config.topology()==PlanetConfig.Topology.WRAPPED) {
+                double period=config.side();
+                x-=period*Math.rint((x-axis[0])/period);
+                z-=period*Math.rint((z-axis[1])/period);
+            }
             for(int s=0;s<ValleyFloors.STATIONS-1;s++) {
                 double ax=axis[2*s],az=axis[2*s+1],vx=axis[2*s+2]-ax,vz=axis[2*s+3]-az,vv=vx*vx+vz*vz;
                 if(vv<=0) continue;
-                double w=Math.max(0,Math.min(1,((blockX-ax)*vx+(blockZ-az)*vz)/vv));
-                double ox=blockX-(ax+vx*w),oz=blockZ-(az+vz*w),d=Math.hypot(ox,oz);
+                double w=Math.max(0,Math.min(1,((x-ax)*vx+(z-az)*vz)/vv));
+                double ox=x-(ax+vx*w),oz=z-(az+vz*w),d=Math.hypot(ox,oz);
                 int side=(-vz*ox+vx*oz)<0?ValleyFloors.RIGHT:ValleyFloors.LEFT;
                 double f=valleyFloors.f(slot,w<.5?s:s+1,side);
                 if(f<=0) continue;

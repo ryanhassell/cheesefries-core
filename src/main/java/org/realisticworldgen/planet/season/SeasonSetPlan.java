@@ -163,9 +163,17 @@ public final class SeasonSetPlan {
     /** `/season set day <1..32>`: day N of the year, counted from 1 at the turn of the northern spring (phase (N - 1) / 32). */
     public static Plan planSetDay(State state, int day, boolean confirm) {
         if (day < 1 || day > Year.DAYS) return new Invalid("day must be 1.." + Year.DAYS);
-        Plan p = planSetPhase(state, (day - 1) / (double) Year.DAYS, confirm);
-        return p instanceof Move m ? new Move(m.days(), m.needsConfirm(), m.confirmed(), m.clockDrainSeconds(), m.atmosphereSeconds(),
-                m.catchUpSeconds(), m.rateChanges(), "day " + day) : p;
+        Plan gate = gate(state);
+        if (gate != null) return gate;
+        // A jump keeps the time of day. Rounding to the closest start of day
+        // after midday would land one date early or skip 31 days for today.
+        double now = SeasonCalendar.wrap(state.localPhaseNow());
+        int days = Math.floorMod(day - SeasonHemisphere.dayOfPhase(now), Year.DAYS);
+        if (days == 0) {
+            Season season = Season.ofPhase(now);
+            return new AlreadyThere(season, Part.ofPhase(season, now));
+        }
+        return move(state, days, confirm, "day " + day);
     }
 
     /** `/season skip <days 1..32>`. */

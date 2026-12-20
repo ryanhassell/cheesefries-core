@@ -340,34 +340,36 @@ public final class FineErosion {
             Entry fresh=new Entry();
             entry=cache.putIfAbsent(key,fresh);
             if(entry==null) {
-                entry=fresh;
+                Tile tile;
                 try {
                     long start=System.nanoTime();
                     // The disk cache (FineTileStore, off unless -Drwg.tileCache names a directory): the same tile, read instead of computed.
                     // (not while a FloorPlaning test knob changes the terrain: the store's key is the code, not that static)
                     var disk=FloorPlaning.knobSet()?null:store;
-                    Tile tile=disk==null?null:disk.load(face,tx,tz);
-                    if(tile==null) {
+                    tile=disk==null?null:disk.load(face,tx,tz);
+                    boolean fromDisk=tile!=null;
+                    if(!fromDisk) {
                         tile=compute(face,tx,tz);
                         if(disk!=null) disk.save(face,tx,tz,tile);
-                    } else {
-                        fresh.bytes=bytes(tile);held.addAndGet(fresh.bytes);
-                        fresh.future.complete(tile);
-                        loaded.incrementAndGet();ever.add(key);
-                        entry.used=clock.incrementAndGet();
-                        evict();
-                        return tile;
                     }
                     fresh.bytes=bytes(tile);held.addAndGet(fresh.bytes);
+                    // Eviction can see the entry as soon as the future completes. A zero
+                    // stamp would make the newest tile the first victim under pressure.
+                    fresh.used=clock.incrementAndGet();
                     fresh.future.complete(tile);
-                    computeNanos.addAndGet(System.nanoTime()-start);long n=computed.incrementAndGet();
-                    OWN.get()[0]++;if(!ever.add(key)) recomputed.incrementAndGet();
-                    if(n%256==0) PlanetModel.diagnostics.accept(String.format(java.util.Locale.ROOT,"[planet] fine erosion: %d tiles (%d recomputed), mean %.1f ms (sampling %.1f, pins %.1f)",
-                            n,recomputed.get(),meanTileMillis(),meanSampleMillis(),meanPinMillis()));
+                    if(fromDisk) {
+                        loaded.incrementAndGet();ever.add(key);
+                    } else {
+                        computeNanos.addAndGet(System.nanoTime()-start);long n=computed.incrementAndGet();
+                        OWN.get()[0]++;if(!ever.add(key)) recomputed.incrementAndGet();
+                        if(n%256==0) PlanetModel.diagnostics.accept(String.format(java.util.Locale.ROOT,"[planet] fine erosion: %d tiles (%d recomputed), mean %.1f ms (sampling %.1f, pins %.1f)",
+                                n,recomputed.get(),meanTileMillis(),meanSampleMillis(),meanPinMillis()));
+                    }
                 } catch(RuntimeException|Error failure) {
                     fresh.future.completeExceptionally(failure);cache.remove(key,fresh);throw failure;
                 }
                 evict();
+                return tile;
             }
         }
         entry.used=clock.incrementAndGet();
@@ -436,18 +438,21 @@ public final class FineErosion {
             Block fresh=new Block();
             entry=blocks.putIfAbsent(key,fresh);
             if(entry==null) {
-                entry=fresh;
+                double[] values;
                 try {
                     double x0=bx*TILE-MARGIN+CELL*.5,z0=bz*TILE-MARGIN+CELL*.5;
-                    double[] values=new double[B*B];
+                    values=new double[B*B];
                     java.util.stream.IntStream.range(0,B).parallel().forEach(j->{
                         for(int i=0;i<B;i++) values[j*B+i]=model.uncarvedLocal(face,x0+i*CELL,z0+j*CELL);
                     });
+                    // As for tiles, publish the recency stamp before the completed block.
+                    fresh.used=clock.incrementAndGet();
                     fresh.future.complete(values);blocksComputed.incrementAndGet();
                 } catch(RuntimeException|Error failure) {
                     fresh.future.completeExceptionally(failure);blocks.remove(key,fresh);throw failure;
                 }
                 evictBlocks();
+                return values;
             }
         }
         entry.used=clock.incrementAndGet();
