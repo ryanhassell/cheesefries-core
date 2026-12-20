@@ -128,6 +128,37 @@ class CommandMotionTests {
     }
 
     @Test
+    void newerClearStopsOlderStormForcingLocallyWithoutTurningStormIntoARainBand() {
+        var topo = statics.topology();
+        double x = topo.blockX(8), z = topo.blockZ(8);
+        int centre = statics.grid().index(0, 8, 8);
+        var storm = Perturbations.command(Perturbation.Kind.STORM, 3, 0, x, z, 1, 12_000, true);
+        var clear = Perturbations.command(Perturbation.Kind.CLEAR, 1, 10, x, z, 1, 6000, true);
+        clear.radius = 1000;
+        state.perturbations.addAll(List.of(clear, storm));
+        state.step = 16;
+        apply(33, 100);
+        assertEquals(0, state.q[centre]);
+        assertEquals(0, state.ta[centre]);
+        assertTrue(state.q[centre + 2] > 0, "the old storm continues outside the clear");
+        assertEquals(0, Perturbations.rainBandAt(state, topo, x + 1024, z, 1650));
+
+        // Compare the same time and cell with the clear edge overhead and with a newer storm.
+        clear.x += 850;
+        state.step = 17;
+        apply(33, 100);
+        float partial = state.q[centre];
+        assertTrue(partial > 0);
+        state.q[centre] = 0;
+        clear.x = x;
+        storm.applyStep = 11;
+        state.step = 17;
+        apply(33, 100);
+        assertEquals(2 * partial, state.q[centre], 1e-7);
+        assertEquals(0, Perturbations.rainBandAt(state, topo, x, z, 1750));
+    }
+
+    @Test
     void clearDissipatesTheSurvivorWithoutReactivatingAMergedCell() {
         var survivor = AtmosCells.newCell(847, 1, 0, 0, 1200, 20, 0, 0);
         var merged = AtmosCells.newCell(847, 2, 100, 0, 1200, 20, 0, 0);

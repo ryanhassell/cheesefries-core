@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 /**
@@ -797,6 +798,10 @@ public final class LedgerSliceStore {
      * owning ledger's tick: the open slice can never start after the newest deposited step).
      */
     String decode(DataInput in, long latestOpenStart) {
+        return decode(in, latestOpenStart, () -> true);
+    }
+
+    String decode(DataInput in, long latestOpenStart, BooleanSupplier atBoundary) {
         try {
             if (in.readInt() != MAGIC) return reject("not a ledger slice store");
             if (in.readInt() != VERSION) return reject("unsupported ledger version");
@@ -896,6 +901,8 @@ public final class LedgerSliceStore {
             }
 
             // Commit only after every field has been read and checked.
+            if (!atBoundary.getAsBoolean()) return "bytes after the ledger section";
+            compactions = compactedSlices = compactionBlocked = 0;
             slices.clear();
             slices.addAll(read);
             retainedBytes = bytes;

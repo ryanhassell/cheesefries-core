@@ -22,7 +22,8 @@ import java.util.Set;
 /**
  * RT-1: reads the stations of every river stem of a finished {@link PlanetModel}, builds the {@link RiverTypeLaw.Inputs} of each
  * station from the model's own read-only accessors, classifies them (RT-0: the rules, then the run pass) and feeds the pure
- * {@link RiverTypeCensus}. READ ONLY: nothing here is called by generation, so no terrain can move.
+ * {@link RiverTypeCensus}. The full station walk also supplies {@link RiverTypes}. The braid plan uses the walk
+ * without heat fields to avoid reading columns during their own construction.
  *
  * <p>Width: the design (2.2) takes {@code W_k} from {@code width(from, t, 0)}, which is the stored HALF width of the channel (the
  * same number {@code FineErosion} calls "the half-width of a reach's own channel"; {@code RiverPlanform} hands the meander law
@@ -197,25 +198,30 @@ public final class RiverTypeStations {
                 double carb = Math.max(prov == Geology.Province.CARBONATE ? 1 : 0, model.geology.dolomitisation(c));
                 double acc = dr.accumulation(c);
                 double springUp = springStart[j] + tt * rp.reachLength(c);
-                var pt = rivers.point(c, tt);
-                double x = (pt.x() + .5) * cw, z = (pt.z() + .5) * cw;
-                bx[i] = x;
-                bz[i] = z;
+                // Fields and census picks use world blocks. Face-local distances start at a
+                // different origin and are only appropriate for uncarvedLocal below.
+                int face = grid.face(c);
+                boolean volcanic = model.volcanoes != null && model.volcanoes.reaches(c);
+                if (heatFields || volcanic || forCensus) {
+                    var pt = rivers.point(c, tt);
+                    double[] block = grid.block(face, pt.x(), pt.z());
+                    bx[i] = block[0];
+                    bz[i] = block[1];
+                }
+                double x = bx[i], z = bz[i];
                 double heat = 0;
                 // RT-23: the two inputs that were NEUTRAL until the rare valley forms. LAVA: the station stands in a Volcanoes lava lobe or lava field
                 // (the flow the channel cuts through, T26). TROUGH: a PROXY, because Glaciation stores no per-cell trough mask: the reach lies where the
                 // ice of the coldest climate the planet went through accumulated (Glaciation.accumulation at MAXIMUM_COOLING, the recipe R391 reads),
                 // and the floor is the VF floor table's width (F+ + F-, T25); both are pure functions of stored fields.
                 boolean lava = false;
-                if (model.volcanoes != null && model.volcanoes.reaches(c)) {
-                    double[] blk = grid.block(grid.face(c), pt.x(), pt.z());
-                    var place = model.volcanoes.place(blk[0], blk[1]);
+                if (volcanic) {
+                    var place = model.volcanoes.place(x, z);
                     lava = place != null && (place.part() == Volcanoes.Part.LOBE || place.part() == Volcanoes.Part.FIELD);
                 }
                 boolean trough = Glaciation.accumulation(temperature, moisture, Glaciation.MAXIMUM_COOLING) >= TROUGH_ACCUMULATION;
                 double floorWidth = floors != null && floors.slotOf(c) >= 0 ? rho * Wi : Double.NaN;
                 boolean basin = false;
-                int face = grid.face(c);
                 for (var f : sulfur) {
                     if (f.face() != face) continue;
                     double d = Math.hypot(x - f.x(), z - f.z());
@@ -227,9 +233,8 @@ public final class RiverTypeStations {
                 }
                 double peat = 0;
                 if (!peatBogs.isEmpty()) {
-                    double[] at = grid.block(face, pt.x(), pt.z());
                     for (var b : peatBogs) {
-                        if (b.face() == face && Math.hypot(at[0] - b.x(), at[1] - b.z()) <= b.radius()) { peat = 1; break; }
+                        if (b.face() == face && Math.hypot(x - b.x(), z - b.z()) <= b.radius()) { peat = 1; break; }
                     }
                 }
                 int falls1 = 0, lakes3 = 0;
@@ -344,7 +349,8 @@ public final class RiverTypeStations {
         List<String> coverage = new ArrayList<>();
         coverage.add("REAL: S (window max(3 stations, 10 W) along the stem across joins, from grade()), acc/discharge, W, D, Phi (RT-3, per reach), coarse, hard, carb (CARBONATE province or dolomitisation), relief, rho (2 FineErosion.belt / W), moisture, temperature, arid, springUp (" + springHeads + " spring heads), heat (SulfurFlats field containing the station), geyser basin (GeyserBasins within 96 blocks), falls1km/lakes3km/glacialFallBetween/hangingFall (from the stem), canyon, slot, terrace, mouth/delta, braid, anast, label (PatternClassifier), u/u2 (reach hashes), frozen (Freezing.freezesMovingWater), swallet (the karst swallets the authority committed, RT-11a: KarstSwallets).");
         coverage.add("RT-23: lava = the station stands in a Volcanoes LOBE or FIELD place; trough = Glaciation.accumulation at MAXIMUM_COOLING >= 2 x ICE_BAR (PROXY: no trough mask is stored); floorWidth = rho x W from the floor tables.");
-        coverage.add("NEUTRAL (the producer has not landed or has no accessor): glacier (outwash snout) = false, hasTread = false (VF-5), resurgenceUp = false, peat = 0, beaver = false (modifier only). BRAIDED's glacier and arid-fan arms therefore only fire on braid_s here.");
+        coverage.add("NEUTRAL inputs include glacier (outwash snout) = false, hasTread = false (VF-5), resurgenceUp = false and beaver = false (modifier only).");
+        coverage.add(PEAT_INPUT ? "Peat uses the radius of each mapped bog on the same face." : "Peat input is disabled.");
         coverage.add("OLD column: the revision 2 per-reach classifier is not in the code; OLD is an approximation = the same rules at the reach's mid station with the scale-free terms read at W = 20 (RiverTypeLaw.terms(in, 20)), no run pass.");
         coverage.add("Waterfall positions use Waterfall.parameter(); lake counts use LakeGraph.lake(cell) on the stem's reaches.");
         coverage.add("Heat and geyser fields are matched on the same cube face only (BOUNDED presets have one face).");
