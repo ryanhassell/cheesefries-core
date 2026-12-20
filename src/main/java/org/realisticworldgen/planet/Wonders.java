@@ -73,8 +73,16 @@ public final class Wonders {
         // or a kilometre. In metres it would be vacuous on SMALL and unsatisfiable on VERY_LARGE.
         double separation=Math.max(20,n*.14);
         var placed=new ArrayList<Wonder>();
-        for(Kind kind:KINDS) {
-            Wonder best=null;double bestScore=0;
+        // Keep every original winner. On a small bounded plane, retry only missing bowls against
+        // the occupied footprints, including the sites of kinds later in declaration order.
+        boolean retry=grid.config.topology()==PlanetConfig.Topology.BOUNDED
+                &&grid.config.side()<=PlanetConfig.Size.SMALL.side;
+        for(int pass=0;pass<(retry?2:1);pass++) for(Kind kind:KINDS) {
+            if(pass==1) {
+                if(kind!=Kind.RING_BASIN&&kind!=Kind.AMPHITHEATER) continue;
+                if(placed.stream().anyMatch(w->w.kind()==kind)) continue;
+            }
+            Wonder best=null,reserve=null;double bestScore=0,reserveScore=0;
             // Walked in index order with a deterministic score per cell, so the chosen site depends only on
             // the seed and the fields — never on iteration order or on what was accepted before it.
             for(int i=0;i<count;i++) {
@@ -87,12 +95,25 @@ public final class Wonders {
                 // site that is already winning, so the cheap score gates it.
                 if(score<=bestScore) continue;
                 Wonder candidate=shape(kind,seed,grid,i,height,sea,cellWidth,n);
-                if(candidate==null||!fits(candidate,grid,height,sea)||!clear(candidate,placed,grid,separation))
-                    continue;
+                if(candidate==null||!fits(candidate,grid,height,sea)) continue;
+                if(pass==0) {
+                    if(!clear(candidate,placed,grid,separation)) continue;
+                } else {
+                    // Prefer the original gap between actual footprints. Only use a closer site
+                    // when none has that room, and leave at least one bowl radius untouched.
+                    double gap=bowlGap(candidate,placed,grid,separation);
+                    if(gap<candidate.halfWidth()) continue;
+                    if(gap<separation) {
+                        if(score>reserveScore) {reserve=candidate;reserveScore=score;}
+                        continue;
+                    }
+                }
                 best=candidate;bestScore=score;
             }
             if(best!=null) placed.add(best);
+            else if(reserve!=null) placed.add(reserve);
         }
+        if(retry) placed.sort(java.util.Comparator.comparing(Wonder::kind));
         // Stamped only once every site is chosen, so each wonder is sited against the ORIGINAL terrain and
         // never against ground an earlier wonder already moved. Craters take the same care for the same
         // reason; here it matters more, because these edits are hundreds of metres rather than tens.
@@ -232,6 +253,30 @@ public final class Wonders {
             if(gap<separation+w.reach()+other.reach()) return false;
         }
         return true;
+    }
+
+    /** The square walked by stamp is deliberately generous. The radial profiles end by 1.28 radii,
+     *  and the two long forms fit inside their oriented length and 2.5 half-widths to either side.
+     *  Return the smallest gap between those bounds, or a negative value for insufficient centre
+     *  separation or a bounded edge that would clamp several stamp offsets to one cell. */
+    private static double bowlGap(Wonder w,List<Wonder> placed,PlanetGrid grid,double separation) {
+        int x=grid.x(w.cell()),z=grid.z(w.cell());
+        double radius=1.3*w.halfWidth(),gap=Double.POSITIVE_INFINITY;
+        if(Math.min(Math.min(x,z),grid.n-1-Math.max(x,z))<radius) return -1;
+        for(var other:placed) {
+            double dx=x-grid.x(other.cell()),dz=z-grid.z(other.cell());
+            double distance=Math.hypot(dx,dz);
+            if(distance<separation) return -1;
+            double toEdge;
+            if(other.kind()==Kind.RIFT_VALLEY||other.kind()==Kind.FJORD) {
+                double cos=Math.cos(other.bearing()),sin=Math.sin(other.bearing());
+                double along=Math.abs(dx*cos+dz*sin)-other.halfLength();
+                double across=Math.abs(dz*cos-dx*sin)-2.5*other.halfWidth();
+                toEdge=Math.hypot(Math.max(0,along),Math.max(0,across));
+            } else toEdge=distance-1.3*other.halfWidth();
+            gap=Math.min(gap,toEdge-radius);
+        }
+        return gap;
     }
 
     static double fit(Kind kind,PlanetGrid grid,int i,float[] height,float[] temperature,
