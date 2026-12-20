@@ -2,7 +2,9 @@ package org.realisticworldgen.planet.atmosphere;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
@@ -276,6 +278,50 @@ class AtmosCodecTests {
         PrecipitationLedger untouched = ledger(s.st, 6);
         assertNotNull(r.parts().restoreLedger(target), "a short ledger section is refused");
         assertTrue(target.sameRecord(untouched), "a refused ledger changes nothing");
+    }
+
+    @Test
+    void trailingLedgerBytesCannotReplaceTheCurrentRainHistory() throws Exception {
+        Sample s = new Sample();
+        byte[] body = AtmosCodec.bodyOf(s.bytes);
+        var padded = AtmosCodec.decode(framed(Arrays.copyOf(body, body.length + 1)), SOURCE);
+        assertTrue(padded.ok());
+        var target = ledger(s.st, 6);
+        target.register("local", 0);
+        target.declareGap(0, 1200, "local gap");
+        var untouched = ledger(s.st, 6);
+        untouched.register("local", 0);
+        assertEquals("bytes after the ledger section", padded.parts().restoreLedger(target));
+        assertTrue(target.sameRecord(untouched));
+        assertEquals(1200, target.view(1, Long.MIN_VALUE).gapTicks(0, 1200));
+    }
+
+    @Test
+    void unframedLedgerStillLeavesFollowingRecordsForTheCaller() throws Exception {
+        Sample s = new Sample();
+        byte[] section = AtmosCodec.decode(s.bytes, SOURCE).parts().ledgerSection();
+        byte[] stream = Arrays.copyOf(section, section.length + 1);
+        stream[section.length] = 42;
+        var in = new DataInputStream(new ByteArrayInputStream(stream));
+        var target = ledger(s.st, 6);
+        assertNull(target.decode(in));
+        assertTrue(s.led.sameRecord(target));
+        assertEquals(42, in.readUnsignedByte());
+    }
+
+    @Test
+    void restoringIntoAReusedLedgerDropsGapsFromTheReplacedRun() {
+        Sample s = new Sample();
+        var target = ledger(s.st, 6);
+        target.declareGap(0, 1200, "old run");
+        var before = target.view(1, Long.MIN_VALUE);
+        var parts = AtmosCodec.decode(s.bytes, SOURCE).parts();
+        assertNull(parts.restoreLedger(target));
+        assertTrue(s.led.sameRecord(target));
+        var after = target.view(2, Long.MIN_VALUE);
+        assertEquals(1200, before.gapTicks(0, 1200));
+        assertEquals(0, after.gapTicks(0, 1200));
+        assertEquals(s.led.view(2, Long.MIN_VALUE).counters(), after.counters());
     }
 
     @Test

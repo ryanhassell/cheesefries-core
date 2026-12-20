@@ -94,17 +94,14 @@ public final class AtmosCodec {
                         long sourceId, byte[] ledgerSection) {
 
         /**
-         * Restores the ledger into {@code target}. Returns {@code null} on success, or the reason. On a failure inside the
-         * ledger's own decode the target is unchanged; the trailing-bytes check runs after the restore, so a payload with
-         * extra bytes after the ledger is reported with the target already restored. Never throws.
+         * Restores the ledger into {@code target}. Returns {@code null} on success, or the reason. The entire section
+         * must be consumed before replacing the target's rain history. Never throws.
          */
         public String restoreLedger(PrecipitationLedger target) {
             if (target == null) return "no ledger to restore into";
             if (ledgerSection == null) return "the payload has no ledger section";
             ByteArrayInputStream src = new ByteArrayInputStream(ledgerSection);
-            String reason = target.decode(new DataInputStream(src));
-            if (reason != null) return reason;
-            return src.available() == 0 ? null : "bytes after the ledger section";
+            return target.decode(new DataInputStream(src), () -> src.available() == 0);
         }
     }
 

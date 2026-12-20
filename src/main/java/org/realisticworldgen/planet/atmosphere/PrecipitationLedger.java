@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
 
 /**
  * The precipitation ledger: the one rain authority of the atmosphere (ATMOSPHERE-DESIGN 2.9, 2.10, 5.1, task T16).
@@ -1110,6 +1111,11 @@ public final class PrecipitationLedger {
      * reason, with the ledger unchanged (never throws).
      */
     public String decode(DataInput in) {
+        return decode(in, () -> true);
+    }
+
+    /** A framed save also checks its boundary before the store commits the last part of the record. */
+    String decode(DataInput in, BooleanSupplier atBoundary) {
         try {
             if (in.readInt() != MAGIC) return "not a precipitation ledger";
             if (in.readInt() != VERSION) return "unsupported precipitation ledger version";
@@ -1153,7 +1159,7 @@ public final class PrecipitationLedger {
             long[] c = new long[nc];
             for (int i = 0; i < nc; i++) c[i] = in.readLong();
             // The store refuses an open slice that starts after the ledger tick, before it changes anything.
-            String reason = store.decode(in, tick);
+            String reason = store.decode(in, tick, atBoundary);
             if (reason != null) return reason;
             ledgerTick = tick;
             coarseOpen = coarse;
@@ -1164,6 +1170,9 @@ public final class PrecipitationLedger {
             watched.putAll(ws);
             viewSteps.clear();
             viewNextSeq = 0;
+            // Gaps belong to the replaced run and are not part of the persisted record.
+            gaps.clear();
+            gapsDeclared = gapTicks = droppedGaps = 0;
             steps = c[0];
             discontinuities = c[1];
             rejectedStamps = c[2];
