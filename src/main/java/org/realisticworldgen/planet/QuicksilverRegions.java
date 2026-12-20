@@ -276,8 +276,10 @@ public final class QuicksilverRegions {
         var out=new ArrayList<Region>(ids.length);for(int id:ids)out.add(regions.get(id));
         return out;
     }
+    // A worker can outlive the save. Key its memo by identity without retaining this index, whose Ground captures the planet.
+    private final Object memoKey=new Object();
     /** The horizontal memberships of the regions near one column, kept per thread: a biome query asks for every y of a column in turn. */
-    private static final class Memo {QuicksilverRegions owner;int bx=Integer.MIN_VALUE,bz;int n;final double[] h=new double[8];}
+    private static final class Memo {Object owner;int bx,bz;final double[] h=new double[8];}
     private static final ThreadLocal<Memo> MEMO=ThreadLocal.withInitial(Memo::new);
     /** Membership in [0,1]: the strongest region's ragged outline times the depth band under the ground. */
     public double membership(int bx,int y,int bz) {
@@ -286,11 +288,9 @@ public final class QuicksilverRegions {
         if(near.isEmpty())return 0;
         var memo=MEMO.get();
         boolean cached=near.size()<=memo.h.length;
-        if(!cached||memo.owner!=this||memo.bx!=bx||memo.bz!=bz) {
-            if(cached){
-                for(int i=0;i<near.size();i++)memo.h[i]=near.get(i).horizontal(bx+.5,bz+.5);
-                memo.owner=this;memo.bx=bx;memo.bz=bz;memo.n=near.size();
-            }
+        if(cached&&(memo.owner!=memoKey||memo.bx!=bx||memo.bz!=bz)) {
+            for(int i=0;i<near.size();i++)memo.h[i]=near.get(i).horizontal(bx+.5,bz+.5);
+            memo.owner=memoKey;memo.bx=bx;memo.bz=bz;
         }
         // The ground is read at the quart's corner column, the one the biome source has already sampled, so a quart is one band
         // (as in vanilla, where a biome is chosen per 4x4x4) and a biome query costs no extra terrain column.

@@ -1,5 +1,6 @@
 package org.realisticworldgen.planet;
 
+import java.lang.ref.WeakReference;
 import java.util.*;
 
 /** VOLCANO ARCS AND MAGMA CHAMBERS (design VC.3.2, card VC-3): the MODEL of the magma chamber under every edifice that has a
@@ -111,13 +112,21 @@ public final class MagmaChambers {
 
     /** Chunks of codes held across ALL bodies: one shared LRU, so memory stays flat as the player travels. */
     static final int CODES_CACHE_CHUNKS = 192;
-    private record CodesKey(Body body, long chunk) {
-        @Override public boolean equals(Object o) {return o instanceof CodesKey k && k.body == body && k.chunk == chunk;}
-        @Override public int hashCode() {return System.identityHashCode(body) * 31 + Long.hashCode(chunk);}
-    }
-    private static final Map<CodesKey, Codes> CODES_CACHE = new LinkedHashMap<>(256, .75f, true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<CodesKey, Codes> e) {return size() > CODES_CACHE_CHUNKS;}
+    // One stable reference per body gives the key identity even after collection. The global LRU
+    // must not keep a previous save's plan arrays or chunk buffers alive on an idle worker.
+    private record CodesKey(WeakReference<Body> owner, long chunk) {}
+    private static final Map<CodesKey, WeakReference<Codes>> CODES_CACHE = new LinkedHashMap<>(256, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<CodesKey, WeakReference<Codes>> e) {
+            if(size() <= CODES_CACHE_CHUNKS) return false;
+            var owner = e.getKey().owner().get();
+            if(owner != null) owner.cachedCodes.remove(e.getValue().get());
+            return true;
+        }
     };
+    private static Codes cached(CodesKey key) {
+        var ref = CODES_CACHE.get(key);
+        return ref == null ? null : ref.get();
+    }
     /** Entries now held by the shared cache (tests). */
     static int cachedChunks() {synchronized(CODES_CACHE) {return CODES_CACHE.size();}}
 
@@ -187,20 +196,24 @@ public final class MagmaChambers {
             if(conduit != null && boxHits(minX, minZ, conduit.minX, conduit.maxX, conduit.minZ, conduit.maxZ, PAD)) return true;
             return dike != null && boxHits(minX, minZ, dike.minX, dike.maxX, dike.minZ, dike.maxZ, PAD);
         }
+        // Hold hot chunks strongly for the life of this plan, until global eviction. Guarded by CODES_CACHE.
+        private final WeakReference<Body> cacheOwner = new WeakReference<>(this);
+        private final Set<Codes> cachedCodes = new HashSet<>();
         /** The code at a block (computes and caches its chunk's codes). */
         public Code code(int x, int y, int z) {return codes(Math.floorDiv(x, 16) * 16, Math.floorDiv(z, 16) * 16).at(x, y, z);}
         public Codes codes(int minX, int minZ) {
-            var key = new CodesKey(this, CaveRegistry.chunk(Math.floorDiv(minX, 16), Math.floorDiv(minZ, 16)));
+            var key = new CodesKey(cacheOwner, CaveRegistry.chunk(Math.floorDiv(minX, 16), Math.floorDiv(minZ, 16)));
             synchronized(CODES_CACHE) {
-                var c = CODES_CACHE.get(key);
+                var c = cached(key);
                 if(c != null) return c;
             }
             // Pure in (body, chunk): computed outside the lock, so a slow chunk never stalls the others; a racing duplicate is identical.
             var made = MagmaChambers.compute(this, minX, minZ);
             synchronized(CODES_CACHE) {
-                var c = CODES_CACHE.get(key);
+                var c = cached(key);
                 if(c != null) return c;
-                CODES_CACHE.put(key, made);
+                cachedCodes.add(made);
+                CODES_CACHE.put(key, new WeakReference<>(made));
                 return made;
             }
         }
