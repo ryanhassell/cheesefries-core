@@ -163,6 +163,11 @@ public final class WindowCodec {
     }
 
     public static Window decode(byte[] data) {
+        return decode(data, AtmosMotion.scale());
+    }
+
+    /** Decode the original packet bytes with the generating frame's scale when the transport supplies it. */
+    public static Window decode(byte[] data, double motionScale) {
         if (data == null || data.length < HEADER_BYTES + NEAR_BYTES) throw new IllegalArgumentException("short window packet");
         ByteBuffer b = ByteBuffer.wrap(data);
         int version = b.get() & 0xFF, flags = b.get() & 0xFF, health = b.get() & 0xFF, topo = b.get() & 0xFF;
@@ -228,7 +233,7 @@ public final class WindowCodec {
         Arrays.sort(vortices, Comparator.comparingInt(VortexRec::idLow).thenComparingInt(VortexRec::kind));
         WeatherFrame frame = new WeatherFrame(step, step * AtmosState.STEP_TICKS, sourceId, ox, oz, NEAR_SIZE, NEAR_SIZE,
                 gx, gz, cellWidth, PlanetConfig.Topology.values()[topo], health, season, sun, grid, cells, systems,
-                vortices, 0);
+                vortices, 0, motionScale);
         return new Window(frame, farWindow, new Clock(game, target, clockRate));
     }
 

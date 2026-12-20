@@ -53,6 +53,9 @@ public final class WeatherFrame {
     // The translation rate used for the step ending here. Retain it with this frame so a later speed
     // command cannot move a held cloud deck or rescale the real wind inferred from a storm's velocity.
     final double motionScale;
+
+    /** Translation scale used when this frame was computed, even if the server rule has since changed. */
+    public double motionScale() { return motionScale; }
     final PlanetConfig.Topology topology;
     final int health;
     final float seasonPhase, sunFrac;
