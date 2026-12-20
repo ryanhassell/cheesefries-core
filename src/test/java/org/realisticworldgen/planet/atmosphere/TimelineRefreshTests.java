@@ -84,6 +84,30 @@ class TimelineRefreshTests {
     }
 
     @Test
+    void firstPausedPointsHaveTheSameResultRegardlessOfWhenTheWindowArrives() {
+        var w = packet(1, 100, 100, 1, false);
+        var first = point(1, 99, 1200, 1);
+        var last = point(1, 100, 0, .25f);
+        var control = new AtmosphereTimeline();
+        control.offerWindow(100, w);
+        control.offerPoint(100, last);
+        control.advance(100, PROBE, PROBE);
+        float wind = control.sampleAt(0, 65, 0, 63, 0, null).windX;
+        assertTrue(wind > 0 && wind < 3);
+        for (int windowAt = 0; windowAt <= 2; windowAt++) {
+            var t = new AtmosphereTimeline();
+            if (windowAt == 0) t.offerWindow(100, w);
+            t.offerPoint(100, first);
+            if (windowAt == 1) t.offerWindow(100, w);
+            t.offerPoint(100, last);
+            if (windowAt == 2) t.offerWindow(100, w);
+            var now = t.advance(100, PROBE, PROBE);
+            assertEquals(1, now.staleFactor());
+            assertEquals(wind, t.sampleAt(0, 65, 0, 63, 0, null).windX);
+        }
+    }
+
+    @Test
     void aPausedBurstBlendsOnceToTheNewestSurface() {
         var burst = new AtmosphereTimeline();
         var once = new AtmosphereTimeline();

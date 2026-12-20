@@ -386,6 +386,9 @@ public final class AtmosphereTimeline {
         correcting(() -> {
             // A paused tick can receive a backlog. Only its final target can have
             // positive weight. Keep at most one blend per tick of the fade window.
+            // The very first surface has no blend. Before the first tick it is
+            // provisional too, even if the window arrived between two points.
+            if (!clockInit && pointGame == gameTime && surface instanceof FadeSurface) surface = null;
             while (surface instanceof BlendSurface b && b.start >= gameTime) surface = b.from;
             if (surface instanceof BlendSurface b) surface = b.settled(gameTime);
             surface = surface == null ? next : new BlendSurface(surface, next, gameTime, waterNeutral);
