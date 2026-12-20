@@ -104,6 +104,94 @@ class TimelineTransitionTests {
     }
 
     @Test
+    void aPreSleepWindowCannotRollBackTheNewClock() {
+        var t = storm();
+        var clear = new SamplerTestFrames.Grid(32, 512);
+        for (int step = 100; step <= 101; step++) t.offerWindow(251, packet(251, 10_050, clear.frame(step, 847)));
+        var resumed = t.advance(251, PROBE, PROBE);
+        assertFalse(resumed.holding());
+        t.offerWindow(252, packet(250, 250, clear.frame(2, 847)));
+        var next = t.advance(252, PROBE, PROBE);
+        assertEquals(10_051, next.weatherTick());
+        assertFalse(next.holding());
+        assertEquals(resumed.generation(), next.generation());
+        assertEquals(100, next.frameA().step);
+    }
+
+    @Test
+    void olderResendCannotReplaceANewerWindowForTheSameStep() {
+        var t = storm();
+        var clear = new SamplerTestFrames.Grid(32, 512);
+        var recent = packet(250, 250, clear.frame(2, 847));
+        t.offerWindow(250, recent);
+        t.offerWindow(251, packet(230, 230, clear.all(PRECIP, .01).frame(2, 847)));
+        assertSame(recent.near(), t.advance(251, PROBE, PROBE).frameA());
+        var another = packet(250, 250, clear.frame(2, 847));
+        t.offerWindow(252, another);
+        assertSame(another.near(), t.advance(252, PROBE, PROBE).frameA());
+    }
+
+    private static WindowCodec.Point point(long game, int staleTicks) {
+        return WindowCodec.decodePoint(WindowCodec.encodePoint(new WindowCodec.Point(847, 0, staleTicks,
+                new WindowCodec.Clock(game, game, 1), false, 1, 0, 0, 1, false, 0, 0, 0, 0, 0)));
+    }
+
+    @Test
+    void delayedPointCannotUndoFreshWeatherOrSurviveForget() {
+        var t = storm();
+        t.offerPoint(250, point(250, 0));
+        t.offerPoint(251, point(230, 1200));
+        assertEquals(1, t.advance(251, PROBE, PROBE).staleFactor());
+        t.forget();
+        t.offerWindow(0, packet(0, 0, new SamplerTestFrames.Grid(32, 512).frame(0, 847)));
+        t.offerPoint(1, point(1, 1200));
+        assertEquals(0, t.advance(1, PROBE, PROBE).staleFactor());
+    }
+
+    @Test
+    void aPointBeforeTheFirstFrameCannotPinTheClockOfAnotherSource() {
+        var t = new AtmosphereTimeline();
+        t.offerPoint(0, point(20_000, 1200));
+        t.offerWindow(1, packet(1, 50, new SamplerTestFrames.Grid(32, 512).frame(0, 123)));
+        var now = t.advance(1, PROBE, PROBE);
+        assertEquals(50, now.weatherTick());
+        assertEquals(1, now.staleFactor());
+        assertFalse(now.holding());
+    }
+
+    @Test
+    void aLaterClockStillAllowsADelayedJumpBracket() {
+        var t = storm();
+        t.offerClock(new WindowCodec.Clock(251, 10_050, 1));
+        assertTrue(t.advance(251, PROBE, PROBE).holding());
+        t.offerClock(new WindowCodec.Clock(350, 10_149, 1));
+        t.offerWindow(400, packet(251, 10_050, new SamplerTestFrames.Grid(32, 512).frame(100, 847)));
+        var now = t.advance(400, PROBE, PROBE);
+        assertFalse(now.holding());
+        assertEquals(10_199, now.weatherTick());
+        assertEquals(199, now.extrapolateTicks());
+    }
+
+    @Test
+    void pointAndClockHaveSeparateOrderingAndANewSourceCanStartEarlier() {
+        var t = storm();
+        t.offerPoint(250, point(245, 1200));
+        t.offerClock(new WindowCodec.Clock(251, 10_050, 1));
+        // Last pre-sleep point carries fresh surface data, but its clock is out of date.
+        t.offerPoint(252, point(250, 0));
+        var held = t.advance(252, PROBE, PROBE);
+        assertEquals(1, held.staleFactor());
+        assertEquals(10_051, held.weatherTick());
+        assertTrue(held.holding());
+        var other = new SamplerTestFrames.Grid(32, 512).frame(0, 123);
+        t.offerWindow(1, packet(1, 50, other));
+        var reset = t.advance(1, PROBE, PROBE);
+        assertEquals(123, reset.sourceId());
+        assertEquals(50, reset.weatherTick());
+        assertFalse(reset.holding());
+    }
+
+    @Test
     void forgettingEvenDuringAHoldDropsStormsCorrectionsAndTheClock() {
         var t = storm();
         t.offerClock(new WindowCodec.Clock(251, 10_050, 1));

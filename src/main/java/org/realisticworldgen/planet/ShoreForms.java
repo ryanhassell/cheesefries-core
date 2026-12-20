@@ -2,6 +2,7 @@ package org.realisticworldgen.planet;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 
 /** The coastal landforms a coarse cell is too big to hold: barrier islands and the lagoons behind them, spits,
@@ -27,9 +28,7 @@ public final class ShoreForms {
      *  ring radius of an atoll. */
     public record Form(Kind kind,int cell,double ax,double az,double bx,double bz,double nx,double nz,
                        double width,double crest,double reach,long key) {}
-    /** The deepest coarse shoreface a barrier is built on. The coarse nearshore profile is steep — on LARGE a
-     *  single 341 m cell often spans the first ten metres of depth — so this is set against the measured
-     *  field, not against the few metres of a real barrier's shoreface. */
+    /** Maximum water depth for sand bars, after the shelf profile has shaped the sea floor. */
     private static final double BARRIER_FLOOR=14;
     private static final double LAGOON_DEPTH=1.8,ATOLL_LAGOON=6.5,ATOLL_PEDESTAL=9,REEF_FLAT=1.1,SKERRY_CELL=110;
     private static final Cover[] COVERS=Cover.values();
@@ -100,15 +99,21 @@ public final class ShoreForms {
     private double surface(int face,double gx,double gz) {
         return grid.interpolateCubic(height,face,2*(gx+.5)/grid.n-1,2*(gz+.5)/grid.n-1);
     }
-    /** Metres along the normal from a cell centre to where the coarse surface first reaches sea level. */
-    private double shoreline(int cell,double[] normal) {
+    // The coarse slope can be tens of metres deeper than the shelf a bar actually rests on.
+    private double bed(int face,double gx,double gz) {
+        return floor.bed(face,2*(gx+.5)/grid.n-1,2*(gz+.5)/grid.n-1);
+    }
+    /** Metres along the normal from a cell centre to the first crossing of sea level. */
+    private double shoreline(int cell,double[] normal,boolean sand) {
         int face=grid.face(cell),sea=grid.config.seaLevel();double cellWidth=grid.config.cellWidth();
-        for(double s=0;s<=2.5*cellWidth;s+=Math.min(20,cellWidth/8))
-            if(surface(face,grid.x(cell)+normal[0]*s/cellWidth,grid.z(cell)+normal[1]*s/cellWidth)<=sea) return s;
+        for(double s=0;s<=2.5*cellWidth;s+=Math.min(20,cellWidth/8)) {
+            double x=grid.x(cell)+normal[0]*s/cellWidth,z=grid.z(cell)+normal[1]*s/cellWidth;
+            if((sand?bed(face,x,z):surface(face,x,z))<=sea) return s;
+        }
         return Double.NaN;
     }
     private boolean barrier(int cell,double[] n,long key) {
-        double cellWidth=grid.config.cellWidth(),shore=shoreline(cell,n);
+        double cellWidth=grid.config.cellWidth(),shore=shoreline(cell,n,true);
         if(Double.isNaN(shore)) return false;
         int face=grid.face(cell),sea=grid.config.seaLevel();
         double width=Noise.lerp(70,150,Noise.unit(key^2)),wanted=Noise.lerp(2600,11000,Noise.unit(key^3));
@@ -118,7 +123,7 @@ public final class ShoreForms {
         // floor by then is too steep for waves to pile sand up; one still shallower at 1.4 km is a tidal flat.
         double offset=-1;
         for(double s=200;s<=1400;s+=25) {
-            double depth=sea-surface(face,grid.x(cell)+n[0]*(shore+s)/cellWidth,grid.z(cell)+n[1]*(shore+s)/cellWidth);
+            double depth=sea-bed(face,grid.x(cell)+n[0]*(shore+s)/cellWidth,grid.z(cell)+n[1]*(shore+s)/cellWidth);
             if(depth>BARRIER_FLOOR) break;
             if(depth>=1.5) {offset=s;break;}
         }
@@ -133,9 +138,9 @@ public final class ShoreForms {
         for(int side=0;side<2;side++) {
             double sign=side==0?-1:1;
             for(double along=step;along<=wanted*.5;along+=step) {
-                double px=cx+sign*tx*along/cellWidth,pz=cz+sign*tz*along/cellWidth,depth=sea-surface(face,px,pz);
+                double px=cx+sign*tx*along/cellWidth,pz=cz+sign*tz*along/cellWidth,depth=sea-bed(face,px,pz);
                 if(depth<.8||depth>BARRIER_FLOOR) break;
-                if(surface(face,px-n[0]*offset*.5/cellWidth,pz-n[1]*offset*.5/cellWidth)>=sea-.2) break;
+                if(bed(face,px-n[0]*offset*.5/cellWidth,pz-n[1]*offset*.5/cellWidth)>=sea-.2) break;
                 reach[side]=along;
             }
         }
@@ -145,7 +150,7 @@ public final class ShoreForms {
                 cx+tx*reach[1]/cellWidth,cz+tz*reach[1]/cellWidth,n[0],n[1],width,crest,offset,key));
     }
     private boolean spit(int cell,double[] n,double drift,long key) {
-        double cellWidth=grid.config.cellWidth(),shore=shoreline(cell,n);
+        double cellWidth=grid.config.cellWidth(),shore=shoreline(cell,n,true);
         if(Double.isNaN(shore)) return false;
         int face=grid.face(cell),sea=grid.config.seaLevel();
         // A spit grows where the drift leaves the coast behind: past a point, or across the mouth of a bay the
@@ -160,7 +165,7 @@ public final class ShoreForms {
         double step=Math.min(80,cellWidth/4),length=0;int wet=0,checked=0;
         tally("s drift");
         for(double along=step;along<=wanted;along+=step) {
-            double depth=sea-surface(face,sx+dx*along/cellWidth,sz+dz*along/cellWidth);
+            double depth=sea-bed(face,sx+dx*along/cellWidth,sz+dz*along/cellWidth);
             if(depth>BARRIER_FLOOR) break;
             checked++;if(depth>=.5) wet++;length=along;
         }
@@ -170,7 +175,7 @@ public final class ShoreForms {
         return add(new Form(Kind.SPIT,cell,sx,sz,ex,ez,n[0],n[1],width,crest,0,key));
     }
     private void skerries(int cell,double[] n,long key) {
-        double cellWidth=grid.config.cellWidth(),shore=shoreline(cell,n);
+        double cellWidth=grid.config.cellWidth(),shore=shoreline(cell,n,false);
         if(Double.isNaN(shore)) return;
         double radius=Noise.lerp(380,1100,Noise.unit(key^12)),offset=shore+radius*.55;
         double cx=grid.x(cell)+n[0]*offset/cellWidth,cz=grid.z(cell)+n[1]*offset/cellWidth;
@@ -368,6 +373,24 @@ public final class ShoreForms {
         result=Math.max(result,Noise.lerp(h,sea-REEF_FLAT,rim));
         double islets=Noise.smooth(Noise.clamp((Noise.value(form.key(),c*2.2,s*2.2,0)+.05)/.3,0,1));
         return Math.max(result,Noise.lerp(h,sea+form.crest(),rim*islets));
+    }
+    /** Cells crossed by a barrier's dry crest for the coast-facing test. The middle half is
+     *  always clear of both end tapers. Walk at most half a cell per step so a narrow island
+     *  between cell centres is still seen. Cover remains the material at the centre itself. */
+    BitSet barrierCrests() {
+        var crests=new BitSet();
+        for(var form:forms) {
+            if(form.kind()!=Kind.BARRIER_ISLAND) continue;
+            int face=grid.face(form.cell());
+            int steps=Math.max(1,(int)Math.ceil(Math.hypot(form.bx()-form.ax(),form.bz()-form.az())));
+            for(int i=0;i<=steps;i++) {
+                double t=.25+.5*i/steps;
+                int x=(int)Math.round(Noise.lerp(form.ax(),form.bx(),t));
+                int z=(int)Math.round(Noise.lerp(form.az(),form.bz(),t));
+                crests.set(grid.index(face,x,z));
+            }
+        }
+        return crests;
     }
     public List<Form> forms() {return List.copyOf(forms);}
     public int count(Kind kind) {int n=0;for(var form:forms) if(form.kind()==kind) n++;return n;}

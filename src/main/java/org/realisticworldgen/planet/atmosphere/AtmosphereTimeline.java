@@ -99,12 +99,14 @@ public final class AtmosphereTimeline {
     private static final class Held {
         final WeatherFrame frame;
         final FarWindow far;
+        final WindowCodec.Clock clock; // null for frames offered directly, without a packet
         /** Mean wind of the near window, m/s. */
         final double windX, windZ;
 
-        Held(WeatherFrame frame, FarWindow far) {
+        Held(WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
             this.frame = frame;
             this.far = far;
+            this.clock = clock;
             double sx = 0, sz = 0;
             int n = Math.max(1, frame.cellCount());
             if (frame.grid.length >= frame.cellCount() * WeatherFrame.CELL_BYTES) {
@@ -276,9 +278,8 @@ public final class AtmosphereTimeline {
     private final List<CellView> cellsF = new ArrayList<>(), cellsN = new ArrayList<>(), cellsP = new ArrayList<>();
     private final List<CellView> jumpCells = new ArrayList<>();
     private int pointStale;
-    private boolean pendingPoint;
-    private int pendingSourceLow;
     private double pointGame;
+    private WindowCodec.Point lastPoint;
 
     // display state
     private Probe camProbe, feetProbe;
@@ -326,7 +327,7 @@ public final class AtmosphereTimeline {
         surface = null;
         layers.clear();
         pointStale = 0;
-        pendingPoint = false;
+        lastPoint = null;
         blendStartGame = Double.NEGATIVE_INFINITY;
         introStartGame = Double.NaN;
         lastFlashTick = Long.MIN_VALUE;
@@ -337,12 +338,9 @@ public final class AtmosphereTimeline {
         now = AtmosphereNow.EMPTY;
     }
 
-    /** A decoded window packet: a new source clears the view first, then the clock anchor and the frames are taken. */
+    /** A delayed window can fill a missing step without rewinding the clock or replacing a newer copy of that step. */
     public void offerWindow(long gameTime, WindowCodec.Window w) {
-        if ((!held.isEmpty() && sourceId() != w.near().sourceId())
-                || (pendingPoint && pendingSourceLow != (int) w.near().sourceId())) forget();
-        offerClock(w.clock());
-        offerFrame(gameTime, w.near(), w.far());
+        offerFrame(gameTime, w.near(), w.far(), w.clock());
     }
 
     /** A decoded point packet: the clock anchor, the surface values and the stale age. A foreign source is dropped. */
@@ -350,14 +348,13 @@ public final class AtmosphereTimeline {
         tryOfferPoint(gameTime, p);
     }
 
-    /** Return false if this point must also be ignored by the client's health monitor. */
+    /** Only accepted points may update the client health and freshness indicators. */
     public boolean tryOfferPoint(long gameTime, WindowCodec.Point p) {
-        if (!held.isEmpty() && (int) sourceId() != p.sourceIdLow()) return false;
-        if (held.isEmpty()) {
-            if (pendingPoint && pendingSourceLow != p.sourceIdLow()) forget();
-            pendingPoint = true;
-            pendingSourceLow = p.sourceIdLow();
-        }
+        if (!held.isEmpty() && (int) held.get(held.size() - 1).frame.sourceId != p.sourceIdLow()) return false;
+        // Points and windows have different cadences. Order the surface and stale age against the last point.
+        if (lastPoint != null && lastPoint.sourceIdLow() != p.sourceIdLow()) forget();
+        if (lastPoint != null && p.clock().serverGameTime() < lastPoint.clock().serverGameTime()) return false;
+        lastPoint = p;
         offerClock(p.clock());
         double waterNeutral = waterNeutral();
         FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral) : null;
@@ -371,8 +368,9 @@ public final class AtmosphereTimeline {
         return true;
     }
 
-    /** Sets the clock anchor: the server's game time paired with the weather tick it maps to. */
+    /** Order anchors by server game time. The target weather tick itself can jump. */
     public void offerClock(WindowCodec.Clock c) {
+        if (anchored && c.serverGameTime() < anchorGame) return;
         anchored = true;
         anchorGame = c.serverGameTime();
         anchorWT = c.targetWeatherTick();
@@ -384,17 +382,28 @@ public final class AtmosphereTimeline {
      * the pair at the current weather tick adds the difference to the correction offsets.
      */
     public void offerFrame(long gameTime, WeatherFrame frame, FarWindow far) {
+        offerFrame(gameTime, frame, far, null);
+    }
+
+    private void offerFrame(long gameTime, WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
         if (frame == null) return;
-        if ((!held.isEmpty() && sourceId() != frame.sourceId)
-                || (pendingPoint && pendingSourceLow != (int) frame.sourceId)) forget();
-        pendingPoint = false;
+        if (!held.isEmpty() && held.get(held.size() - 1).frame.sourceId != frame.sourceId) forget();
+        // A point may arrive before the first frame. Its provisional source must match as well.
+        if (lastPoint != null && lastPoint.sourceIdLow() != (int) frame.sourceId) forget();
+        if (clock != null) {
+            offerClock(clock);
+            for (Held h : held) {
+                if (h.frame.step == frame.step && h.clock != null
+                        && clock.serverGameTime() < h.clock.serverGameTime()) return;
+            }
+        }
         boolean first = held.isEmpty();
-        correcting(() -> insert(frame, far));
+        correcting(() -> insert(frame, far, clock));
         if (first && !held.isEmpty()) introStartGame = gameTime;
     }
 
-    private void insert(WeatherFrame frame, FarWindow far) {
-        Held h = new Held(frame, far);
+    private void insert(WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
+        Held h = new Held(frame, far, clock);
         int at = 0;
         boolean replaced = false;
         for (; at < held.size(); at++) {

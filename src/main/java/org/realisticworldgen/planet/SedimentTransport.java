@@ -56,6 +56,12 @@ public final class SedimentTransport {
             double source=land?geology.weathering(i)*(.1+moisture[i])*(1+Math.min(4,slope*12)):.001;
             double coarse=.08+.42*rock.hardness,sand=.26+.18*(1-rock.hardness),silt=.22,clay=1-coarse-sand-silt;
             double depth=sea-height[i];
+            // The continental slope is cut by distance offshore. A shallow input plane can still
+            // read as surf there after the bed has dropped tens of metres below the waves.
+            // Keep routing on the acyclic coarse graph, but sort that load at the actual depth.
+            var zone=floor.zone(i);
+            if(zone==OceanFloor.Province.SLOPE)
+                depth=Math.max(0,sea-floor.bed(grid.face(i),grid.u(i),grid.v(i)));
             // A lake is still water on land: the routed surface stands above the ground, so the flow that
             // arrives spreads out and loses its energy. Without this the lake floor took the energy of a river
             // on the same gradient and kept the coarse load a lake actually drops at its inflow.
@@ -115,7 +121,7 @@ public final class SedimentTransport {
             boolean scoured=depth>-5&&depth<6&&!surf;
             // How much life the water overhead supports, which decides what rains down onto the floor.
             double fertility=land?0:circulation.productivity(i);
-            var zone=floor.zone(i);var province=floor.province(i);
+            var province=floor.province(i);
             // Past the foot of the slope the floor is starved of land-derived grain: the abyssal class keys on the
             // bathymetric zone the sea floor model built, so sediment and bathymetry agree about where it is.
             boolean pastSlope=zone==OceanFloor.Province.RISE||zone==OceanFloor.Province.ABYSSAL_PLAIN;

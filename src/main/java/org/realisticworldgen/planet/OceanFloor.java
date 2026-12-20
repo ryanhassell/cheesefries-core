@@ -576,7 +576,9 @@ public final class OceanFloor {
                 float inland=(float)((1-t)*len);
                 if(land[j]==0||inland<-land[j]) land[j]=-Math.max(inland,1e-3f);
             }
-            if(best<Double.POSITIVE_INFINITY) {d[i]=(float)best;queue.add(new double[]{best,i});}
+            // Queue the stored distance, just as for later relaxations. If the float rounded down,
+            // the unrounded seed would fail the stale-entry check and never reach its neighbours.
+            if(best<Double.POSITIVE_INFINITY) {d[i]=(float)best;queue.add(new double[]{d[i],i});}
         }
         var done=new boolean[count];
         while(!queue.isEmpty()) {
@@ -726,6 +728,11 @@ public final class OceanFloor {
         // edge. Passed through, index() does the right thing on all three, and the overshoot is bounded: the furthest
         // either ever reaches is REFINE_RANGE, which is a sixth of a face even on SMALL.
         return grid.interpolateCubic(coarse,face,u,v)-grid.interpolateCubic(regional,face,u,v);
+    }
+    /** The bed under a proposed coastal deposit, on the same macro surface used to site deltas. */
+    double bed(int face,double u,double v) {
+        double macro=sampleCoarse(face,u,v);
+        return macro+relief(face,u,v,macro);
     }
     /** The bathymetric province of a coarse cell, for the systems downstream that deposit, grow or live on it. */
     public Province province(int cell) {return PROVINCES[province[cell]];}

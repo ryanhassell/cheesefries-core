@@ -105,6 +105,8 @@ public final class Sands {
      *  in metres. Tuned (WP1-C) so olivine stays at most 10% of black-sand points: arc volcanoes stand on the coast, so
      *  only the pocket beside the cone is green. */
     public static final double CONE_FULL=400,CONE_REACH=1200;
+    /** A small cinder cone feeds a shorter stretch of coast than a shield or stratovolcano. */
+    private static final double CINDER_RANGE=.5;
     /** Crust age (0 at a spreading ridge) below which a cone is young enough to shed olivine, fading out by twice it. */
     public static final double CONE_AGE=.1;
     /** Hot wet weathering, 0..1: how much feldspar and old basaltic grain rots to clay where it stands. */
@@ -248,12 +250,18 @@ public final class Sands {
         if(EDIFICE_CONES) {
             // The real volcanoes (WP1-C): the landmark list is empty on every world, the edifices are what stands there.
             for(var e:planet.volcanoes.edifices()) {
-                if(e.kind()!=Volcanoes.Kind.SHIELD&&(e.kind()!=Volcanoes.Kind.STRATO||Volcanoes.silicic(e))) continue;
+                boolean cinder=e.kind()==Volcanoes.Kind.CINDER&&e.silica()<Volcanoes.SILICIC;
+                if(!cinder&&e.kind()!=Volcanoes.Kind.SHIELD&&(e.kind()!=Volcanoes.Kind.STRATO||Volcanoes.silicic(e))) continue;
                 int centre=grid.cellAt(e.x(),e.z());
                 // The edifice's own youth, and the same crust-age fade the landmark rule had: olivine weathers first.
                 double youth=e.youth()*(1-Noise.smooth(Noise.clamp((planet.age(centre)-CONE_AGE)/CONE_AGE,0,1)));
                 if(youth<=0||!basaltic(planet,centre)) continue;
-                paintCone(grid,cone,centre,grid.x(centre),grid.z(centre),e.radius(),youth,cellWidth);
+                if(cinder) {
+                    // A cinder cone can be smaller than one cell. Keep its actual centre when measuring to the shore.
+                    var p=grid.facePoint(e.x(),e.z());
+                    paintCone(grid,cone,centre,(p.u()+1)*.5*grid.n-.5,(p.v()+1)*.5*grid.n-.5,
+                            e.radius(),youth,cellWidth,CINDER_RANGE);
+                } else paintCone(grid,cone,centre,grid.x(centre),grid.z(centre),e.radius(),youth,cellWidth,1);
             }
         } else {
             for(var site:planet.landmarks.sites()) {
@@ -261,22 +269,22 @@ public final class Sands {
                 // Olivine is the first mineral a basalt loses to weathering, so only a young cone still sheds it.
                 double youth=1-Noise.smooth(Noise.clamp((planet.age(site.cell())-CONE_AGE)/CONE_AGE,0,1));
                 if(youth<=0||!basaltic(planet,site.cell())) continue;
-                paintCone(grid,cone,site.cell(),site.x(),site.z(),site.radius(),youth,cellWidth);
+                paintCone(grid,cone,site.cell(),site.x(),site.z(),site.radius(),youth,cellWidth,1);
             }
         }
     }
     /** Test switch (WP1-C revert proof): false reads the landmark list as before the card. */
     static boolean EDIFICE_CONES=true;
-    private static void paintCone(PlanetGrid grid,float[] cone,int from,double sx,double sz,double radius,double youth,double cellWidth) {
+    private static void paintCone(PlanetGrid grid,float[] cone,int from,double sx,double sz,double radius,double youth,double cellWidth,double range) {
         int face=grid.face(from);
-        int reach=(int)Math.ceil((radius+CONE_REACH)/cellWidth)+1;
+        int reach=(int)Math.ceil((radius+CONE_REACH*range)/cellWidth)+1;
         int cx=(int)Math.round(sx),cz=(int)Math.round(sz);
         for(int dz=-reach;dz<=reach;dz++) for(int dx=-reach;dx<=reach;dx++) {
             int x=cx+dx,z=cz+dz;
             if(outside(grid,x,z)) continue;
             int cell=grid.index(face,x,z);
             double metres=Math.hypot(x-sx,z-sz)*cellWidth-radius;
-            double v=youth*(1-Noise.smooth(Noise.clamp((metres-CONE_FULL)/(CONE_REACH-CONE_FULL),0,1)));
+            double v=youth*(1-Noise.smooth(Noise.clamp((metres/range-CONE_FULL)/(CONE_REACH-CONE_FULL),0,1)));
             if(v>cone[cell]) cone[cell]=(float)v;
         }
     }
