@@ -2,6 +2,7 @@ package org.realisticworldgen.planet;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 
 /** The coastal landforms a coarse cell is too big to hold: barrier islands and the lagoons behind them, spits,
@@ -372,6 +373,24 @@ public final class ShoreForms {
         result=Math.max(result,Noise.lerp(h,sea-REEF_FLAT,rim));
         double islets=Noise.smooth(Noise.clamp((Noise.value(form.key(),c*2.2,s*2.2,0)+.05)/.3,0,1));
         return Math.max(result,Noise.lerp(h,sea+form.crest(),rim*islets));
+    }
+    /** Cells crossed by a barrier's dry crest for the coast-facing test. The middle half is
+     *  always clear of both end tapers. Walk at most half a cell per step so a narrow island
+     *  between cell centres is still seen. Cover remains the material at the centre itself. */
+    BitSet barrierCrests() {
+        var crests=new BitSet();
+        for(var form:forms) {
+            if(form.kind()!=Kind.BARRIER_ISLAND) continue;
+            int face=grid.face(form.cell());
+            int steps=Math.max(1,(int)Math.ceil(Math.hypot(form.bx()-form.ax(),form.bz()-form.az())));
+            for(int i=0;i<=steps;i++) {
+                double t=.25+.5*i/steps;
+                int x=(int)Math.round(Noise.lerp(form.ax(),form.bx(),t));
+                int z=(int)Math.round(Noise.lerp(form.az(),form.bz(),t));
+                crests.set(grid.index(face,x,z));
+            }
+        }
+        return crests;
     }
     public List<Form> forms() {return List.copyOf(forms);}
     public int count(Kind kind) {int n=0;for(var form:forms) if(form.kind()==kind) n++;return n;}

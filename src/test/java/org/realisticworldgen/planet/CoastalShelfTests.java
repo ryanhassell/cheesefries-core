@@ -16,10 +16,14 @@ class CoastalShelfTests {
         final OceanFloor floor;
         final ShoreForms forms;
         final SedimentTransport transport;
+        final Coasts coasts;
         Coast(long seed,double slope) {
             this(seed,slope,true);
         }
         Coast(long seed,double slope,boolean exposed) {
+            this(seed,slope,exposed,23.3);
+        }
+        Coast(long seed,double slope,boolean exposed,double line) {
             int n=grid.count;
             float[] crust=new float[n],age=new float[n],zero=new float[n],temperature=new float[n];
             byte[] boundary=new byte[n];
@@ -27,7 +31,7 @@ class CoastalShelfTests {
             Arrays.fill(age,.3f);
             Arrays.fill(temperature,.2f);
             Arrays.fill(boundary,(byte)PlateSystem.Boundary.PASSIVE.ordinal());
-            for(int i=0;i<n;i++)h[i]=(float)Math.clamp(SEA+(23.3-grid.x(i))*slope,-100,145);
+            for(int i=0;i<n;i++)h[i]=(float)Math.clamp(SEA+(line-grid.x(i))*slope,-100,145);
             var plates=new PlateSystem(seed,config);
             var currents=new OceanCirculation(seed,grid,h);
             var drainage=new Drainage(grid,h,zero,SEA);
@@ -43,6 +47,7 @@ class CoastalShelfTests {
             forms=new ShoreForms(seed,grid,plates,h,exposure,temperature,currents,geology,drainage,
                     rivers,deltas,floor,landmarks);
             transport=new SedimentTransport(grid,drainage,geology,h,zero,temperature,currents,floor,exposure,forms,deltas);
+            coasts=new Coasts(seed,grid,h,exposure,temperature,zero,geology,drainage,rivers,deltas,transport,forms,floor);
         }
         double surface(int face,double u,double v) {
             double macro=grid.interpolateCubic(h,face,u,v);
@@ -91,6 +96,19 @@ class CoastalShelfTests {
         var c=new Coast(847,32,false);
         assertTrue(c.forms.forms().stream().noneMatch(f->f.kind()==ShoreForms.Kind.BARRIER_ISLAND
                 ||f.kind()==ShoreForms.Kind.SPIT));
+        for(int i=0;i<c.grid.count;i++) assertNotEquals(Coasts.Kind.BARRIER,c.coasts.kind(i));
+    }
+
+    @Test void dryBarrierBetweenCellCentersStillFrontsTheShore() {
+        var c=new Coast(847,32,true,23.8);
+        var f=c.forms.forms().stream().filter(s->s.kind()==ShoreForms.Kind.BARRIER_ISLAND)
+                .findFirst().orElseThrow();
+        double x=(f.ax()+f.bx())*.5,z=(f.az()+f.bz())*.5;
+        assertTrue(c.forms.surface(0,x,z,c.bed(x,z),SEA)>SEA);
+        int row=(int)Math.round(z);
+        for(int col=23;col<=27;col++)
+            assertNotEquals(ShoreForms.Cover.BAR,c.forms.cover(c.grid.index(0,col,row)));
+        assertEquals(Coasts.Kind.BARRIER,c.coasts.kind(c.grid.index(0,23,row)));
     }
 
     @Test void aSpitCanFollowTheShelfPastTheRawSlopesDepthLimit() {

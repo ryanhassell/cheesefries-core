@@ -49,6 +49,7 @@ public final class Coasts {
         // rule the class comment states for every other threshold here and this one was the exception to it.
         int[] rayX=new int[16],rayZ=new int[16];
         for(int k=0;k<16;k++) {rayX[k]=(int)Math.round(Math.cos(k*Math.PI/8)*behind);rayZ[k]=(int)Math.round(Math.sin(k*Math.PI/8)*behind);}
+        var crests=shoreForms.barrierCrests();
         boolean[] mouth=new boolean[count];
         for(var delta:deltas.deltas()) mouth[delta.mouth()]=true;
         for(int i=0;i<count;i++) {
@@ -65,8 +66,10 @@ public final class Coasts {
                 for(int k=0;k<16;k++) rise=Math.max(rise,height[grid.neighbor(i,rayX[k],rayZ[k])]-sea);
                 double gradient=rise/(behind*cellWidth),hardness=geology.province(i).hardness,e=exposure[i];
                 boolean barrier=false;
-                for(int dz=-fronted;dz<=fronted&&!barrier;dz++) for(int dx=-fronted;dx<=fronted;dx++)
-                    if(shoreForms.cover(grid.neighbor(i,dx,dz))==ShoreForms.Cover.BAR) {barrier=true;break;}
+                for(int dz=-fronted;dz<=fronted&&!barrier;dz++) for(int dx=-fronted;dx<=fronted;dx++) {
+                    int at=grid.neighbor(i,dx,dz);
+                    if(shoreForms.cover(at)==ShoreForms.Cover.BAR||crests.get(at)) {barrier=true;break;}
+                }
                 // The beach lies at the waterline, which runs BETWEEN this cell's centre and the water beside it,
                 // so its material is read from every cell around it that sits in the surf band rather than from
                 // this centre alone — a land centre ten metres up is outside the band and carries hillslope grain.
