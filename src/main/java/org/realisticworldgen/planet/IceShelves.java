@@ -257,13 +257,14 @@ public final class IceShelves {
                     building.computeIfAbsent(key(bx,bz),k->new ArrayList<>()).add(s.id());
         bins=new HashMap<>();
         for(var e:building.entrySet()) bins.put(e.getKey(),e.getValue().stream().mapToInt(Integer::intValue).toArray());
-        census=String.format(Locale.ROOT,"%d ice shelves from %d outlet clusters over %d frozen sea cells the land's ice "
+        census=String.format(Locale.ROOT,"%d ice shelf candidates from %d outlet clusters over %d frozen sea cells the land's ice "
                         +"reaches; refused: %d fed too little",shelves.size(),found,fed,refused[0]);
     }
     /** How far from its outlets a shelf of this area may reach, in blocks: a long bay's worth. */
     static double reach(double area) {return 1.5*Math.sqrt(area);}
     private static long key(int bx,int bz) {return (long)bx<<32^(bz&0xFFFFFFFFL);}
 
+    /** Fed outlets. Only a candidate whose lazy layout is valid can claim a column. */
     public List<Shelf> shelves() {return shelves;}
     public String census() {return census;}
     public int fedCells() {return fedCells;}
@@ -498,10 +499,9 @@ public final class IceShelves {
             // metres of ice, which is why every one of VERY_LARGE's twenty-five clusters laid out sitting on the bed.
             // Read at the deep quarter of the water within reach, not the median, because a shelf seeks its basin and
             // does not have to float over the shoals it passes.
-            double room=basinBoard();
-            frontBoard=Math.max(FRONT_LEAST,Math.min(FRONT_MIN+FRONT_SPAN*share,room));
-            hingeBoard=frontBoard+GROUNDING_RISE*(.6+.4*share);
-            double draft=DRAFT_RATIO*frontBoard;
+            double board=Math.max(FRONT_LEAST,Math.min(FRONT_MIN+FRONT_SPAN*share,basinBoard()));
+            double rise=GROUNDING_RISE*(.6+.4*share);
+            double draft=DRAFT_RATIO*board;
 
             // ---- growth from the outlets, over the frozen sea, dearer the more open the water ----
             var queue=new PriorityQueue<double[]>(Comparator.comparingDouble(a->a[0]));
@@ -705,6 +705,30 @@ public final class IceShelves {
                 seaNodes++;
                 if(sea-ground[at]>=draft) afloatNodes++;
             }
+            // On a small coast the deep quarter of the basin can be entirely outside the ice's footprint.
+            // Keep the supply and drag that grew the footprint, but let the ice thin over the water it
+            // actually reached. Reserve room for the thicker hinge before choosing the front height.
+            int needed=(int)Math.ceil(seaNodes*AFLOAT_LEAST);
+            double hingeHeight=board+rise;
+            if(config.side()<=PlanetConfig.Size.SMALL.side&&!edge&&area>=LEAST_AREA&&!frontNodes.isEmpty()
+                    &&afloatNodes<needed&&board>FRONT_LEAST) {
+                float[] depths=new float[seaNodes];
+                int k=0;
+                for(int at=0;at<n;at++) if(done[at]&&kind[at]==2) depths[k++]=sea-ground[at];
+                Arrays.sort(depths);
+                // The shallowest of the required deep nodes limits the whole raft. Leave a block
+                // for the plain's undulation where possible, without lowering the cliff floor.
+                double supported=depths[seaNodes-needed]/DRAFT_RATIO;
+                if(supported>=FRONT_LEAST) {
+                    hingeHeight=Math.max(FRONT_LEAST,Math.floor(supported)-1);
+                    board=Math.max(FRONT_LEAST,hingeHeight-rise);
+                    draft=DRAFT_RATIO*board;
+                    afloatNodes=0;
+                    for(float depth:depths) if(depth>=draft) afloatNodes++;
+                }
+            }
+            frontBoard=board;
+            hingeBoard=hingeHeight;
             afloat=seaNodes==0?0:afloatNodes/(double)seaNodes;
             String why=null;
             if(edge) why="it meets the edge of its face or of the planet";
