@@ -707,10 +707,20 @@ public final class LedgerSliceStore {
     // ----------------------------------------------------------------------------------------------------------------
     // Persistence (for T20): the whole store, including the open slice and the consumer positions
 
+    /** A stalled consumer can leave more history than the reader accepts. Never prune it to fit a save. */
+    static String saveLimitFailure(int consumerCount, int sliceCount, long bytes) {
+        if (consumerCount > MAX_CONSUMERS) return "consumer count out of range";
+        if (sliceCount > MAX_DECODE_SLICES) return "slice count out of range";
+        if (bytes > MAX_DECODE_BYTES) return "ledger is too large to restore";
+        return null;
+    }
+
     /**
      * Writes the store. Returns {@code null} on success, or the reason it failed (never throws).
      */
     public String encode(DataOutput out) {
+        String reason = saveLimitFailure(consumers.size(), slices.size(), retainedBytes);
+        if (reason != null) return reason;
         try {
             out.writeInt(MAGIC);
             out.writeInt(VERSION);

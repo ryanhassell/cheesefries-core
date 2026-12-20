@@ -50,6 +50,9 @@ public final class WeatherFrame {
     /** Size of the whole planet grid this frame (or window) belongs to, in cells: a window keeps its source's. */
     final int globalCellsX, globalCellsZ;
     final double cellWidth;
+    // The translation rate used for the step ending here. Retain it with this frame so a later speed
+    // command cannot move a held cloud deck or rescale the real wind inferred from a storm's velocity.
+    final double motionScale;
     final PlanetConfig.Topology topology;
     final int health;
     final float seasonPhase, sunFrac;
@@ -71,11 +74,21 @@ public final class WeatherFrame {
                 health, seasonPhase, sunFrac, grid, cells, systems, NO_VORTICES, clamped);
     }
 
-    /** Built by {@link FrameQuantizer} and {@link #window}; arrays are copied here. */
+    /** Windows carry no rule field. Capture the synchronized speed once at receipt. */
     WeatherFrame(long step, long tick, long sourceId, int originX, int originZ, int cellsX, int cellsZ,
                  int globalCellsX, int globalCellsZ, double cellWidth, PlanetConfig.Topology topology, int health,
                  float seasonPhase, float sunFrac, byte[] grid, CellRec[] cells, SysRec[] systems, VortexRec[] vortices,
                  int clamped) {
+        this(step, tick, sourceId, originX, originZ, cellsX, cellsZ, globalCellsX, globalCellsZ, cellWidth, topology,
+                health, seasonPhase, sunFrac, grid, cells, systems, vortices, clamped, AtmosMotion.scale());
+    }
+
+    /** Built by {@link FrameQuantizer} and {@link #window}. Arrays are copied here. */
+    WeatherFrame(long step, long tick, long sourceId, int originX, int originZ, int cellsX, int cellsZ,
+                 int globalCellsX, int globalCellsZ, double cellWidth, PlanetConfig.Topology topology, int health,
+                 float seasonPhase, float sunFrac, byte[] grid, CellRec[] cells, SysRec[] systems, VortexRec[] vortices,
+                 int clamped, double motionScale) {
+        this.motionScale = AtmosMotion.clamp(motionScale);
         this.step = step;
         this.tick = tick;
         this.sourceId = sourceId;
@@ -221,7 +234,7 @@ public final class WeatherFrame {
         return new WeatherFrame(f.step, f.tick, f.sourceId, ox, oz, size, size, f.globalCellsX, f.globalCellsZ,
                 f.cellWidth, f.topology, f.health,
                 f.seasonPhase, f.sunFrac, g, cells.toArray(new CellRec[0]), systems.toArray(new SysRec[0]),
-                vortices.toArray(new VortexRec[0]), f.clamped);
+                vortices.toArray(new VortexRec[0]), f.clamped, f.motionScale);
     }
 
     private static boolean inside(double x, double z, double x0, double x1, double z0, double z1, double margin) {
@@ -310,7 +323,7 @@ public final class WeatherFrame {
         }
         return new WeatherFrame(w.step, w.tick, w.sourceId, w.originX, w.originZ, w.cellsX, w.cellsZ, w.globalCellsX,
                 w.globalCellsZ, w.cellWidth, w.topology, w.health, w.seasonPhase, w.sunFrac, w.grid,
-                cells.toArray(new CellRec[0]), systems.toArray(new SysRec[0]), vortices, w.clamped);
+                cells.toArray(new CellRec[0]), systems.toArray(new SysRec[0]), vortices, w.clamped, w.motionScale);
     }
 
     private static <T> List<T> nearest(T[] records, double cx, double cz, double side, boolean wrapped, double reach,

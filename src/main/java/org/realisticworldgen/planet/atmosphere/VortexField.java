@@ -205,6 +205,16 @@ final class VortexField {
         v.z = (float) z;
         v.vx = (float) vx;
         v.vz = (float) vz;
+        if (both && p.a.motionScale != p.b.motionScale) {
+            v.carryX = lerp(ra.vx() * VortexRec.VELOCITY_STEP / p.a.motionScale,
+                    rb.vx() * VortexRec.VELOCITY_STEP / p.b.motionScale, alpha);
+            v.carryZ = lerp(ra.vz() * VortexRec.VELOCITY_STEP / p.a.motionScale,
+                    rb.vz() * VortexRec.VELOCITY_STEP / p.b.motionScale, alpha);
+        } else {
+            double real = 1.0 / (ra != null ? p.a : p.b).motionScale;
+            v.carryX = v.vx * real;
+            v.carryZ = v.vz * real;
+        }
 
         boolean cyclone = near.isCyclone();
         double radA = ra == null ? 0 : cyclone ? ra.rmw() : ra.rc();
@@ -293,9 +303,8 @@ final class VortexField {
         double[] w = RankineProfile.surfaceWind(dx, dz, v.vmax * p, rc, v.sense, 0, 0);
         double carry = 1 - AtmosMath.smooth(r / (RankineProfile.TAPER_END_RC * rc));
         // The view's velocity is the (weather-motion scaled) travel velocity; the wind a storm drags along is the real one.
-        double real = 1.0 / AtmosMotion.scale();
-        a.wx += w[0] + v.vx * real * p * carry;
-        a.wz += w[1] + v.vz * real * p * carry;
+        a.wx += w[0] + v.carryX * p * carry;
+        a.wz += w[1] + v.carryZ * p * carry;
         double q = r / (2 * rc);
         a.dp -= v.deficitHpa * p * StrictMath.exp(-q * q);
     }
@@ -382,9 +391,8 @@ final class VortexField {
         }
         double ws = taper * eyeW;
         double motion = HollandProfile.MOTION_SHARE * taper * p * (1 - 0.5 * (1 - eyeW));
-        double real = 1.0 / AtmosMotion.scale();   // the travel velocity is weather-motion scaled; the dragged wind is real
-        a.wx += w[0] * ws + v.vx * real * motion;
-        a.wz += w[1] * ws + v.vz * real * motion;
+        a.wx += w[0] * ws + v.carryX * motion;
+        a.wz += w[1] * ws + v.carryZ * motion;
 
         // pressure
         a.dp += HollandProfile.pressureAnomaly(r, v.deficitHpa * p, rmw, v.shapeB) * taper;

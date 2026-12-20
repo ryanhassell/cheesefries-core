@@ -147,7 +147,7 @@ public final class FrameQuantizer {
 
         return new WeatherFrame(state.step, state.step * AtmosState.STEP_TICKS, sourceId, 0, 0, grid.n(),
                 grid.faces() * grid.n(), grid.n(), grid.faces() * grid.n(), grid.cellWidth(), grid.topology(), health,
-                seasonPhase, sunFrac, g, cells, systems, vortices, t.clamped);
+                seasonPhase, sunFrac, g, cells, systems, vortices, t.clamped, t.motion);
     }
 
     /** Writes the 19 bytes of grid cell {@code i} into {@code g} at {@code i · 19} (layout of 4.3, revision 2). */

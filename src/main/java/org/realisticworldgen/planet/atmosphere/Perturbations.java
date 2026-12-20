@@ -147,7 +147,7 @@ public final class Perturbations {
     private static final double[] EF_MID = {33.0, 43.5, 55.0, 67.0, 81.5, 92.5};
     /** A commanded tornado's cell is placed with the tornado already touched down (age fraction a = 0.3). */
     public static final double COMMANDED_TOUCHDOWN_A = 0.3;
-    /** A commanded tornado lasts until it has crossed the player: the mature share of its life, and the pass time kept after arrival, ticks. */
+    /** Commanded tornadoes reserve time after their estimated arrival before the ROPE stage. */
     private static final double TORNADO_MATURE_SHARE = 0.75;
     private static final long TORNADO_PASS_NEAR_TICKS = 200L, TORNADO_PASS_FAR_TICKS = 1_200L, TORNADO_HERE_MIN_LIFE = 1_334L;
     /** The slowest steering used for an arrival estimate, blocks per tick (3 m/s). */
@@ -468,7 +468,8 @@ public final class Perturbations {
      * past their end; add {@code in.newPerturbations()} (duplicates refused, the oldest removed past {@link #CAP}) and spawn
      * their objects; apply each active perturbation's grid tendencies and the CLEAR dissipation of the cells; move each
      * active centre with {@code V_steer} there. {@code steerX} and {@code steerZ} are the step's diagnosed {@code V_steer} per
-     * atmos cell (m/s). The span is {@code in.span()}. The state's {@code step} is not changed here: the stepper advances it.
+     * atmos cell (m/s). Only displacement and travel estimates use {@code in.motionScale()}. The state's {@code step}
+     * is not changed here: the stepper advances it.
      *
      * @throws IllegalArgumentException when the state, statics or topology are laid over different grids, the steering arrays
      *                                  are too short, or the step input is for another step
@@ -521,7 +522,7 @@ public final class Perturbations {
         }
         long endTick = (k + span / AtmosState.STEP_TICKS) * (long) AtmosState.STEP_TICKS;
         for (Perturbation p : fresh) {
-            spawn(state, statics, topo, p, steerX, steerZ, seed, endTick, r);
+            spawn(state, topo, p, steerX, steerZ, seed, endTick, in.motionScale(), r);
         }
         state.sortById();
 
@@ -535,7 +536,7 @@ public final class Perturbations {
             if (rampNow > 0 && hasGridTendency(p.kind)) {
                 tend(state, statics, topo, p, rampNow, span, mid, in.sunTick(), r);
             }
-            drift(p, topo, steerX, steerZ, span);
+            drift(p, topo, steerX, steerZ, in);
         }
         state.sortById();
         return r;
@@ -547,8 +548,8 @@ public final class Perturbations {
      * The objects of a newly added perturbation. Upwind kinds compute the upwind unit vector at the command point first,
      * then move the centre to the anchor; the cells of a storm line up across that wind.
      */
-    private static void spawn(AtmosState s, AtmosStatics st, AtmosTopology topo, Perturbation p, double[] steerX,
-                              double[] steerZ, long seed, long endTick, Report r) {
+    private static void spawn(AtmosState s, AtmosTopology topo, Perturbation p, double[] steerX,
+                              double[] steerZ, long seed, long endTick, double motionScale, Report r) {
         boolean here = p.parameters.length > P_HERE && p.parameters[P_HERE] > 0.5;
         double i = p.intensity;
         double[] up = upwind(p.x, p.z, topo, steerX, steerZ);
@@ -614,7 +615,7 @@ public final class Perturbations {
                 // No objects: freezing rain is upper-air warming (a tendency) and wind is a term of the wind field.
             }
             case TROPICAL_CYCLONE, TORNADO, WATERSPOUT -> {
-                if (!spawnVortex(s, topo, p, steerX, steerZ, seed, endTick, up, here, r)) return;
+                if (!spawnVortex(s, topo, p, steerX, steerZ, seed, endTick, up, here, motionScale, r)) return;
             }
         }
         r.spawned++;
@@ -679,7 +680,7 @@ public final class Perturbations {
      * a natural one). False when nothing was made: the vortex slot is off, a cap is full, or a cell cannot be placed.
      */
     private static boolean spawnVortex(AtmosState s, AtmosTopology topo, Perturbation p, double[] steerX, double[] steerZ,
-                                       long seed, long endTick, double[] up, boolean here, Report r) {
+                                       long seed, long endTick, double[] up, boolean here, double motionScale, Report r) {
         if (!VortexParams.enabled()) return refuseVortex(p, r);
         boolean exact = p.parameters.length > P_EXACT && p.parameters[P_EXACT] > 0.5;
         switch (p.kind) {
@@ -703,7 +704,7 @@ public final class Perturbations {
                 return true;
             }
             case TORNADO -> {
-                return spawnTornado(s, topo, p, steerX, steerZ, seed, endTick, up, here, exact, r);
+                return spawnTornado(s, topo, p, steerX, steerZ, seed, endTick, up, here, exact, motionScale, r);
             }
             default -> {
                 return spawnWaterspout(s, topo, p, steerX, steerZ, seed, endTick, r);
@@ -716,11 +717,11 @@ public final class Perturbations {
      * wind peak is the rating's mid value; the cell's own tornado draws are marked made so the natural path adds no second
      * tornado. Without {@code here} the cell is 6 km upwind of the command point (or exactly there); with {@code here} the
      * tornado stands {@link #TORNADO_HERE_M} upwind of the player, on the track of the steering wind through the player. The
-     * tornado lasts until it has crossed the player ({@link #TORNADO_MATURE_SHARE} of its life is mature), at least 1,334
-     * ticks with {@code here} (a funnel descent of about 200 ticks in a steering wind of 13 m/s or more, longer in slower steering).
+     * lifetime estimate uses the initial travel speed, floored at 3 m/s to bound the lifetime in slow or calm weather.
      */
     private static boolean spawnTornado(AtmosState s, AtmosTopology topo, Perturbation p, double[] steerX, double[] steerZ,
-                                        long seed, long endTick, double[] up, boolean here, boolean exact, Report r) {
+                                        long seed, long endTick, double[] up, boolean here, boolean exact,
+                                        double motionScale, Report r) {
         if (s.tornadoes.size() >= VortexParams.TORNADO_CAP || AtmosCells.liveCount(s) >= AtmosCells.cap(topo.grid())) {
             return refuseVortex(p, r);
         }
@@ -752,9 +753,9 @@ public final class Perturbations {
         cell.leftMover = false;
         cell.tornadoBits = ConvectiveCell.TOR_SUPER_DRAWN | ConvectiveCell.TOR_TORNADIC | ConvectiveCell.TOR_FIRST
                 | ConvectiveCell.TOR_SECOND;
-        double speed = StrictMath.hypot(cell.vx, cell.vz);
-        long life = here ? hereTornadoLife(speed)
-                : Math.max(3_600L, matureLife(travelTicks(distance, speed) + TORNADO_PASS_FAR_TICKS));
+        double travelSpeed = StrictMath.hypot(cell.vx, cell.vz) * motionScale;
+        long life = here ? hereTornadoLife(travelSpeed)
+                : Math.max(3_600L, matureLife(travelTicks(distance, travelSpeed) + TORNADO_PASS_FAR_TICKS));
         Tornado t = AtmosTornadoes.bornCommanded(seed, freshVortexId(s, seed, p.id, 1), cell.id, Tornado.Kind.TORNADO,
                 target[0], target[1], cell.vx, cell.vz, cell.baseY, endTick, efMid(ef), life);
         t.overWater = false;
@@ -770,15 +771,14 @@ public final class Perturbations {
     }
 
     /**
-     * The life in ticks of the tornado {@code /weather tornado here} places {@link #TORNADO_HERE_M} upwind of the player when
-     * the steering wind is {@code speedMps}: long enough to be MATURE when it arrives and passes. The funnel's descent
-     * lasts {@link AtmosTornadoes#FORMING_END} of it, which is what the command reply quotes.
+     * Minimum life in ticks for {@code /weather tornado here}. The caller supplies the travel speed in m/s,
+     * including the weather motion scale. The natural draw may give the tornado a longer life.
      */
     public static long hereTornadoLife(double speedMps) {
         return Math.max(TORNADO_HERE_MIN_LIFE, matureLife(travelTicks(TORNADO_HERE_M, speedMps) + TORNADO_PASS_NEAR_TICKS));
     }
 
-    /** Seconds the funnel of {@code /weather tornado here} takes to descend, from the same life the spawn gives it. */
+    /** Estimated descent time in seconds at the given travel speed, including the weather motion scale. */
     public static double hereDescentSeconds(double speedMps) {
         return AtmosTornadoes.FORMING_END * hereTornadoLife(speedMps) / 20.0;
     }
@@ -1006,12 +1006,13 @@ public final class Perturbations {
     }
 
     /**
-     * The CLEAR dissipation (6.1): every cell within 10 km of the centre enters DISSIPATING. Its age is kept at or past 0.6 of
+     * The CLEAR dissipation (6.1): every live cell within 10 km of the centre enters DISSIPATING. Its age is kept at or past 0.6 of
      * its life so the stage the T12 advance recomputes stays DISSIPATING while the clear is active. Returns the cells changed.
      */
     private static int dissipate(AtmosState s, AtmosTopology topo, Perturbation p) {
         int changed = 0;
         for (ConvectiveCell c : s.cells) {
+            if (c.stage == ConvectiveCell.Stage.MERGED) continue;
             double[] sep = topo.separation(p.x, p.z, c.x, c.z);
             if (StrictMath.hypot(sep[0], sep[1]) > CLEAR_DISSIPATE_M) continue;
             long floor = Math.round(DISSIPATING_AGE_FRACTION * c.life);
@@ -1024,9 +1025,9 @@ public final class Perturbations {
         return changed;
     }
 
-    /** Moves the centre with the steering wind at the centre: {@code V·0.05·span} blocks. */
-    private static void drift(Perturbation p, AtmosTopology topo, double[] steerX, double[] steerZ, int span) {
-        double dt = BLOCKS_PER_TICK_PER_MPS * span;
+    /** Move the command footprint at the same weather speed as its storm. */
+    private static void drift(Perturbation p, AtmosTopology topo, double[] steerX, double[] steerZ, StepInput in) {
+        double dt = BLOCKS_PER_TICK_PER_MPS * in.span() * in.motionScale();
         double vx = sampleDouble(steerX, topo, p.x, p.z);
         double vz = sampleDouble(steerZ, topo, p.x, p.z);
         double[] w = topo.wrap(p.x + vx * dt, p.z + vz * dt);

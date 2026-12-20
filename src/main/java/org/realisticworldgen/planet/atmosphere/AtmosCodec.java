@@ -1,5 +1,6 @@
 package org.realisticworldgen.planet.atmosphere;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -7,12 +8,11 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
-import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
 import java.util.zip.Inflater;
 
 /**
@@ -20,9 +20,9 @@ import java.util.zip.Inflater;
  * {@code S_k}, the next step's input, the command journal, the service counters and the precipitation ledger into one
  * byte array, and reads it back.
  *
- * <p>Layout, big-endian: magic {@code 0x41544D4F}, schema {@code 1}, the source identity {@code sourceId} (a long), the
+ * <p>Layout, big-endian: magic {@code 0x41544D4F}, schema {@link #SCHEMA}, the source identity {@code sourceId} (a long), the
  * length of the deflated body (an int, the one addition to 3.7's layout: it lets a truncated array be told apart from a
- * corrupt one), the {@link Deflater}-compressed body, then the CRC32 of every byte before it. The body holds floats by raw
+ * corrupt one), the deflated body, then the CRC32 of every byte before it. The body holds floats by raw
  * bits, longs, object counts and then the fields of each object in a fixed order; the ledger is written last, by
  * {@link PrecipitationLedger#encode}, so its section is the body's tail.
  *
@@ -153,15 +153,19 @@ public final class AtmosCodec {
             ServiceCounters sc = counters == null ? ServiceCounters.fresh() : counters;
             if (!encodable(state, next, j)) return null;
             if (schema < 2 && (!state.cyclones.isEmpty() || !state.tornadoes.isEmpty())) return null;
-            ByteArrayOutputStream raw = new ByteArrayOutputStream();
-            DataOutputStream out = new DataOutputStream(raw);
-            writeState(out, state, schema);
-            writeStepInput(out, next);
-            writePerturbations(out, j);
-            writeCounters(out, sc);
-            if (ledger.encode(out) != null) return null;
-            out.flush();
-            return frame(sourceId, deflate(raw.toByteArray()), schema);
+            // Compress as we go. Very Large ledgers can be tens of MiB even with no outstanding consumers.
+            // Buffer the primitive writes so deflation still gets large chunks.
+            var packed = new ByteArrayOutputStream(1 << 16);
+            packed.write(new byte[HEADER_BYTES]);
+            try (var out = new DataOutputStream(new BufferedOutputStream(new DeflaterOutputStream(packed), 1 << 16))) {
+                writeState(out, state, schema);
+                writeStepInput(out, next);
+                writePerturbations(out, j);
+                writeCounters(out, sc);
+                if (ledger.encode(out) != null || out.size() > MAX_BODY_BYTES) return null;
+            }
+            packed.write(new byte[TRAILER_BYTES]);
+            return finishFrame(sourceId, packed.toByteArray(), schema);
         } catch (IOException | RuntimeException e) {
             return null;
         }
@@ -232,14 +236,12 @@ public final class AtmosCodec {
         if (source != expectedSourceId) {
             return DecodeResult.refused(Reason.SOURCE_MISMATCH, "payload is for source " + source);
         }
-        byte[] packed = Arrays.copyOfRange(bytes, HEADER_BYTES, HEADER_BYTES + bodyLength);
-        byte[] body;
+        ByteArrayInputStream src;
         try {
-            body = inflate(packed);
+            src = inflate(bytes, bodyLength);
         } catch (DataFormatException e) {
             return DecodeResult.refused(Reason.CORRUPT, "body does not inflate: " + e.getMessage());
         }
-        ByteArrayInputStream src = new ByteArrayInputStream(body);
         DataInputStream in = new DataInputStream(src);
         AtmosState state = readState(in, src, schema);
         StepInput next = readStepInput(in);
@@ -255,7 +257,7 @@ public final class AtmosCodec {
         int bodyLength = ByteBuffer.wrap(bytes).getInt(HEADER_BYTES - 4);
         if (bodyLength < 0 || bytes.length != (long) HEADER_BYTES + bodyLength + TRAILER_BYTES) return null;
         try {
-            return inflate(Arrays.copyOfRange(bytes, HEADER_BYTES, HEADER_BYTES + bodyLength));
+            return inflate(bytes, bodyLength).readAllBytes();
         } catch (DataFormatException e) {
             return null;
         }
@@ -268,53 +270,41 @@ public final class AtmosCodec {
 
     /** {@link #frame(long, byte[])} for a given schema (package-private for the tests). */
     static byte[] frame(long sourceId, byte[] packedBody, int schema) throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream(HEADER_BYTES + packedBody.length + TRAILER_BYTES);
-        DataOutputStream out = new DataOutputStream(bytes);
-        out.writeInt(MAGIC);
-        out.writeInt(schema);
-        out.writeLong(sourceId);
-        out.writeInt(packedBody.length);
-        out.write(packedBody);
-        out.flush();
-        byte[] head = bytes.toByteArray();
+        byte[] bytes = new byte[HEADER_BYTES + packedBody.length + TRAILER_BYTES];
+        System.arraycopy(packedBody, 0, bytes, HEADER_BYTES, packedBody.length);
+        return finishFrame(sourceId, bytes, schema);
+    }
+
+    private static byte[] finishFrame(long sourceId, byte[] bytes, int schema) {
+        int end = bytes.length - TRAILER_BYTES;
+        ByteBuffer buf = ByteBuffer.wrap(bytes);
+        buf.putInt(MAGIC).putInt(schema).putLong(sourceId).putInt(end - HEADER_BYTES);
         CRC32 crc = new CRC32();
-        crc.update(head);
-        out.writeInt((int) crc.getValue());
-        out.flush();
-        return bytes.toByteArray();
+        crc.update(bytes, 0, end);
+        buf.putInt(end, (int) crc.getValue());
+        return bytes;
     }
 
-    private static byte[] deflate(byte[] raw) {
-        Deflater d = new Deflater(Deflater.DEFAULT_COMPRESSION, false);
-        try {
-            d.setInput(raw);
-            d.finish();
-            ByteArrayOutputStream out = new ByteArrayOutputStream(raw.length / 2 + 64);
-            byte[] chunk = new byte[1 << 16];
-            while (!d.finished()) {
-                int n = d.deflate(chunk);
-                out.write(chunk, 0, n);
-            }
-            return out.toByteArray();
-        } finally {
-            d.end();
-        }
+    /** A read-only view of the completed inflation buffer avoids copying the entire body before parsing. */
+    private static final class Body extends ByteArrayOutputStream {
+        Body(int capacity) { super(capacity); }
+        ByteArrayInputStream reader() { return new ByteArrayInputStream(buf, 0, count); }
     }
 
-    private static byte[] inflate(byte[] packed) throws DataFormatException {
+    private static ByteArrayInputStream inflate(byte[] bytes, int length) throws DataFormatException {
         Inflater inf = new Inflater(false);
         try {
-            inf.setInput(packed);
-            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(64, packed.length * 4));
+            inf.setInput(bytes, HEADER_BYTES, length);
+            var out = new Body((int) Math.clamp(length * 4L, 64, 64L << 20));
             byte[] chunk = new byte[1 << 16];
             while (!inf.finished()) {
                 int n = inf.inflate(chunk);
                 if (n == 0 && !inf.finished()) throw new DataFormatException("the deflate stream ends early");
+                if (out.size() + (long) n > MAX_BODY_BYTES) throw new DataFormatException("the body is larger than the limit");
                 out.write(chunk, 0, n);
-                if (out.size() > MAX_BODY_BYTES) throw new DataFormatException("the body is larger than the limit");
             }
             if (inf.getRemaining() != 0) throw new DataFormatException("bytes after the deflate stream");
-            return out.toByteArray();
+            return out.reader();
         } finally {
             inf.end();
         }

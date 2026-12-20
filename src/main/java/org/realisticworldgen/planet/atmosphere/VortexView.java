@@ -29,6 +29,8 @@ public final class VortexView {
     public float x, z, cx, cz;
     /** Motion, m/s. */
     public float vx, vz;
+    /** Real carried-wind velocity in m/s, recovered before interpolating frames with different travel rates. */
+    public double carryX, carryZ;
     /** A cyclone's maximum wind or a tornado's current wind, m/s (before {@link #presence}). */
     public float vmax;
     /** Radius of maximum wind: a cyclone's {@code rmw} or a tornado's core radius {@code rc}, blocks. */

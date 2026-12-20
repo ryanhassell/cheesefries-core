@@ -286,7 +286,7 @@ public final class WeatherSampler {
         Parts parts = new Parts();
         sample(a, b, x, 0, z, Double.NaN, tick, null, new WeatherSample(), parts, extrapolateTicks);
         // The clouds travel at the weather-motion scale (AtmosMotion) times the wind, like the cover under them.
-        double motion = AtmosMotion.scale();
+        double motion = (b == null ? a : b).motionScale;
         outXZ[0] = parts.gridWx * motion;
         outXZ[1] = parts.gridWz * motion;
     }
@@ -1513,7 +1513,7 @@ public final class WeatherSampler {
             c.gather(b, x, z, c.pb);
             // The cover and everything in the grid travel at the weather-motion scale (AtmosMotion) times the wind; the wind
             // itself (f[F_WX], below) stays real.
-            double motion = AtmosMotion.scale();
+            double motion = b.motionScale;
             double vx = 0.5 * (c.pa[F_WX] + c.pb[F_WX]) * motion;
             double vz = 0.5 * (c.pa[F_WZ] + c.pb[F_WZ]) * motion;
             double hm = AtmosMath.clamp(lerp(c.pa[F_HM], c.pb[F_HM], alpha), CloudGeometry.MIN_Y, CloudGeometry.TOP_Y);
