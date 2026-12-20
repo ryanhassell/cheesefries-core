@@ -729,6 +729,11 @@ public final class OceanFloor {
         // either ever reaches is REFINE_RANGE, which is a sixth of a face even on SMALL.
         return grid.interpolateCubic(coarse,face,u,v)-grid.interpolateCubic(regional,face,u,v);
     }
+    /** The bed under a proposed coastal deposit, on the same macro surface used to site deltas. */
+    double bed(int face,double u,double v) {
+        double macro=sampleCoarse(face,u,v);
+        return macro+relief(face,u,v,macro);
+    }
     /** The bathymetric province of a coarse cell, for the systems downstream that deposit, grow or live on it. */
     public Province province(int cell) {return PROVINCES[province[cell]];}
     /** The depth zone alone — land, shelf, slope, rise or abyssal plain — before any structure is laid over it. */

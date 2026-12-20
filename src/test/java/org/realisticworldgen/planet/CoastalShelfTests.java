@@ -16,6 +16,9 @@ class CoastalShelfTests {
         final OceanFloor floor;
         final ShoreForms forms;
         Coast(long seed,double slope) {
+            this(seed,slope,true);
+        }
+        Coast(long seed,double slope,boolean exposed) {
             int n=grid.count;
             float[] crust=new float[n],age=new float[n],zero=new float[n],temperature=new float[n];
             byte[] boundary=new byte[n];
@@ -35,7 +38,7 @@ class CoastalShelfTests {
             floor=new OceanFloor(seed,grid,plates,h,crust,age,boundary,temperature,currents,drainage,rivers,zero);
             var deltas=new Deltas(seed,grid,drainage,rivers,lakes,h,this::surface);
             var landmarks=new Landmarks(seed,grid,drainage,lakes,geology,rivers,floor,h,zero,zero,crust,age,zero,null);
-            forms=new ShoreForms(seed,grid,plates,h,Coasts.exposure(grid,h),temperature,currents,geology,drainage,
+            forms=new ShoreForms(seed,grid,plates,h,exposed?Coasts.exposure(grid,h):zero,temperature,currents,geology,drainage,
                     rivers,deltas,floor,landmarks);
         }
         double surface(int face,double u,double v) {
@@ -58,5 +61,41 @@ class CoastalShelfTests {
                     c.config.cellWidth()/1024,"shore distance at x="+x);
         }
         assertTrue(SEA-c.bed(23.3+300/c.config.cellWidth(),24)<14);
+    }
+
+    @Test void barriersUseTheShallowShelfUnderTheCrestAndLeaveAChannelBehind() {
+        var c=new Coast(847,32);
+        var g=c.grid;
+        // The first 200 m of sea would be 18.75 m deep on the unshaped slope.
+        double x=23.3+200/c.config.cellWidth();
+        assertTrue(SEA-g.interpolateCubic(c.h,0,2*(x+.5)/g.n-1,g.v(g.index(0,23,24)))>14);
+        assertTrue(SEA-c.bed(x,24)<14);
+        var barriers=c.forms.forms().stream().filter(f->f.kind()==ShoreForms.Kind.BARRIER_ISLAND).toList();
+        assertFalse(barriers.isEmpty(),c.forms.siting::toString);
+        for(var f:barriers) {
+            double gx=(f.ax()+f.bx())*.5,gz=(f.az()+f.bz())*.5;
+            double bed=c.bed(gx,gz);
+            assertTrue(SEA-bed>=.8&&SEA-bed<=14);
+            assertTrue(c.forms.surface(0,gx,gz,bed,SEA)>SEA);
+            double behind=f.reach()*.5/c.config.cellWidth();
+            double bx=gx-f.nx()*behind,bz=gz-f.nz()*behind;
+            assertTrue(c.forms.surface(0,bx,bz,c.bed(bx,bz),SEA)<SEA);
+            assertTrue(Math.hypot(f.ax()-f.bx(),f.az()-f.bz())*c.config.cellWidth()>=1500);
+        }
+    }
+
+    @Test void theShelfAloneCannotBuildBarsWithoutWaves() {
+        var c=new Coast(847,32,false);
+        assertTrue(c.forms.forms().stream().noneMatch(f->f.kind()==ShoreForms.Kind.BARRIER_ISLAND
+                ||f.kind()==ShoreForms.Kind.SPIT));
+    }
+
+    @Test void aSpitCanFollowTheShelfPastTheRawSlopesDepthLimit() {
+        var c=new Coast(847,32);
+        var spit=c.forms.forms().stream().filter(f->f.kind()==ShoreForms.Kind.SPIT).findFirst().orElseThrow();
+        double x=spit.bx(),z=spit.bz();
+        double raw=c.grid.interpolateCubic(c.h,0,2*(x+.5)/c.grid.n-1,2*(z+.5)/c.grid.n-1);
+        assertTrue(SEA-raw>14);
+        assertTrue(SEA-c.bed(x,z)<=14);
     }
 }
