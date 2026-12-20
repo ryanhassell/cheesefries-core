@@ -307,7 +307,7 @@ public final class AtmosphereTimeline {
         return held.isEmpty() ? 0 : held.get(held.size() - 1).frame.sourceId;
     }
 
-    /** Bumped on forget, on a new source and on every jump (a hold that ends). */
+    /** Bumped on forget, a new source, a distant window change and every jump (a hold that ends). */
     public long generation() {
         return generation;
     }
@@ -319,19 +319,26 @@ public final class AtmosphereTimeline {
 
     /** Drops every frame, the clock, the surface and the display state; the generation moves on. */
     public void forget() {
+        discardView();
+        anchored = false;
+        surface = null;
+        pointStale = 0;
+        lastPoint = null;
+        introStartGame = Double.NaN;
+        camProbe = feetProbe = null;
+    }
+
+    /** A long move invalidates the old location's frames and corrections, but the clock
+     *  anchor, current probes, distance-weighted surface and join ramp still belong to this world. */
+    private void discardView() {
         held.clear();
-        anchored = clockInit = reanchorHold = holding = shownValid = heldValid = false;
+        clockInit = reanchorHold = holding = shownValid = heldValid = false;
         heldHa = heldHb = null;
         heldSel.a = heldSel.b = sel.a = sel.b = sel2.a = sel2.b = null;
         selF.a = selF.b = selN.a = selN.b = null;
-        surface = null;
         layers.clear();
-        pointStale = 0;
-        lastPoint = null;
         blendStartGame = Double.NEGATIVE_INFINITY;
-        introStartGame = Double.NaN;
         lastFlashTick = Long.MIN_VALUE;
-        camProbe = feetProbe = null;
         java.util.Arrays.fill(offCam, 0);
         java.util.Arrays.fill(offFeet, 0);
         generation++;
@@ -384,16 +391,34 @@ public final class AtmosphereTimeline {
         if (!held.isEmpty() && held.get(held.size() - 1).frame.sourceId != frame.sourceId) forget();
         // A point may arrive before the first frame. Its provisional source must match as well.
         if (lastPoint != null && lastPoint.sourceIdLow() != (int) frame.sourceId) forget();
-        if (clock != null) {
-            offerClock(clock);
-            for (Held h : held) {
-                if (h.frame.step == frame.step && h.clock != null
-                        && clock.serverGameTime() < h.clock.serverGameTime()) return;
-            }
-        }
         boolean first = held.isEmpty();
+        if (clock != null) {
+            Held latest = null;
+            for (Held h : held) {
+                if (h.clock == null) continue;
+                if (h.frame.step == frame.step && clock.serverGameTime() < h.clock.serverGameTime()) return;
+                if (latest == null || h.clock.serverGameTime() >= latest.clock.serverGameTime()) latest = h;
+            }
+            // Outside a near window the sampler clamps to its edge. Blending that value
+            // into a distant destination makes rain follow the player across the map.
+            if (latest != null && !coversCentre(latest.frame, frame)) {
+                if (clock.serverGameTime() < latest.clock.serverGameTime()) return;
+                discardView();
+            }
+            offerClock(clock);
+        }
         correcting(() -> insert(frame, far, clock));
         if (first && !held.isEmpty()) introStartGame = gameTime;
+    }
+
+    private static boolean coversCentre(WeatherFrame old, WeatherFrame next) {
+        int dx = next.originX + next.cellsX / 2 - old.originX;
+        int dz = next.originZ + next.cellsZ / 2 - old.originZ;
+        if (old.topology == PlanetConfig.Topology.WRAPPED) {
+            dx = Math.floorMod(dx, old.globalCellsX);
+            dz = Math.floorMod(dz, old.globalCellsZ);
+        }
+        return dx >= 0 && dx < old.cellsX && dz >= 0 && dz < old.cellsZ;
     }
 
     private void insert(WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
