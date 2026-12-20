@@ -123,7 +123,9 @@ public final class RiverTypeStations {
         // measured: the station stands inside a bog's radius on the same face.
         java.util.List<PeatBogs.Bog> peatBogs = heatFields && PEAT_INPUT ? model.peatBogs().bogs() : java.util.List.of();
         Set<Integer> deltaMouths = new HashSet<>();
-        for (var d : model.deltas.deltas()) deltaMouths.add(d.mouth());
+        // Deltas also records drowned mouths to route their channels through the coast.
+        // A starved mouth builds no plain. Keep the slope and supply tests in RiverTypeLaw.
+        for (var d : model.deltas.deltas()) if (!d.starved()) deltaMouths.add(d.mouth());
 
         // ---- the stems -----------------------------------------------------------------------------------------------------
         RiverTypeCensus census = forCensus ? new RiverTypeCensus(preset, grid.config.side()).seed(seed) : null;

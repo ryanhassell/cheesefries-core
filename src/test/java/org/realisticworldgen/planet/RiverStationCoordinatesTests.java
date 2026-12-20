@@ -88,6 +88,38 @@ class RiverStationCoordinatesTests {
     }
 
     @Test
+    void drownedMouthsKeepTheirChannelWithoutClaimingADeltaPlain() {
+        var m = Fixture.MODEL;
+        Set<Integer> drowned = new HashSet<>(), plains = new HashSet<>();
+        for (var delta : m.deltas.deltas()) {
+            if (delta.inland()) continue;
+            (delta.starved() ? drowned : plains).add(delta.mouth());
+        }
+        int[] plainStations = {0}, drownedStations = {0}, estuaries = {0};
+        RiverTypeStations.walk(m, Fixture.PLAN, (stem, cells, arc, inputs) -> {
+            for (int i = 0; i < inputs.length; i++) {
+                var in = inputs[i];
+                if (!in.mouth()) continue;
+                int cell = cells[i == 0 ? 0 : (i - 1) / 16];
+                if (drowned.contains(cell)) {
+                    assertFalse(in.delta());
+                    assertNotEquals(RiverType.DELTA, RiverTypeLaw.type(in));
+                    if (RiverTypeLaw.type(in) == RiverType.ESTUARY) {
+                        assertTrue(in.slope() < .0005 && in.phi() < .3);
+                        estuaries[0]++;
+                    }
+                    drownedStations[0]++;
+                } else if (plains.contains(cell)) {
+                    assertTrue(in.delta());
+                    plainStations[0]++;
+                }
+            }
+        });
+        assertTrue(drownedStations[0] > 0 && plainStations[0] > 0);
+        assertTrue(estuaries[0] > 0 && estuaries[0] < drownedStations[0]);
+    }
+
+    @Test
     void eachCensusPickIsAWorldPositionOnItsOwnStem() {
         Set<Station> stations = new HashSet<>();
         for (int stem = 0; stem < Fixture.PLAN.stemCount(); stem++) {
