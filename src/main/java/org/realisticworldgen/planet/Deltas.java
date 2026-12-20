@@ -231,8 +231,12 @@ public final class Deltas {
             var delta=deltas.get(i);
             int span=(int)Math.ceil(extents.get(i)/cellWidth+Math.sqrt(2)/2)+1;
             int apex=delta.apexCell(),face=grid.face(apex);
+            // Clamped edges and folded corners can send several offsets to the same cell.
+            // Only entries since first belong to this mouth. Keep every other mouth in order.
+            int first=entries.size();
             for(int dz=-span;dz<=span;dz++) for(int dx=-span;dx<=span;dx++) {
                 int cell=grid.index(face,grid.x(apex)+dx,grid.z(apex)+dz);
+                if(head[cell]>=first) continue;
                 entries.add(new int[]{i,head[cell]});head[cell]=entries.size()-1;
             }
         }
@@ -255,8 +259,13 @@ public final class Deltas {
         // coast holds. A plain as wide as the delta's discharge would lay it across a narrow inlet closes the inlet with a
         // bar; the plain is narrowed with the water it is built into instead.
         int wet=0,face=grid.face(d.apexCell());
-        for(int dz=-2;dz<=2;dz++) for(int dx=-2;dx<=2;dx++) if(surface(face,d.x()+dx,d.z()+dz)<=d.level()) wet++;
-        double open=Noise.clamp(wet/25.0/.45,.3,1);
+        // Once the upper clamp is reached, further samples cannot change the plain.
+        final double openShare=.45;
+        window: for(int dz=-2;dz<=2;dz++) for(int dx=-2;dx<=2;dx++) {
+            if(surface(face,d.x()+dx,d.z()+dz)<=d.level()) wet++;
+            if(wet>=25*openShare) break window;
+        }
+        double open=Noise.clamp(wet/25.0/openShare,.3,1);
         channels.add(trace(d,0,0,d.dirX(),d.dirZ(),Math.max(trunkReach*.5,d.starved()?0:radius*.9),trunkReach*1.35,arrives,d.starved()?.5:MOUTH_FLARE,
                 d.trunk()*1.2,radius*(.3+.12*Noise.unit(key^0x51))*open,DISTRIBUTARY_DEPTH,key^0x7F4A7C15L));
         if(d.starved()) return channels.toArray(Channel[]::new);
@@ -304,8 +313,7 @@ public final class Deltas {
         double ox=hx,oz=hz,bx=hx,bz=hz;
         while(run<most) {
             double gx=d.x()+x/cellWidth,gz=d.z()+z/cellWidth;
-            double here=surface(face,gx,gz);
-            if(run>=least&&here<d.level()-OPEN_WATER) {reached=true;break;}
+            if(run>=least&&surface(face,gx,gz)<d.level()-OPEN_WATER) {reached=true;break;}
             double sx=(surface(face,gx+e,gz)-surface(face,gx-e,gz))/(2*e*cellWidth);
             double sz=(surface(face,gx,gz+e)-surface(face,gx,gz-e))/(2*e*cellWidth);
             double slope=Math.hypot(sx,sz);

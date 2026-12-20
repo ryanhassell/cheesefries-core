@@ -1098,9 +1098,13 @@ public final class PlanetModel {
      *  the ground a player actually visits should pay it. Derived from fields a restored planet rebuilds
      *  identically, so none of it is saved, and nothing here moves a column the sampler returns. */
     private volatile CaveRivers caveRivers;
+    // WaterTable may be building on another thread under the lithology lock. Its first rock
+    // profile calls rockHeat -> ecoregions, which needs the model monitor. Never wait for
+    // either dependency while holding that monitor.
+    private final Object caveRiversLock=new Object();
     public CaveRivers caveRivers() {
         CaveRivers built=caveRivers;
-        if(built==null) synchronized(this) {
+        if(built==null) synchronized(caveRiversLock) {
             built=caveRivers;
             if(built==null) caveRivers=built=timed("CaveRivers",()->new CaveRivers(this));
         }
