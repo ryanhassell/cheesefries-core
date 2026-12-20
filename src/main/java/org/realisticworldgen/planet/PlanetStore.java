@@ -2,6 +2,7 @@ package org.realisticworldgen.planet;
 
 import java.io.*;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.zip.CRC32;
 
 /** Versioned, checked generation manifest. Reject changes instead of silently moving terrain. */
@@ -11,15 +12,25 @@ public final class PlanetStore {
     public record Manifest(long seed,PlanetConfig config,int algorithm,long fingerprint) {}
     public static void verifyOrCreate(Path path,PlanetModel model) throws IOException {
         Manifest expected=new Manifest(model.seed,model.config,PlanetModel.ALGORITHM_VERSION,model.fingerprint());
-        if(Files.exists(path)) {
+        if(present(path)) {
             Manifest saved=read(path);
             if(!saved.equals(expected)) throw new IOException("Planet settings or algorithm mismatch at "+path+". Save is read-only until its original generator is restored.");
-        } else write(path,expected);
+        } else write(path,expected,false);
+    }
+    /** Only absence permits creation. In particular, a dangling link is an occupied save entry. */
+    static boolean present(Path path) throws IOException {
+        try {
+            var a=Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+            if(!a.isRegularFile()||a.isSymbolicLink()||a.isOther()) throw new IOException("Expected regular planet file: "+path);
+            return true;
+        } catch(NoSuchFileException absent) {return false;}
     }
     public static Manifest read(Path path) throws IOException {
-        long length=Files.size(path);
-        if(length<20||length>MAX_BYTES) throw new IOException("Invalid planet manifest length: "+length);
-        byte[] bytes=Files.readAllBytes(path);int payloadLength=bytes.length-8;
+        if(!present(path)) throw new NoSuchFileException(path.toString());
+        byte[] bytes;
+        try(var file=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)) {bytes=file.readNBytes(MAX_BYTES+1);}
+        if(bytes.length<20||bytes.length>MAX_BYTES) throw new IOException("Invalid planet manifest length: "+path);
+        int payloadLength=bytes.length-8;
         var crc=new CRC32();crc.update(bytes,0,payloadLength);
         try(var check=new DataInputStream(new ByteArrayInputStream(bytes,payloadLength,8))) {
             if(check.readLong()!=crc.getValue()) throw new IOException("Planet manifest checksum failed: "+path);
@@ -39,6 +50,9 @@ public final class PlanetStore {
         }
     }
     public static void write(Path path,Manifest manifest) throws IOException {
+        write(path,manifest,present(path));
+    }
+    private static void write(Path path,Manifest manifest,boolean replace) throws IOException {
         var bytes=new ByteArrayOutputStream();
         try(var out=new DataOutputStream(bytes)) {
             out.writeInt(MAGIC);out.writeInt(FORMAT);out.writeInt(manifest.algorithm);out.writeLong(manifest.seed);
@@ -52,7 +66,8 @@ public final class PlanetStore {
         Path temporary=Files.createTempFile(path.toAbsolutePath().getParent(),"planet-",".tmp");
         try {
             try(var file=FileChannelWriter.open(temporary)) { file.write(bytes.toByteArray()); }
-            Files.move(temporary,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            if(replace) Files.move(temporary,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            else Files.move(temporary,path); // ATOMIC_MOVE may replace an entry even without REPLACE_EXISTING
         } finally { Files.deleteIfExists(temporary); }
     }
     private static final class FileChannelWriter implements AutoCloseable {

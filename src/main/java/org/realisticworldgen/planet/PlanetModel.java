@@ -1967,7 +1967,7 @@ public final class PlanetModel {
     private double formed(int face,double u,double v,double gx,double gz,boolean creeks,double[] stages) {
         double h=uncarved(face,u,v,creeks);
         if(stages!=null) stages[0]=h;
-        if(FINE_EROSION&&creeks&&!FineErosion.computing()) h=fineErosion().surface(face,u,v,h);
+        if(FINE_EROSION&&creeks&&!FineErosion.computing(this)) h=fineErosion().surface(face,u,v,h);
         if(stages!=null) stages[1]=h;
         h=aeolian(face,u,v,h);
         return lakes.contain(grid,face,gx,gz,h);
@@ -1975,11 +1975,11 @@ public final class PlanetModel {
     /** RR-8a, 3.4. The ground a rill profile is traced and levelled on: the uncarved ground followed by the fine erosion, ALWAYS applied
      *  whatever flags the caller's sampler variant carries, so a profile is the same whichever variant touches its head first
      *  ({@code sampleFace}, {@code sampleUncreeked}, {@code sampleUnformed}, {@code sampleWithoutSand}, {@code craterFreeHeight}).
-     *  Pure: it never calls the sampler, the aeolian pass or the feature pass. It THROWS inside a fine-erosion tile's computation
+     *  Pure: it never calls the sampler, the aeolian pass or the feature pass. It THROWS inside this planet's fine-erosion tile computation
      *  (the erosion reads pre-channel ground alone, never a profile), and a profile built through {@link RiverFeatures#profile} cannot
      *  nest. {@code (u, v)} are face coordinates as the sampler takes them. */
     public double groundForProfile(int face,double u,double v) {
-        if(FineErosion.computing()) throw new IllegalStateException("a river profile was requested inside a FineErosion tile computation");
+        if(FineErosion.computing(this)) throw new IllegalStateException("a river profile was requested inside a FineErosion tile computation");
         if(config.topology()==PlanetConfig.Topology.CUBE) {
             var p=CubeProjection.canonical(face,u,v);face=p.face();u=p.u();v=p.v();
         } else if(config.topology()==PlanetConfig.Topology.WRAPPED) { u-=2*Math.floor((u+1)/2);v-=2*Math.floor((v+1)/2); }
@@ -2055,7 +2055,7 @@ public final class PlanetModel {
         // Channel-belt experiment seam (ChannelBeltProbe): null in production. The stages array only receives the uncarved and
         // fine-eroded ground that formed() computes anyway, so a probe changes no value below.
         var beltProbe=ChannelBeltProbe.observer;
-        double[] beltStages=beltProbe!=null&&creeks&&aeolian&&craterLakes&&!FineErosion.computing()?new double[3]:null;
+        double[] beltStages=beltProbe!=null&&creeks&&aeolian&&craterLakes&&!FineErosion.computing(this)?new double[3]:null;
         double h=formed(face,u,v,gx,gz,creeks,beltStages);
         double water=h<=config.seaLevel() ? config.seaLevel() : Double.NEGATIVE_INFINITY;
         double flow=0;
@@ -2190,7 +2190,7 @@ public final class PlanetModel {
         double reportNearest=nearest,reportChannelWater=channelWater,featureBay=0;
         // Only the FINAL sample lays features: the re-reads (uncreeked, unformed, without sand) feed the fine-erosion tiles through the sabkha creeks,
         // on worker threads where the computing flag is not set, and a feature there would ask the tile it is building for its own ground (deadlock).
-        if(creeks&&aeolian&&!FineErosion.computing()) {
+        if(creeks&&aeolian&&!FineErosion.computing(this)) {
             var fx=channels.features(face,gx,gz,cell,nearest,h,formedGround);
             if(fx!=RiverFeatures.Fx.NONE) {
                 if(fx.rillRatio()<1&&nearest>=1) {

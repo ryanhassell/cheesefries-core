@@ -25,9 +25,8 @@ import java.util.stream.IntStream;
  *  uses {@code StrictMath}.
  *
  *  <h2>The profile guard (3.4)</h2>
- *  A traced profile (a rill's line and level, built on {@code PlanetModel.groundForProfile}) must never be requested while
- *  another is being built on the same thread: that is a cycle, and {@link #profile} THROWS instead of hanging or silently
- *  falling back. */
+ *  A traced profile (a rill's line and level, built on {@code PlanetModel.groundForProfile}) cannot recursively build another
+ *  profile on its own river network. Independent planets can be sampled on the same worker. */
 public final class RiverFeatures {
     /** The kinds, in id order (3.2, 3.7, 4.3). The ordinal is the stored byte. */
     public enum Kind { RILL, POOL, KARST_POOL, SEEP, SEEP_MEADOW, SNOW_HOLLOW, APRON, OXBOW, RELICT,
@@ -123,18 +122,26 @@ public final class RiverFeatures {
     public static int rillHead(long key) {return (int)key;}
 
     // --- the profile recursion guard (3.4) --------------------------------------------------------------------------
-    private static final ThreadLocal<int[]> PROFILING=ThreadLocal.withInitial(()->new int[1]);
+    private record Active(RiverNetwork network,Active previous) {}
+    private static final ThreadLocal<Active> PROFILING=new ThreadLocal<>();
     /** Whether this thread is building a profile. */
-    public static boolean profiling() {return PROFILING.get()[0]>0;}
-    /** Builds one profile under the per-thread guard. A profile requested while another is being built on this thread throws
-     *  {@link IllegalStateException}: a profile reads only {@code PlanetModel.groundForProfile} and the axis, so a nested request is
-     *  a cycle and a bug, not a case to fall back from. The guard is released on every exit. */
+    public static boolean profiling() {return PROFILING.get()!=null;}
+    /** Callers without a known river network retain the strict per-thread recursion guard. */
     public static <T> T profile(Supplier<T> build) {
-        int[] depth=PROFILING.get();
-        if(depth[0]>0) throw new IllegalStateException("nested river profile: a profile was requested while another is being built on this thread");
-        depth[0]=1;
+        return profile(null,build);
+    }
+    /** Guard the whole active chain, including A -> B -> A, by network identity rather than seed or head number. */
+    static <T> T profile(RiverNetwork network,Supplier<T> build) {
+        var previous=PROFILING.get();
+        for(var p=previous;p!=null;p=p.previous)
+            if(network==null||p.network==null||network==p.network)
+                throw new IllegalStateException("nested river profile: a profile was requested while another is being built on this thread");
+        PROFILING.set(new Active(network,previous));
         try {return build.get();}
-        finally {depth[0]=0;}
+        finally {
+            if(previous==null) PROFILING.remove();
+            else PROFILING.set(previous);
+        }
     }
 
     // --- the build: candidates, the ordered global rework, stamping ------------------------------------------------------

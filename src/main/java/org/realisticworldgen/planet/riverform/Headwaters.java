@@ -277,12 +277,12 @@ public final class Headwaters implements RiverFeatures.Source {
     }
 
     // --- stage 2: the profile (3.4) ---------------------------------------------------------------------------------------
-    /** The head's profile, built lazily under the per-thread guard and cached; the same whichever sampler touches the head first. */
+    /** The head's profile, built lazily under this network's recursion guard and cached. */
     public Profile profile(int head) {
         Profile built = profiles.get(head);
         if (built != null) return built;
         Plan plan = plan(head);
-        built = RiverFeatures.profile(() -> build(plan));
+        built = RiverFeatures.profile(rivers, () -> build(plan));
         Profile prior = profiles.putIfAbsent(head, built);
         return prior != null ? prior : built;
     }

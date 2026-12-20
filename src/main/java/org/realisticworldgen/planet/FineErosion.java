@@ -101,7 +101,10 @@ public final class FineErosion {
     private final ConcurrentHashMap<Long,Entry> cache=new ConcurrentHashMap<>();
     private final AtomicLong clock=new AtomicLong();
     private final Object evictLock=new Object();
-    private static final ThreadLocal<int[]> COMPUTING=ThreadLocal.withInitial(()->new int[1]);
+    // A callback may sample another planet on this worker. Only active models must skip
+    // their own erosion, including the outer model in an A -> B -> A callback.
+    private record Active(PlanetModel model,Active previous) {}
+    private static final ThreadLocal<Active> COMPUTING=new ThreadLocal<>();
     /** Tiles this thread has computed, for the builders' cost report (PlanetModel.timed). */
     static final ThreadLocal<long[]> OWN=ThreadLocal.withInitial(()->new long[1]);
     /** Every tile key ever computed, to tell a first computation from a recomputation after eviction. */
@@ -123,8 +126,13 @@ public final class FineErosion {
         cube=model.config.topology()==PlanetConfig.Topology.CUBE;
         tilesAcross=Math.max(1,(side+TILE-1)/TILE);
     }
-    /** Whether this thread is inside a tile's computation, where the sampler must read the uncarved ground alone. */
-    static boolean computing() {return COMPUTING.get()[0]>0;}
+    /** Whether this thread is computing any tile (diagnostics). */
+    static boolean computing() {return COMPUTING.get()!=null;}
+    static boolean computing(PlanetModel model) {
+        for(var active=COMPUTING.get();active!=null;active=active.previous)
+            if(active.model==model) return true;
+        return false;
+    }
 
     /** One tile: the change erosion made to the uncarved ground, the sediment it laid in closed hollows, and the talus at
      *  the foot of slopes at their critical angle, each on the N by N grid whose first cell centre is at the tile's corner
@@ -485,8 +493,13 @@ public final class FineErosion {
 
     private Tile compute(int face,int tx,int tz) {
         if(open(face,tx,tz)) return EMPTY;
-        int[] depth=COMPUTING.get();depth[0]++;
-        try {return erode(face,tx,tz);} finally {depth[0]--;}
+        var previous=COMPUTING.get();
+        COMPUTING.set(new Active(model,previous));
+        try {return erode(face,tx,tz);}
+        finally {
+            if(previous==null) COMPUTING.remove();
+            else COMPUTING.set(previous);
+        }
     }
     private static final Tile EMPTY=new Tile(null,null,null,null);
     /** Whether a tile's whole domain is open sea: every coarse cell in it and two beyond stands two metres or more under the
