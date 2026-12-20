@@ -11,7 +11,7 @@ class TimelineRefreshTests {
     private static final SamplerTestFrames.Grid WET = new SamplerTestFrames.Grid(32, 512)
             .all(PRECIP, .01).all(CLOUD_LOW, .8).all(WIND_X, 10);
 
-    private static WindowCodec.Window packet(int source, long game, long target, int step, boolean rain) {
+    private static WindowCodec.Window packet(long source, long game, long target, int step, boolean rain) {
         var f = (rain ? WET : DRY).frame(step, source);
         return WindowCodec.decode(WindowCodec.encode(WeatherFrame.packetWindow(f, 16, 16), FarWindow.of(f, 16, 16),
                 new WindowCodec.Clock(game, target, 1)));
@@ -99,6 +99,38 @@ class TimelineRefreshTests {
             assertEquals(once.sampleAt(0, 65, 0, 63, 0, null).windX,
                     burst.sampleAt(0, 65, 0, 63, 0, null).windX);
         }
+    }
+
+    @Test
+    void replayFromTheDepartedSourceCannotTakeOverButANewerReturnCan() {
+        var t = running();
+        t.offerWindow(0, packet(2, 0, 0, 0, false));
+        var current = t.advance(0, PROBE, PROBE);
+        assertEquals(2, current.sourceId());
+        for (int previous : new int[]{9949, 9950}) {
+            t.offerWindow(1, packet(1, previous, previous, 99, true));
+            assertEquals(2, t.sourceId());
+            assertEquals(current.generation(), t.generation());
+            assertEquals(0, t.sampleAt(0, 65, 0, 63, 0, null).cloudLow);
+        }
+        t.offerWindow(9951, packet(1, 9951, 9951, 99, true));
+        assertEquals(1, t.sourceId());
+        assertEquals(current.generation() + 1, t.generation());
+        assertTrue(t.sampleAt(0, 65, 0, 63, 0, null).cloudLow > .5);
+    }
+
+    @Test
+    void sourceOrderingUsesTheFullIdAndEndsAtAnExplicitDisconnect() {
+        var t = running();
+        t.offerWindow(100, packet(2, 100, 100, 1, false));
+        long other = (1L << 32) + 1;
+        t.offerWindow(5, packet(other, 5, 5, 0, false));
+        assertEquals(other, t.sourceId());
+        t.forget();
+        t.offerWindow(0, packet(3, 0, 0, 0, false));
+        t.offerWindow(1, packet(2, 1, 1, 0, false));
+        assertEquals(2, t.sourceId());
+        assertEquals(1, t.weatherTick(0));
     }
 
     @Test

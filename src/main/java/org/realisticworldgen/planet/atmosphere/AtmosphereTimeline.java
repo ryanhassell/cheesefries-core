@@ -258,6 +258,9 @@ public final class AtmosphereTimeline {
 
     private final ArrayList<Held> held = new ArrayList<>();
     private long generation;
+    // Only compare timestamps from the same source, within the current connection.
+    private record DepartedWindow(long sourceId, long serverGameTime) {}
+    private DepartedWindow departed;
 
     // clock
     private boolean anchored, clockInit;
@@ -327,6 +330,7 @@ public final class AtmosphereTimeline {
     /** Drops every frame, the clock, the surface and the display state; the generation moves on. */
     public void forget() {
         discardView();
+        departed = null;
         anchored = false;
         surface = null;
         pointStale = 0;
@@ -410,7 +414,20 @@ public final class AtmosphereTimeline {
 
     private void offerFrame(long gameTime, WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
         if (frame == null) return;
-        if (!held.isEmpty() && held.get(held.size() - 1).frame.sourceId != frame.sourceId) forget();
+        if (!held.isEmpty() && sourceId() != frame.sourceId) {
+            // A replay of the source we just left is not a new dimension change.
+            if (clock != null && departed != null && departed.sourceId == frame.sourceId
+                    && clock.serverGameTime() <= departed.serverGameTime) return;
+            WindowCodec.Clock latest = null;
+            for (Held h : held) {
+                if (h.clock != null && (latest == null || h.clock.serverGameTime() > latest.serverGameTime())) {
+                    latest = h.clock;
+                }
+            }
+            long previous = sourceId();
+            forget();
+            if (latest != null) departed = new DepartedWindow(previous, latest.serverGameTime());
+        }
         // A point may arrive before the first frame. Its provisional source must match as well.
         if (lastPoint != null && lastPoint.sourceIdLow() != (int) frame.sourceId) forget();
         boolean first = held.isEmpty();
