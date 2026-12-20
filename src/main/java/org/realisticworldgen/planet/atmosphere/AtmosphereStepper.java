@@ -317,6 +317,17 @@ public final class AtmosphereStepper {
             }
             if (badIn > 0 || nonFiniteObjects(work) > 0) sanitized += AtmosState.sanitize(work, climatology(tick0, sunTick));
 
+            // Older saves can contain a newly commanded low on another copy of the map.
+            // Fold the working copy before wind and steering read the system's latitude.
+            if (topo.wrapped()) {
+                for (var system : work.systems) {
+                    if (topo.onMap(system.x, system.z)) continue;
+                    double[] position = topo.wrap(system.x, system.z);
+                    system.x = position[0];
+                    system.z = position[1];
+                }
+            }
+
             // 1. wind and pressure from state k.
             // The step's wind arrays are the stepper's own, reused every step (T29p): each is written in full before it
             // is read, and nothing the step returns keeps a reference to one (the frame copies them).

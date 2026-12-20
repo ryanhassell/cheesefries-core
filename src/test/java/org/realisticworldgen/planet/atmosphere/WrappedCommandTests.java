@@ -48,6 +48,36 @@ class WrappedCommandTests {
     }
 
     @Test
+    void anAlreadySpawnedLowFromAnOlderSaveUsesTheWrappedLatitudeOnItsFirstMove() {
+        var local = StepperRuns.stepper(true, 1);
+        var resumed = StepperRuns.stepper(true, 1);
+        var initial = StepperRuns.start(local, START);
+        var cmd = Perturbations.command(Perturbation.Kind.RAIN, 77, initial.step, 512, -2048, 1, 4000, true);
+        var original = local.step(initial, new StepInput(initial.step, 400, StepperRuns.sun(START),
+                List.of(cmd), false, 3)).next();
+        // Prior builds wrapped the command as it drifted but saved the newborn
+        // low on the player's copy until the next step moved it.
+        var previous = original.copy();
+        previous.systems.getFirst().x += 8192;
+        previous.systems.getFirst().z += 8192;
+        var next = new StepInput(previous.step, 400, StepperRuns.sun(START + 400), List.of(), false, 3);
+        var bytes = AtmosCodec.encode(previous, next, local.ledger(), List.of(),
+                AtmosCodec.ServiceCounters.fresh(), SEED);
+        assertNotNull(bytes);
+        var old = AtmosCodec.decode(bytes, SEED).parts();
+        assertArrayEquals(previous.digest(), old.state().digest());
+        var ledger = PrecipitationLedger.of(resumed.statics(), StepperRuns.model(true), START + 400);
+        assertNull(old.restoreLedger(ledger));
+        resumed.useLedger(ledger);
+        var a = local.step(original, next);
+        var b = resumed.step(old.state(), next);
+        assertFalse(a.rejected() || b.rejected());
+        assertEquals(a.next().systems.getFirst().z, b.next().systems.getFirst().z);
+        assertArrayEquals(a.next().digest(), b.next().digest());
+        assertArrayEquals(previous.digest(), old.state().digest(), "the loaded save must stay intact");
+    }
+
+    @Test
     void allLocalCommandsUseTheSameWrappedCenterAndBoundedCommandsKeepTheirHalo() {
         for (boolean wrap : new boolean[]{true, false}) {
             var st = StepperRuns.statics(wrap);
