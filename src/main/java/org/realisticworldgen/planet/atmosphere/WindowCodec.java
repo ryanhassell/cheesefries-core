@@ -87,6 +87,31 @@ public final class WindowCodec {
     // ---- window ----
 
     public static byte[] encode(WeatherFrame near, FarWindow far, Clock clock) {
+        return encode(near, far, clock, null);
+    }
+
+    /**
+     * For peers supporting precise wind. Returns null for an ordinary window or when only
+     * quantised records are available, so callers can use the existing packet unchanged.
+     * The original bytes are followed by two doubles per selected vortex in decoded order
+     * (signed id then kind), up to 256 bytes. No ids or coordinates are duplicated.
+     */
+    public static byte[] encodeWind(WeatherFrame full, WeatherFrame near, FarWindow far, Clock clock) {
+        if (full == null || near == null || full.sourceId != near.sourceId || full.step != near.step
+                || full.motionScale != near.motionScale) throw new IllegalArgumentException("mismatched weather frames");
+        if (!full.hasPhysicalVortexVelocities() || near.vortices.length == 0) return null;
+        return encode(near, far, clock, full);
+    }
+
+    private static final Comparator<VortexRec> VORTEX_ORDER =
+            Comparator.comparingInt(VortexRec::idLow).thenComparingInt(VortexRec::kind);
+
+    private static boolean validWind(double component) {
+        // Includes the entire legacy range even when interpreting a velocity byte at 5%.
+        return Math.abs(component) <= 640;
+    }
+
+    private static byte[] encode(WeatherFrame near, FarWindow far, Clock clock, WeatherFrame full) {
         if (near == null || clock == null) throw new IllegalArgumentException("frame and clock required");
         if (near.cellsX != NEAR_SIZE || near.cellsZ != NEAR_SIZE) {
             throw new IllegalArgumentException("a packet window is " + NEAR_SIZE + " x " + NEAR_SIZE + " cells");
@@ -112,7 +137,18 @@ public final class WindowCodec {
 
         List<VortexRec> vortices = chooseVortices(near.vortices, centreX, centreZ);
 
-        ByteBuffer b = ByteBuffer.allocate(size(far != null, cells.size(), systems.size(), vortices.size()));
+        int bytes = size(far != null, cells.size(), systems.size(), vortices.size());
+        double[] wind = null;
+        if (full != null) {
+            if (vortices.isEmpty()) return null;
+            VortexRec[] picked = vortices.toArray(new VortexRec[0]);
+            Arrays.sort(picked, VORTEX_ORDER);
+            wind = full.physicalVortexVelocities(picked);
+            if (wind == null) return null;
+            for (double component : wind) if (!validWind(component)) return null;
+            bytes += Double.BYTES * wind.length;
+        }
+        ByteBuffer b = ByteBuffer.allocate(bytes);
         b.put((byte) VERSION).put((byte) (far != null ? FLAG_FAR : 0)).put((byte) Math.clamp(near.health, 0, 255))
                 .put((byte) near.topology.ordinal()).put((byte) cells.size()).put((byte) systems.size());
         b.putLong(near.sourceId).putLong(near.step).putInt(near.originX).putInt(near.originZ)
@@ -125,6 +161,7 @@ public final class WindowCodec {
         for (CellRec c : cells) c.write(b);
         for (SysRec s : systems) s.write(b);
         for (VortexRec v : vortices) v.write(b);
+        if (wind != null) for (double component : wind) b.putDouble(component);
         return b.array();
     }
 
@@ -168,6 +205,15 @@ public final class WindowCodec {
 
     /** Decode the original packet bytes with the generating frame's scale when the transport supplies it. */
     public static Window decode(byte[] data, double motionScale) {
+        return decode(data, motionScale, false);
+    }
+
+    /** Decode only a negotiated wind window. The ordinary decoder rejects the extra bytes. */
+    public static Window decodeWind(byte[] data, double motionScale) {
+        return decode(data, motionScale, true);
+    }
+
+    private static Window decode(byte[] data, double motionScale, boolean precise) {
         if (data == null || data.length < HEADER_BYTES + NEAR_BYTES) throw new IllegalArgumentException("short window packet");
         ByteBuffer b = ByteBuffer.wrap(data);
         int version = b.get() & 0xFF, flags = b.get() & 0xFF, health = b.get() & 0xFF, topo = b.get() & 0xFF;
@@ -181,7 +227,11 @@ public final class WindowCodec {
         }
         boolean far = (flags & FLAG_FAR) != 0;
         if (nVortices > WeatherFrame.PACKET_MAX_VORTICES) throw new IllegalArgumentException("too many vortex records");
-        if (data.length != size(far, nCells, nSystems, nVortices)) throw new IllegalArgumentException("window packet length");
+        if (precise && nVortices == 0) throw new IllegalArgumentException("empty wind extension");
+        int extra = precise ? 2 * Double.BYTES * nVortices : 0;
+        if (data.length != size(far, nCells, nSystems, nVortices) + extra) {
+            throw new IllegalArgumentException("window packet length");
+        }
         long sourceId = b.getLong(), step = b.getLong();
         int ox = b.getInt(), oz = b.getInt(), gx = b.getShort() & 0xFFFF, gz = b.getShort() & 0xFFFF;
         double cellWidth = b.getDouble();
@@ -230,10 +280,24 @@ public final class WindowCodec {
         }
         Arrays.sort(cells, Comparator.comparingInt(CellRec::idLow));
         Arrays.sort(systems, Comparator.comparingInt(SysRec::idLow));
-        Arrays.sort(vortices, Comparator.comparingInt(VortexRec::idLow).thenComparingInt(VortexRec::kind));
+        Arrays.sort(vortices, VORTEX_ORDER);
+        double[] wind = null;
+        if (precise) {
+            wind = new double[2 * nVortices];
+            for (int i = 0; i < nVortices; ++i) {
+                if (i > 0 && VORTEX_ORDER.compare(vortices[i - 1], vortices[i]) == 0) {
+                    throw new IllegalArgumentException("duplicate vortex key");
+                }
+                wind[2 * i] = b.getDouble();
+                wind[2 * i + 1] = b.getDouble();
+                if (!validWind(wind[2 * i]) || !validWind(wind[2 * i + 1])) {
+                    throw new IllegalArgumentException("bad physical wind");
+                }
+            }
+        }
         WeatherFrame frame = new WeatherFrame(step, step * AtmosState.STEP_TICKS, sourceId, ox, oz, NEAR_SIZE, NEAR_SIZE,
                 gx, gz, cellWidth, PlanetConfig.Topology.values()[topo], health, season, sun, grid, cells, systems,
-                vortices, 0, motionScale);
+                vortices, 0, motionScale, wind);
         return new Window(frame, farWindow, new Clock(game, target, clockRate));
     }
 

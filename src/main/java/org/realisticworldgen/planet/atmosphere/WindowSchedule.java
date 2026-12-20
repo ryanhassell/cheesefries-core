@@ -47,6 +47,7 @@ public final class WindowSchedule {
         boolean hasPosition;
         int windows;
         private int[] previousCells;
+        private boolean retry;
 
         /** Build a packet using this player's last successful send, including earlier frames of a join triple. */
         public WeatherFrame packetWindow(WeatherFrame frame, int centreX, int centreZ) {
@@ -57,6 +58,22 @@ public final class WindowSchedule {
         public void sentWindow(WeatherFrame near) {
             previousCells = new int[near.cells.length];
             for (int i = 0; i < previousCells.length; i++) previousCells[i] = near.cells[i].idLow();
+        }
+
+        /**
+         * Enqueue a planned set of frames. A synchronous failure may have queued only
+         * part of it. Discard the provisional step and cell selection so the next
+         * attempt sends a complete, coherent triple, even if no new step arrived.
+         */
+        public void deliver(Runnable send) {
+            try {
+                send.run();
+            } catch (RuntimeException failure) {
+                retry = true;
+                sentStep = Long.MIN_VALUE;
+                previousCells = null;
+                throw failure;
+            }
         }
 
         /** The newest step this player was sent, or {@link Long#MIN_VALUE}. */
@@ -83,7 +100,13 @@ public final class WindowSchedule {
                             double x, double z) {
         boolean fresh = s.dimension == null || !s.dimension.equals(dimension) || s.sourceId != sourceId;
         boolean teleported = s.hasPosition && !fresh && squared(x - s.lastX, z - s.lastZ) > TELEPORT_BLOCKS * TELEPORT_BLOCKS;
-        if (fresh || teleported) {
+        // Bound repeated failures on one connection. A new source, dimension or
+        // rewound server clock must not wait for an old deadline.
+        if (s.retry && !fresh && gameTick >= s.lastSendTick && gameTick - s.lastSendTick < MIN_GAP_TICKS) {
+            return Plan.NONE;
+        }
+        if (fresh || teleported || s.retry) {
+            s.retry = false;
             s.previousCells = null;
             s.dimension = dimension;
             s.sourceId = sourceId;
@@ -143,6 +166,7 @@ public final class WindowSchedule {
         s.seenAt = Long.MIN_VALUE;
         s.lastSendTick = Long.MIN_VALUE;
         s.hasPosition = false;
+        s.retry = false;
         s.windows = 0;
     }
 }

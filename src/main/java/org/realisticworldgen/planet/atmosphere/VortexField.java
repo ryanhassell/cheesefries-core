@@ -59,9 +59,9 @@ final class VortexField {
 
     // ----------------------------------------------------------------------------------------------- pairing
 
-    /** One id's records in the two frames: {@code a} or {@code b} is null for a newcomer or a dropped record. */
+    /** Record indices in each frame, or -1 for a newcomer or a dropped record. */
     static final class Pair {
-        VortexRec a, b;
+        int a = -1, b = -1;
         int idLow;
     }
 
@@ -104,18 +104,20 @@ final class VortexField {
             return;
         }
         TreeMap<Long, Pair> m = new TreeMap<>();
-        for (VortexRec r : p.a.vortices) {
+        for (int j = 0; j < p.a.vortices.length; j++) {
+            VortexRec r = p.a.vortices[j];
             if (!finite(r)) continue;
-            m.computeIfAbsent(key(r), k -> new Pair()).a = r;
+            m.computeIfAbsent(key(r), k -> new Pair()).a = j;
         }
-        for (VortexRec r : p.b.vortices) {
+        for (int j = 0; j < p.b.vortices.length; j++) {
+            VortexRec r = p.b.vortices[j];
             if (!finite(r)) continue;
-            m.computeIfAbsent(key(r), k -> new Pair()).b = r;
+            m.computeIfAbsent(key(r), k -> new Pair()).b = j;
         }
         pairs = new Pair[m.size()];
         int i = 0;
         for (Pair pr : m.values()) {
-            pr.idLow = (pr.b != null ? pr.b : pr.a).idLow();
+            pr.idLow = (pr.b >= 0 ? p.b.vortices[pr.b] : p.a.vortices[pr.a]).idLow();
             pairs[i++] = pr;
         }
     }
@@ -157,7 +159,8 @@ final class VortexField {
 
     /** The interpolated vortex of a pair, or null when it is gone (presence 0). */
     private static VortexView fill(Pair pr, WeatherSampler.Pairing p, double alpha, double extra) {
-        VortexRec ra = pr.a, rb = pr.b;
+        VortexRec ra = pr.a < 0 ? null : p.a.vortices[pr.a];
+        VortexRec rb = pr.b < 0 ? null : p.b.vortices[pr.b];
         boolean both = ra != null && rb != null;
         double presence = both ? 1 : rb != null ? AtmosMath.smooth(alpha) : 1 - AtmosMath.smooth(alpha);
         if (!(presence > 0)) return null;
@@ -184,36 +187,46 @@ final class VortexField {
         if (both) {
             x = ra.x() + alpha * p.sepX(ra.x(), rb.x());
             z = ra.z() + alpha * p.sepZ(ra.z(), rb.z());
-            vx = lerp(ra.vx() * VortexRec.VELOCITY_STEP, rb.vx() * VortexRec.VELOCITY_STEP, alpha);
-            vz = lerp(ra.vz() * VortexRec.VELOCITY_STEP, rb.vz() * VortexRec.VELOCITY_STEP, alpha);
+            vx = lerp(p.a.vortexTravelX(pr.a), p.b.vortexTravelX(pr.b), alpha);
+            vz = lerp(p.a.vortexTravelZ(pr.a), p.b.vortexTravelZ(pr.b), alpha);
         } else if (rb != null) {
-            vx = rb.vx() * VortexRec.VELOCITY_STEP;
-            vz = rb.vz() * VortexRec.VELOCITY_STEP;
+            vx = p.b.vortexTravelX(pr.b);
+            vz = p.b.vortexTravelZ(pr.b);
             x = rb.x() - vx * spanS * (1 - alpha);
             z = rb.z() - vz * spanS * (1 - alpha);
         } else {
-            vx = ra.vx() * VortexRec.VELOCITY_STEP;
-            vz = ra.vz() * VortexRec.VELOCITY_STEP;
+            vx = p.a.vortexTravelX(pr.a);
+            vz = p.a.vortexTravelZ(pr.a);
             x = ra.x() + vx * spanS * alpha;
             z = ra.z() + vz * spanS * alpha;
         }
         x += vx * extraS;
         z += vz * extraS;
-        x = WeatherSampler.fold(x, p.sideX);
-        z = WeatherSampler.fold(z, p.sideZ);
+        // A bounded storm may still affect this edge while its centre is out in the halo.
+        if (p.wrapped) {
+            x = WeatherSampler.fold(x, p.sideX);
+            z = WeatherSampler.fold(z, p.sideZ);
+        }
         v.x = (float) x;
         v.z = (float) z;
         v.vx = (float) vx;
         v.vz = (float) vz;
-        if (both && p.a.motionScale != p.b.motionScale) {
-            v.carryX = lerp(ra.vx() * VortexRec.VELOCITY_STEP / p.a.motionScale,
-                    rb.vx() * VortexRec.VELOCITY_STEP / p.b.motionScale, alpha);
-            v.carryZ = lerp(ra.vz() * VortexRec.VELOCITY_STEP / p.a.motionScale,
-                    rb.vz() * VortexRec.VELOCITY_STEP / p.b.motionScale, alpha);
-        } else {
+        // A new endpoint can have precise velocity while a held older one has only travel bytes.
+        // Recover each independently. Preserve the old rounding for legacy pairs at one speed.
+        boolean precise = ra != null && p.a.hasPhysicalVortexVelocities()
+                || rb != null && p.b.hasPhysicalVortexVelocities();
+        if (!precise && (!both || p.a.motionScale == p.b.motionScale)) {
             double real = 1.0 / (ra != null ? p.a : p.b).motionScale;
             v.carryX = v.vx * real;
             v.carryZ = v.vz * real;
+        } else if (both) {
+            v.carryX = lerp(p.a.vortexCarryX(pr.a), p.b.vortexCarryX(pr.b), alpha);
+            v.carryZ = lerp(p.a.vortexCarryZ(pr.a), p.b.vortexCarryZ(pr.b), alpha);
+        } else {
+            WeatherFrame frame = ra != null ? p.a : p.b;
+            int index = ra != null ? pr.a : pr.b;
+            v.carryX = frame.vortexCarryX(index);
+            v.carryZ = frame.vortexCarryZ(index);
         }
 
         boolean cyclone = near.isCyclone();
@@ -544,8 +557,8 @@ final class VortexField {
         v.kind = CellView.KIND_TC_TOWER;
         v.stage = (byte) ConvectiveCell.Stage.MATURE.ordinal();
         v.generation = 0;
-        v.x = (float) WeatherSampler.fold(t.x, c.sideX);
-        v.z = (float) WeatherSampler.fold(t.z, c.sideZ);
+        v.x = (float) (c.wrapped ? WeatherSampler.fold(t.x, c.sideX) : t.x);
+        v.z = (float) (c.wrapped ? WeatherSampler.fold(t.z, c.sideZ) : t.z);
         v.vx = (float) t.vx;
         v.vz = (float) t.vz;
         v.r = (float) (t.r0 * t.weight);

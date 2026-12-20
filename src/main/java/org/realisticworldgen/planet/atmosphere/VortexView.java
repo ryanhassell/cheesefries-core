@@ -27,9 +27,9 @@ public final class VortexView {
     public double overWaterFrac;
     /** The track centre (blocks) and, for a tornado, the wobbled centre the wind field is centred on. */
     public float x, z, cx, cz;
-    /** Motion, m/s. */
+    /** Travel velocity in m/s, including the generating frame's motion scale. */
     public float vx, vz;
-    /** Real carried-wind velocity in m/s, recovered before interpolating frames with different travel rates. */
+    /** Physical carried wind in m/s. Ordinary packet records estimate this from quantised travel. */
     public double carryX, carryZ;
     /** A cyclone's maximum wind or a tornado's current wind, m/s (before {@link #presence}). */
     public float vmax;

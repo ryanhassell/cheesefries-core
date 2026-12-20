@@ -276,6 +276,8 @@ public final class AtmosphereTimeline {
     private final List<CellView> cellsF = new ArrayList<>(), cellsN = new ArrayList<>(), cellsP = new ArrayList<>();
     private final List<CellView> jumpCells = new ArrayList<>();
     private int pointStale;
+    private boolean pendingPoint;
+    private int pendingSourceLow;
     private double pointGame;
 
     // display state
@@ -324,6 +326,7 @@ public final class AtmosphereTimeline {
         surface = null;
         layers.clear();
         pointStale = 0;
+        pendingPoint = false;
         blendStartGame = Double.NEGATIVE_INFINITY;
         introStartGame = Double.NaN;
         lastFlashTick = Long.MIN_VALUE;
@@ -336,14 +339,25 @@ public final class AtmosphereTimeline {
 
     /** A decoded window packet: a new source clears the view first, then the clock anchor and the frames are taken. */
     public void offerWindow(long gameTime, WindowCodec.Window w) {
-        if (!held.isEmpty() && held.get(held.size() - 1).frame.sourceId != w.near().sourceId()) forget();
+        if ((!held.isEmpty() && sourceId() != w.near().sourceId())
+                || (pendingPoint && pendingSourceLow != (int) w.near().sourceId())) forget();
         offerClock(w.clock());
         offerFrame(gameTime, w.near(), w.far());
     }
 
     /** A decoded point packet: the clock anchor, the surface values and the stale age. A foreign source is dropped. */
     public void offerPoint(long gameTime, WindowCodec.Point p) {
-        if (!held.isEmpty() && (int) held.get(held.size() - 1).frame.sourceId != p.sourceIdLow()) return;
+        tryOfferPoint(gameTime, p);
+    }
+
+    /** Return false if this point must also be ignored by the client's health monitor. */
+    public boolean tryOfferPoint(long gameTime, WindowCodec.Point p) {
+        if (!held.isEmpty() && (int) sourceId() != p.sourceIdLow()) return false;
+        if (held.isEmpty()) {
+            if (pendingPoint && pendingSourceLow != p.sourceIdLow()) forget();
+            pendingPoint = true;
+            pendingSourceLow = p.sourceIdLow();
+        }
         offerClock(p.clock());
         double waterNeutral = waterNeutral();
         FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral) : null;
@@ -354,6 +368,7 @@ public final class AtmosphereTimeline {
             pointStale = stale;
             pointGame = gameTime;
         });
+        return true;
     }
 
     /** Sets the clock anchor: the server's game time paired with the weather tick it maps to. */
@@ -370,7 +385,9 @@ public final class AtmosphereTimeline {
      */
     public void offerFrame(long gameTime, WeatherFrame frame, FarWindow far) {
         if (frame == null) return;
-        if (!held.isEmpty() && held.get(held.size() - 1).frame.sourceId != frame.sourceId) forget();
+        if ((!held.isEmpty() && sourceId() != frame.sourceId)
+                || (pendingPoint && pendingSourceLow != (int) frame.sourceId)) forget();
+        pendingPoint = false;
         boolean first = held.isEmpty();
         correcting(() -> insert(frame, far));
         if (first && !held.isEmpty()) introStartGame = gameTime;

@@ -143,11 +143,13 @@ public final class FrameQuantizer {
         SysRec[] systems = new SysRec[ss.length];
         for (int k = 0; k < ss.length; k++) systems[k] = systemRecord(ss[k], t);
 
-        VortexRec[] vortices = vortexRecords(state, t);
+        int count = state.cyclones.size() + state.tornadoes.size();
+        double[] physicalXZ = count == 0 ? null : new double[2 * count];
+        VortexRec[] vortices = vortexRecords(state, t, physicalXZ);
 
         return new WeatherFrame(state.step, state.step * AtmosState.STEP_TICKS, sourceId, 0, 0, grid.n(),
                 grid.faces() * grid.n(), grid.n(), grid.faces() * grid.n(), grid.cellWidth(), grid.topology(), health,
-                seasonPhase, sunFrac, g, cells, systems, vortices, t.clamped, t.motion);
+                seasonPhase, sunFrac, g, cells, systems, vortices, t.clamped, t.motion, physicalXZ);
     }
 
     /** Writes the 19 bytes of grid cell {@code i} into {@code g} at {@code i · 19} (layout of 4.3, revision 2). */
@@ -253,13 +255,32 @@ public final class FrameQuantizer {
      * allocating nothing but the empty array, when the state holds no vortex, so a frame with no vortex is as phase 1's.
      */
     static VortexRec[] vortexRecords(AtmosState state, Tally t) {
+        return vortexRecords(state, t, null);
+    }
+
+    // Sort the original components with the wire record. In particular, list order and the low
+    // 32 bits of the id alone cannot distinguish a tornado from a cyclone with the same idLow.
+    private record MovingVortex(VortexRec record, double vx, double vz) {}
+
+    private static VortexRec[] vortexRecords(AtmosState state, Tally t, double[] physicalXZ) {
         int n = state.cyclones.size() + state.tornadoes.size();
         if (n == 0) return WeatherFrame.NO_VORTICES;
-        VortexRec[] out = new VortexRec[n];
+        MovingVortex[] moving = new MovingVortex[n];
         int i = 0;
-        for (TropicalCyclone c : state.cyclones) out[i++] = cycloneRecord(c, t);
-        for (Tornado k : state.tornadoes) out[i++] = tornadoRecord(k, t);
-        Arrays.sort(out, Comparator.comparingInt(VortexRec::idLow).thenComparingInt(VortexRec::kind));
+        for (TropicalCyclone c : state.cyclones) moving[i++] = new MovingVortex(cycloneRecord(c, t), c.vx, c.vz);
+        for (Tornado k : state.tornadoes) moving[i++] = new MovingVortex(tornadoRecord(k, t), k.vx, k.vz);
+        Arrays.sort(moving, Comparator.comparingInt((MovingVortex v) -> v.record.idLow())
+                .thenComparingInt(v -> v.record.kind()));
+        VortexRec[] out = new VortexRec[n];
+        for (int j = 0; j < n; j++) {
+            MovingVortex v = moving[j];
+            out[j] = v.record;
+            if (physicalXZ != null) {
+                // The wire encoder has already counted invalid inputs. Keep the published view finite.
+                physicalXZ[2 * j] = Float.isFinite((float) (v.vx * t.motion)) ? v.vx : 0;
+                physicalXZ[2 * j + 1] = Float.isFinite((float) (v.vz * t.motion)) ? v.vz : 0;
+            }
+        }
         return out;
     }
 
