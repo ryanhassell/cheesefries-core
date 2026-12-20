@@ -38,18 +38,40 @@ public final class SurfaceMicroclimate {
     public static Sample sampleWithSunOffset(PlanetModel model,double blockX,double blockZ,long weatherTick,
                                              long sunOffsetTicks,double rainIntensity,double convective) {
         if(sunOffsetTicks<0||sunOffsetTicks>=Year.TICKS_A_DAY)throw new IllegalArgumentException("sun offset outside one day");
-        var grid=model.grid;
-        int cell=grid.cellAt(blockX,blockZ);
+        var g=model.grid;
+        var p=g.facePoint(blockX,blockZ);
+        double gx=(p.u()+1)*.5*g.n-.5,gz=(p.v()+1)*.5*g.n-.5;
+        // The daily snow forcing samples cell centers. Keep its single-cell path even
+        // when converting world coordinates back to the grid incurs a rounding error.
+        if(Math.abs(gx-Math.rint(gx))<1e-10)gx=Math.rint(gx);
+        if(Math.abs(gz-Math.rint(gz))<1e-10)gz=Math.rint(gz);
+        int x=(int)Math.floor(gx),z=(int)Math.floor(gz);
+        var inputs=row(model,p.face(),x,z,gx-x,weatherTick);
+        if(gz!=z)inputs=inputs.blend(row(model,p.face(),x,z+1,gx-x,weatherTick),gz-z);
         var wind=LocalWind.sample(model,blockX,blockZ,weatherTick,convective);
-        double sky=skyView(model,cell);
-        double water=nearbyWater(model,cell);
         double day=Math.floorMod(weatherTick+sunOffsetTicks,Year.TICKS_A_DAY)/(double)Year.TICKS_A_DAY;
         // Minecraft's day begins at morning; maximum sun is one quarter day later and sunset is halfway through.
         double sun=Math.max(0,Math.sin(2*Math.PI*(day+.0)));
         double cloud=1-.65*Noise.clamp(rainIntensity,0,1);
-        double shortwave=850*sun*sky*cloud;
-        double air=airCelsius(model,cell,weatherTick);
-        return solve(air,model.moisture(cell),water,sky,shortwave,wind.metresPerSecond(),rainIntensity);
+        double shortwave=850*sun*inputs.sky*cloud;
+        return solve(inputs.air,inputs.moisture,inputs.water,inputs.sky,shortwave,wind.metresPerSecond(),rainIntensity);
+    }
+
+    // Blend the seasonal air at each corner, not the latitudes. Wrapped poles
+    // have opposite seasons and a mean latitude would invent a tropical strip.
+    private record Inputs(double air,double moisture,double water,double sky) {
+        static Inputs at(PlanetModel m,int cell,long tick) {
+            return new Inputs(airCelsius(m,cell,tick),m.moisture(cell),nearbyWater(m,cell),skyView(m,cell));
+        }
+        Inputs blend(Inputs b,double t) {
+            return new Inputs(Noise.lerp(air,b.air,t),Noise.lerp(moisture,b.moisture,t),
+                    Noise.lerp(water,b.water,t),Noise.lerp(sky,b.sky,t));
+        }
+    }
+
+    private static Inputs row(PlanetModel model,int face,int x,int z,double t,long tick) {
+        var a=Inputs.at(model,model.grid.index(face,x,z),tick);
+        return t==0?a:a.blend(Inputs.at(model,model.grid.index(face,x+1,z),tick),t);
     }
 
     /**

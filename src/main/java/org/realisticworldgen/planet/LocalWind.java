@@ -31,6 +31,11 @@ public final class LocalWind {
     /** Samples an exact block column, keeping daily variation continuous between coarse cells and over topology seams. */
     public static Sample sample(PlanetModel model,double blockX,double blockZ,long weatherTick,double convective) {
         var grid=model.grid;
+        if(model.config.topology()==PlanetConfig.Topology.WRAPPED) {
+            double side=model.config.side();
+            blockX-=side*Math.floor(blockX/side+.5);
+            blockZ-=side*Math.floor(blockZ/side+.5);
+        }
         var point=grid.facePoint(blockX,blockZ);
         int face=point.face();
         // Match the precipitation catalog's climate-latitude convention on both flat and cube planets.
@@ -39,7 +44,17 @@ public final class LocalWind {
         double latitude=model.config.topology()==PlanetConfig.Topology.CUBE
                 ?Math.asin(Noise.clamp(CubeProjection.direction(face,point.u(),point.v()).y(),-1,1))/(Math.PI/2)
                 :Noise.clamp(point.v(),-1,1);
-        double season=seasonalPressureFactor(latitude,weatherTick);
+        double season;
+        if(model.config.topology()==PlanetConfig.Topology.WRAPPED) {
+            // Like the wind grid, a translated column must see the same season. The last
+            // north and south cell centers are neighbors, with opposite seasonal forcing.
+            double edge=1-1.0/grid.n;
+            season=seasonalPressureFactor(Math.clamp(latitude,-edge,edge),weatherTick);
+            if(Math.abs(latitude)>edge) {
+                double opposite=seasonalPressureFactor(latitude<0?edge:-edge,weatherTick);
+                season=Noise.lerp(season,opposite,(Math.abs(latitude)-edge)*grid.n*.5);
+            }
+        } else season=seasonalPressureFactor(latitude,weatherTick);
         var pressureWind=Winds.seasonal(model,face,point.u(),point.v(),season);
         double meanHeading=pressureWind.heading();
         double day=weatherTick/(double)Year.TICKS_A_DAY;
