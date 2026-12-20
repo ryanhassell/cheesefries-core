@@ -133,7 +133,13 @@ public final class SeasonField {
     public double anthCell(int i) { return anthCell[i]; }
     public double ice(int i) { return ice[i]; }
     public double frost(int i) { return frost[i]; }
-    public double nip(int i) { return nip[i]; }
+    /** Spring frost remaining in weather days. The save stores float days, but expiry is
+     *  tick-aligned. Recover whole ticks on read so old rounding residue cannot close
+     *  flowers for another slice, including immediately after loading a field. */
+    public double nip(int i) {
+        float days = nip[i];
+        return days == 0 ? 0 : Math.round((double) days * SeasonLaws.DAY_TICKS) / (double) SeasonLaws.DAY_TICKS;
+    }
     public double wet(int i) { return wet[i]; }
     public int flags(int i) { return flags[i]; }
     public boolean flushed(int i) { return (flags[i] & SeasonLaws.FLAG_FLUSHED) != 0; }
@@ -274,7 +280,7 @@ public final class SeasonField {
             if (night && SeasonLaws.hoarForms(sl.cloudLow(i), sl.wind(i), tmin)) frost[i] = 1;
             else frost[i] = (float) SeasonLaws.frostDecay(frost[i], sl.meanSun(i) * dtW, T, fine ? dtW : daylight);
             // spring nip counts down (a new nip is set below)
-            double nip0 = nip[i];
+            double nip0 = nip(i);
             nip[i] = (float) Math.max(0, nip0 - dtW);
             byte md = mode[i];
             if (md == SeasonLaws.TROPICAL || md == SeasonLaws.ASEASONAL) {
