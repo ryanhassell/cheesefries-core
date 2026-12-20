@@ -7,13 +7,16 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.LinkOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.CRC32;
 
@@ -35,7 +38,7 @@ import java.util.zip.CRC32;
  *  racing to store one tile both leave a whole file (they hold the same bytes).
  *
  *  SIZE. {@code -Drwg.tileCache.maxMb} (default 5120) caps the whole cache. Once per JVM, when no sweep has run for ten minutes, the oldest
- *  planet directories (by when a JVM last opened them) are deleted until the cache is under four fifths of the cap. */
+ *  planets' verified tile files are removed down to four fifths of the cap. Shared directories and other files stay intact. */
 final class FineTileStore {
     private static final int MAGIC=0x52575446,FORMAT=2;
     private static final String PROPERTY="rwg.tileCache";
@@ -48,11 +51,16 @@ final class FineTileStore {
         String root=System.getProperty(PROPERTY);
         if(root==null||root.isBlank()||root.equals("off")) return null;
         try {
-            Path base=Path.of(root);
-            Files.createDirectories(base);
+            Path base=Path.of(root).toAbsolutePath().normalize();
+            if(!plainPath(base,true)) return null;
             Path dir=base.resolve(key(model));
-            Files.createDirectories(dir);
-            Files.writeString(dir.resolve(".used"),Long.toString(System.currentTimeMillis()));
+            try {
+                Files.createDirectory(dir);
+                writeStamp(dir.resolve(".used"),true);
+            } catch(java.nio.file.FileAlreadyExistsException exists) {
+                if(!directory(dir)||stamp(dir.resolve(".used"))<=0) return null;
+                writeStamp(dir.resolve(".used"),false);
+            }
             sweep(base,dir);
             return new FineTileStore(dir);
         } catch(IOException|RuntimeException e) {
@@ -126,7 +134,6 @@ final class FineTileStore {
     /** Tiles are kept in subdirectories of 32 by 32 tiles, never in one flat directory: a LARGE planet walked end to end is 262,144 tiles, and one directory
      *  of that many files made every open (a hit, a miss, a write) crawl -- a test thread spent its whole life in CreateFile. A shard holds at most 1,024. */
     private static final int SHARD=32;
-    private final java.util.Set<Path> shards=ConcurrentHashMap.newKeySet();
     private Path shard(int face,int tx,int tz) {return dir.resolve("f"+face+"_"+Math.floorDiv(tx,SHARD)+"_"+Math.floorDiv(tz,SHARD));}
     private Path file(int face,int tx,int tz) {return shard(face,tx,tz).resolve("t"+tx+"_"+tz+".bin");}
     /** Most tiles one JVM will store for one planet (default 40,000: about 1.5 GB). A census that touches every tile of a LARGE planet would otherwise
@@ -186,10 +193,16 @@ final class FineTileStore {
             try(var out=new DataOutputStream(whole)) {out.writeLong(crc.getValue());}
             Path target=file(face,tx,tz);
             Path home=shard(face,tx,tz);
-            if(shards.add(home)) Files.createDirectories(home);
             Path temporary=home.resolve("w"+Long.toHexString(System.nanoTime())+"_"+ProcessHandle.current().pid()+".tmp");
             try {
-                Files.write(temporary,whole.toByteArray());
+                // A shard may be new, swept by another process, or unavailable on an earlier
+                // attempt. Let the write establish whether its directory still exists.
+                byte[] data=whole.toByteArray();
+                try {Files.write(temporary,data);}
+                catch(NoSuchFileException missing) {
+                    Files.createDirectories(home);
+                    Files.write(temporary,data);
+                }
                 Files.move(temporary,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
                 stored.incrementAndGet();
             } finally {Files.deleteIfExists(temporary);}
@@ -200,44 +213,154 @@ final class FineTileStore {
 
     // ------------------------------------------------------------------ the size cap
 
+    private static final java.util.regex.Pattern PLANET=java.util.regex.Pattern.compile(
+            "([1-9][0-9]{3,6})x([1-9][0-9]{1,3})-(0|-?[1-9][0-9]{0,18})-[0-9a-f]{20}");
+    private static final java.util.regex.Pattern SHARD_NAME=java.util.regex.Pattern.compile("f[0-5]_-?[0-9]{1,10}_-?[0-9]{1,10}");
+    private static final java.util.regex.Pattern TILE_NAME=java.util.regex.Pattern.compile("t-?[0-9]{1,10}_-?[0-9]{1,10}\\.bin");
+
+    private static boolean planetName(String name) {
+        var match=PLANET.matcher(name);
+        if(!match.matches()) return false;
+        try {
+            int side=Integer.parseInt(match.group(1)),n=Integer.parseInt(match.group(2));
+            Long.parseLong(match.group(3));
+            return side>=4096&&side<=1_048_576&&side%16==0&&n>=32&&n<=1024;
+        } catch(NumberFormatException malformed) {return false;}
+    }
+
+    private static boolean directory(Path path) throws IOException {
+        var a=Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        // Windows junctions can be both directories and "other".
+        return a.isDirectory()&&!a.isOther()&&!a.isSymbolicLink();
+    }
+
+    /** Check each component before descending. NOFOLLOW_LINKS alone only protects the last component. */
+    private static boolean plainPath(Path path,boolean create) throws IOException {
+        Path part=path.getRoot();
+        if(part==null||path.getNameCount()==0) return false;
+        for(Path name:path) {
+            part=part.resolve(name);
+            if(create&&Files.notExists(part,LinkOption.NOFOLLOW_LINKS)) {
+                try {Files.createDirectory(part);}
+                catch(java.nio.file.FileAlreadyExistsException raced) { /* check the winner below */ }
+            }
+            if(!directory(part)) return false;
+        }
+        return true;
+    }
+
+    private static long stamp(Path path) throws IOException {
+        var a=Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(!a.isRegularFile()||a.isOther()||a.size()<1||a.size()>19) return -1;
+        try(var in=Files.newInputStream(path,LinkOption.NOFOLLOW_LINKS)) {
+            var value=new String(in.readNBytes(20),StandardCharsets.US_ASCII);
+            if(!value.matches("[1-9][0-9]{0,18}")) return -1;
+            return Long.parseLong(value);
+        } catch(NumberFormatException malformed) {return -1;}
+    }
+
+    private static void writeStamp(Path path,boolean fresh) throws IOException {
+        String value=Long.toString(System.currentTimeMillis());
+        if(fresh) {
+            Files.writeString(path,value,StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+            return;
+        }
+        // Replace the name rather than truncating an existing inode shared by a hard link.
+        Path temporary=Files.createTempFile(path.getParent(),".stamp-",".tmp");
+        try {
+            Files.writeString(temporary,value,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+            Files.move(temporary,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        } finally {Files.deleteIfExists(temporary);}
+    }
+
     private static volatile boolean swept;
     private static void sweep(Path base,Path mine) {
         if(swept) return;
         swept=true;
         try {
-            Path stamp=base.resolve(".sweep");
-            long now=System.currentTimeMillis();
-            if(Files.exists(stamp)&&now-Files.getLastModifiedTime(stamp).toMillis()<10*60_000L) return;
-            Files.writeString(stamp,Long.toString(now));
-            long cap=Long.getLong("rwg.tileCache.maxMb",5120)<<20;
-            record Planet(Path dir,long used,long bytes) {}
-            var planets=new ArrayList<Planet>();
-            long total=0;
-            try(var list=Files.list(base)) {
-                for(Path d:(Iterable<Path>)list::iterator) {
-                    if(!Files.isDirectory(d)) continue;
-                    long bytes=0;
-                    try(var files=Files.walk(d)) {
-                        for(Path f:(Iterable<Path>)files::iterator) try {if(Files.isRegularFile(f)) bytes+=Files.size(f);} catch(IOException ignored) {}
-                    }
-                    long used=0;
-                    try {used=Long.parseLong(Files.readString(d.resolve(".used")).trim());} catch(IOException|NumberFormatException ignored) {}
-                    planets.add(new Planet(d,used,bytes));total+=bytes;
-                }
+            Path mark=base.resolve(".sweep");
+            boolean fresh=Files.notExists(mark,LinkOption.NOFOLLOW_LINKS);
+            if(!fresh) {
+                long last=stamp(mark);
+                if(last<=0||System.currentTimeMillis()-last<10*60_000L) return;
             }
-            if(total<=cap) return;
-            planets.sort(Comparator.comparingLong(Planet::used));
-            long target=cap/5*4;
-            for(var p:planets) {
-                if(total<=target) break;
-                if(p.dir().equals(mine)) continue;
-                try(var walk=Files.walk(p.dir())) {
-                    for(Path f:(Iterable<Path>)walk.sorted(Comparator.reverseOrder())::iterator) try {Files.deleteIfExists(f);} catch(IOException ignored) {}
-                }
-                total-=p.bytes();
-            }
+            writeStamp(mark,fresh);
+            long mb=Long.getLong("rwg.tileCache.maxMb",5120);
+            if(mb>=0&&mb<=(Long.MAX_VALUE>>20)) prune(base,mine,mb<<20);
         } catch(IOException|RuntimeException e) {
-            // the sweep is housekeeping; a failure of it must never fail a run
+            // The sweep is housekeeping. A failure of it must never fail a run.
+        }
+    }
+
+    /** The configured root can be shared with unrelated data. Never recursively walk or delete a directory. */
+    static void prune(Path base,Path mine,long cap) throws IOException {
+        if(cap<0||!base.equals(mine.getParent())||!plainPath(base,false)) return;
+        record Planet(Path dir,long used) {}
+        var planets=new ArrayList<Planet>();
+        long estimate=0;
+        try(var roots=Files.newDirectoryStream(base)) {
+            for(Path dir:roots) {
+                if(!planetName(dir.getFileName().toString())) continue;
+                try {
+                    if(!directory(dir)) continue;
+                    long used=stamp(dir.resolve(".used"));
+                    if(used<=0) continue;
+                    planets.add(new Planet(dir,used));
+                    estimate+=tiles(dir,Pass.ESTIMATE);
+                } catch(IOException ignored) { /* missing marker or inaccessible directory */ }
+            }
+        }
+        // Only open tile headers under pressure. Lookalikes must not force eviction of real tiles.
+        if(estimate<=cap) return;
+        long total=0;
+        for(var p:planets) total+=tiles(p.dir(),Pass.COUNT);
+        if(total<=cap) return;
+        planets.sort(Comparator.comparingLong(Planet::used));
+        for(var p:planets) {
+            if(total<=cap/5*4) break;
+            if(p.dir().equals(mine)) continue;
+            try {
+                if(!plainPath(p.dir(),false)||stamp(p.dir().resolve(".used"))!=p.used()) continue;
+                total-=tiles(p.dir(),Pass.REMOVE);
+            } catch(IOException ignored) { /* leave changed or inaccessible entries alone */ }
+        }
+    }
+
+    private enum Pass {ESTIMATE,COUNT,REMOVE}
+
+    private static long tiles(Path planet,Pass pass) throws IOException {
+        if(!directory(planet)) return 0;
+        long bytes=0;
+        try(var dirs=Files.newDirectoryStream(planet)) {
+            for(Path shard:dirs) {
+                String name=shard.getFileName().toString();
+                if(!SHARD_NAME.matcher(name).matches()||!directory(shard)) continue;
+                try(var files=Files.newDirectoryStream(shard)) {
+                    for(Path file:files) {
+                        String leaf=file.getFileName().toString();
+                        if(!TILE_NAME.matcher(leaf).matches()) continue;
+                        try {
+                            var a=Files.readAttributes(file,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+                            if(!a.isRegularFile()||a.isOther()||a.size()<29) continue;
+                            if(pass!=Pass.ESTIMATE&&!tileHeader(file,name,leaf)) continue;
+                            if(pass!=Pass.REMOVE||Files.deleteIfExists(file)) bytes+=a.size();
+                        } catch(IOException ignored) { /* a concurrent writer or sweep can change the file */ }
+                    }
+                }
+            }
+        }
+        return bytes;
+    }
+
+    private static boolean tileHeader(Path file,String shard,String leaf) throws IOException {
+        try(var in=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes=in.readNBytes(21);
+            if(bytes.length!=21) return false;
+            var header=new DataInputStream(new ByteArrayInputStream(bytes));
+            if(header.readInt()!=MAGIC||header.readInt()!=FORMAT) return false;
+            int face=header.readInt(),x=header.readInt(),z=header.readInt();
+            return header.readUnsignedByte()<16&&leaf.equals("t"+x+"_"+z+".bin")
+                    &&shard.equals("f"+face+"_"+Math.floorDiv(x,SHARD)+"_"+Math.floorDiv(z,SHARD));
         }
     }
 }

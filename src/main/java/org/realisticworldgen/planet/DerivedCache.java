@@ -75,6 +75,10 @@ final class DerivedCache {
             offered.future.complete(ready);
             return ready;
         } catch(Throwable failure) {
+            // A waiter can retry as soon as it sees the failure. Retire this flight before
+            // waking it, or the retry can join the same failed future a second time.
+            // The conditional removal in finally cannot evict a replacement flight.
+            flights.remove(kind,offered);
             offered.future.completeExceptionally(failure);
             return throwFailure(failure);
         } finally {
