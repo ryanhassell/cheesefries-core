@@ -971,7 +971,9 @@ public final class Perturbations {
             double w = edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius);
             if (w <= 0) continue;
             double f = ramp * w;
-            if (requestsPrecipitation(p)) {
+            // A storm feeds its cells with moisture and cold air. Fade that supply under a
+            // newer clear too, without giving storms the rain command's direct release band.
+            if (requestsPrecipitation(p) || p.kind == Perturbation.Kind.STORM) {
                 f *= remainingForcing(s, topo, p, topo.blockX(grid.x(c)), topo.blockZ(grid.z(c)), tick);
                 if (f <= 0) continue;
             }
