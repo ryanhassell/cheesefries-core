@@ -60,7 +60,7 @@ public final class Year {
      *  rate that is always a little bit on. {@code first} may run past the end of the year and wraps. */
     public static float window(long dayTime,int first,int length) {
         if(length<=0) return 0;
-        double at=dayFraction(dayTime)-first;
+        double at=dayFraction(dayTime)-Math.floorMod(first,DAYS);
         if(at<0) at+=DAYS;
         if(at>=length) return 0;
         // A day of build at the front and a day of fade at the back, or a proportional one where the window is short.
@@ -71,7 +71,7 @@ public final class Year {
      *  a goal asks before it asks anything else. */
     public static boolean inWindow(long dayTime,int first,int length) {
         if(length<=0) return false;
-        int at=day(dayTime)-first;
+        int at=day(dayTime)-Math.floorMod(first,DAYS);
         if(at<0) at+=DAYS;
         return at<length;
     }

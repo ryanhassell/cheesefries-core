@@ -2,6 +2,7 @@ package org.realisticworldgen.planet.season;
 
 import org.realisticworldgen.planet.Year;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,9 +34,23 @@ public final class SeasonCalendar {
             }
         }
 
-        /** The season tick this segment gives at {@code weatherTick} (any tick, before or after its start). */
+        /** Exact floor at any weather tick. Only a final tick outside the long range saturates. */
         public long seasonTickAt(long weatherTick) {
-            return seasonTickAtFrom + Math.floorDiv(Math.multiplyExact(weatherTick - fromWeatherTick, (long) rateMilli), 1000L);
+            if (rateMilli == 0) return seasonTickAtFrom;
+            if (rateMilli == RATE_NORMAL_MILLI && fromWeatherTick == seasonTickAtFrom) return weatherTick;
+            try {
+                long delta = Math.subtractExact(weatherTick, fromWeatherTick);
+                long scaled = Math.multiplyExact(delta, (long) rateMilli);
+                return Math.addExact(seasonTickAtFrom, Math.floorDiv(scaled, 1000L));
+            } catch (ArithmeticException overflow) {
+                // A wide product can still fit after division and addition of the anchor.
+                BigInteger scaled = BigInteger.valueOf(weatherTick).subtract(BigInteger.valueOf(fromWeatherTick))
+                        .multiply(BigInteger.valueOf(rateMilli));
+                BigInteger[] parts = scaled.divideAndRemainder(BigInteger.valueOf(1000));
+                BigInteger tick = parts[0].add(BigInteger.valueOf(seasonTickAtFrom));
+                if (parts[1].signum() < 0) tick = tick.subtract(BigInteger.ONE);
+                return tick.max(BigInteger.valueOf(Long.MIN_VALUE)).min(BigInteger.valueOf(Long.MAX_VALUE)).longValue();
+            }
         }
     }
 
@@ -206,13 +221,14 @@ public final class SeasonCalendar {
 
     /** True when {@code extra} more segments (at most) fit. */
     public boolean hasRoomFor(int extra) {
-        return segments.size() + extra <= MAX_SEGMENTS;
+        return extra >= 0 && extra <= MAX_SEGMENTS - segments.size();
     }
 
     /** Drops leading segments that nothing can need any more: a segment goes only when its successor starts MORE than one
      *  {@link Year#TICKS} before {@code processedWeatherTick}, so the atmosphere's frame and every ledger cursor, which sit within
      *  a year of the processed tick, still find their segment. The kept first segment is extended backward as always. */
     public SeasonCalendar prune(long processedWeatherTick) {
+        if (processedWeatherTick < Long.MIN_VALUE + Year.TICKS) return this;
         long limit = processedWeatherTick - Year.TICKS;
         int drop = 0;
         while (drop + 1 < segments.size() && segments.get(drop + 1).fromWeatherTick() < limit) drop++;

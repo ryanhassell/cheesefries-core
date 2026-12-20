@@ -179,15 +179,15 @@ public final class WeatherClock {
             throw new IllegalArgumentException("monotonic game clock moved backward");
 
         long gameDelta=monotonicGameTick-before.lastMonotonicGameTick();
-        long dayDelta=difference(observedDayTick,before.lastObservedDayTick(),"observed day clock overflow");
+        long dayDelta=observedDayTick-before.lastObservedDayTick();
         long target=before.targetWeatherTick(),reanchors=before.reanchors(),accrued=0;
         Observation observation;
         if(gameDelta==0&&dayDelta==0)observation=Observation.UNCHANGED;
-        else if(dayDelta<0) {
+        else if(observedDayTick<before.lastObservedDayTick()) {
             // A rewind is never replayed; the anchor moves back and the model sun follows through sunOffsetTicks.
             reanchors=add(reanchors,1,"weather reanchor counter overflow");
             observation=Observation.REANCHORED;
-        } else if(dayDelta<=gameDelta) {
+        } else if(dayDelta>=0&&dayDelta<=gameDelta) {
             // Equal progress is normal. A smaller or zero day-time change is a stalled or stopped daylight cycle, and
             // game time keeps the weather running.
             accrued=gameDelta;
@@ -195,7 +195,10 @@ public final class WeatherClock {
         } else {
             // A forward jump (sleep, /time add, forward /time set) carries the whole day-time change, including this
             // interval's game ticks. One observation accrues at most one catalog year; the rest is a bounded discontinuity.
-            accrued=Math.min(dayDelta,MAX_FORWARD_ACCRUAL_TICKS);observation=Observation.JUMPED;
+            // Direction was checked before using the delta. A negative difference here
+            // is a forward jump larger than Long.MAX_VALUE, necessarily above the cap.
+            accrued=dayDelta<0?MAX_FORWARD_ACCRUAL_TICKS:Math.min(dayDelta,MAX_FORWARD_ACCRUAL_TICKS);
+            observation=Observation.JUMPED;
         }
         target=add(target,accrued,"weather target overflow");
 
@@ -240,9 +243,6 @@ public final class WeatherClock {
     private static void validate(Policy policy,Source source,State state) {
         if(state.policyId()!=policy.id())throw new IllegalArgumentException("weather policy differs from saved state");
         if(!state.source().equals(source))throw new IllegalArgumentException("weather source differs from saved state");
-    }
-    private static long difference(long a,long b,String message) {
-        try{return Math.subtractExact(a,b);}catch(ArithmeticException e){throw new IllegalArgumentException(message,e);}
     }
     private static long add(long a,long b,String message) {
         try{return Math.addExact(a,b);}catch(ArithmeticException e){throw new IllegalArgumentException(message,e);}

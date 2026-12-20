@@ -206,11 +206,14 @@ public final class SeasonSetPlan {
     }
 
     private static Plan move(State state, int days, boolean confirm, String label) {
+        if (state.processedWeatherTick() > Long.MAX_VALUE - days * Year.TICKS_A_DAY) {
+            return new Refused("the requested move exceeds the weather clock range", 0.0);
+        }
         boolean slowed = state.rateMilli() != SeasonCalendar.RATE_NORMAL_MILLI;
         List<RateChange> changes = List.of();
         if (slowed) {
             // Two segments: rate 1 from now to now + D days, then the previous rate again, so the target is reached exactly.
-            if (state.segmentCount() + 2 > SeasonCalendar.MAX_SEGMENTS) {
+            if (state.segmentCount() > SeasonCalendar.MAX_SEGMENTS - 2) {
                 return new Refused("the season calendar is full; wait for it to prune", 0.0);
             }
             long now = state.processedWeatherTick();
