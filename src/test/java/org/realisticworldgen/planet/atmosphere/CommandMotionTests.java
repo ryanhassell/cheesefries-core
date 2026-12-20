@@ -71,6 +71,63 @@ class CommandMotionTests {
     }
 
     @Test
+    void newerClearFadesOnlyTheOlderRainInsideItsFootprint() {
+        var rain = Perturbations.command(Perturbation.Kind.RAIN, 3, 0, 0, 0, 1, 12_000, true);
+        var clear = Perturbations.command(Perturbation.Kind.CLEAR, 1, 10, 0, 0, 1, 2400, true);
+        clear.radius = 1000;
+        state.perturbations.addAll(List.of(clear, rain));
+        var topo = statics.topology();
+        for (long tick : new long[]{1000, 1300, 1600, 3100, 3400}) {
+            double keep = 1 - Perturbations.ramp(clear, tick);
+            assertEquals(keep, Perturbations.rainBandAt(state, topo, 0, 0, tick), 1e-9);
+            assertEquals(keep * Perturbations.RAIN_LIFT_PER_I, Perturbations.liftAt(state, topo, 0, 0, tick), 1e-9);
+            assertEquals(1, Perturbations.rainBandAt(state, topo, 1000, 0, tick), 1e-9);
+        }
+        assertEquals(.5, Perturbations.rainBandAt(state, topo, 850, 0, 1600), 1e-9);
+        state.step = 16;
+        apply(33, 100);
+        var grid = statics.grid();
+        int centre = grid.n() / 2 * grid.n() + grid.n() / 2;
+        assertEquals(0, state.q[centre]);
+        assertEquals(0, state.c[centre]);
+        assertTrue(state.c[centre + 3] > 0);
+        assertEquals(2, state.perturbations.size());
+        var later = Perturbations.command(Perturbation.Kind.RAIN, 2, 18, 0, 0, 1, 12_000, true);
+        state.perturbations.add(later);
+        assertEquals(1, Perturbations.rainBandAt(state, topo, 0, 0, 2400), 1e-9);
+    }
+
+    @Test
+    void commandIdBreaksTiesWhenBothWereQueuedForTheSameStep() {
+        var topo = statics.topology();
+        var rain = Perturbations.command(Perturbation.Kind.RAIN, 3, 10, 0, 0, 1, 6000, true);
+        var clear = Perturbations.command(Perturbation.Kind.CLEAR, 4, 10, 0, 0, 1, 6000, true);
+        state.perturbations.addAll(List.of(clear, rain));
+        assertEquals(0, Perturbations.rainBandAt(state, topo, 0, 0, 1600));
+        assertEquals(0, Perturbations.liftAt(state, topo, 0, 0, 1600));
+        rain.id = 5;
+        assertEquals(1, Perturbations.rainBandAt(state, topo, 0, 0, 1600));
+        assertEquals(Perturbations.RAIN_LIFT_PER_I, Perturbations.liftAt(state, topo, 0, 0, 1600));
+    }
+
+    @Test
+    void olderSnowAndFreezingRainAlsoStopReplenishingCloudWaterUnderClear() {
+        var topo = statics.topology();
+        var clear = Perturbations.command(Perturbation.Kind.CLEAR, 1, 10, 0, 0, 1, 6000, true);
+        for (var kind : List.of(Perturbation.Kind.BLIZZARD, Perturbation.Kind.FREEZING_RAIN)) {
+            state.perturbations.clear();
+            state.perturbations.add(Perturbations.command(kind, 2, 0, 0, 0, 1, 12_000, true));
+            state.perturbations.add(clear);
+            assertEquals(1, Perturbations.rainBandAt(state, topo, 0, 0, 1000));
+            assertEquals(0, Perturbations.rainBandAt(state, topo, 0, 0, 1600));
+            state.step = 16;
+            apply(33, 100);
+            for (float q : state.q) assertEquals(0, q);
+            for (float c : state.c) assertEquals(0, c);
+        }
+    }
+
+    @Test
     void clearDissipatesTheSurvivorWithoutReactivatingAMergedCell() {
         var survivor = AtmosCells.newCell(847, 1, 0, 0, 1200, 20, 0, 0);
         var merged = AtmosCells.newCell(847, 2, 100, 0, 1200, 20, 0, 0);

@@ -367,17 +367,38 @@ public final class Perturbations {
         return new AtmosMath.Vec2(finiteOr(vx, 0.0), finiteOr(vz, 0.0));
     }
 
+    private static boolean requestsPrecipitation(Perturbation p) {
+        return p.kind == Perturbation.Kind.RAIN || p.kind == Perturbation.Kind.FREEZING_RAIN
+                || p.kind == Perturbation.Kind.BLIZZARD;
+    }
+
+    /** A newer clear fades older precipitation forcing only inside its moving footprint. The existing
+     * water and storm cells still rain out through the usual physics. No command is deleted. */
+    private static double remainingForcing(AtmosState state, AtmosTopology topo, Perturbation wet,
+                                           double x, double z, long tick) {
+        double keep = 1;
+        for (Perturbation clear : state.perturbations) {
+            if (clear == null || clear.kind != Perturbation.Kind.CLEAR || !earlier(wet, clear)) continue;
+            double strength = ramp(clear, tick);
+            if (strength <= 0) continue;
+            double[] sep = topo.separation(clear.x, clear.z, x, z);
+            double radius = clamp(clear.radius, RADIUS_MIN_M, RADIUS_MAX_M);
+            keep = Math.min(keep, 1 - strength * edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius));
+        }
+        return keep;
+    }
+
     /** A requested shower can release available water even if the local natural band stays closed. */
     static double rainBandAt(AtmosState state, AtmosTopology topo, double x, double z, long tick) {
         double band = 0;
         for (Perturbation p : state.perturbations) {
-            if (p == null || (p.kind != Perturbation.Kind.RAIN && p.kind != Perturbation.Kind.FREEZING_RAIN
-                    && p.kind != Perturbation.Kind.BLIZZARD)) continue;
+            if (p == null || !requestsPrecipitation(p)) continue;
             double r = ramp(p, tick) * clamp(finiteOr(p.intensity, 0), 0, 1);
             if (r <= 0) continue;
             double[] sep = topo.separation(p.x, p.z, x, z);
             double radius = clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M);
-            band = Math.max(band, r * edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius));
+            double weight = edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius);
+            if (weight > 0) band = Math.max(band, r * weight * remainingForcing(state, topo, p, x, z, tick));
         }
         return band;
     }
@@ -397,7 +418,8 @@ public final class Perturbations {
             double[] sep = topo.separation(p.x, p.z, x, z);
             double e = edgeWeight(StrictMath.hypot(sep[0], sep[1]) / clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M));
             if (e <= 0) continue;
-            w += RAIN_LIFT_PER_I * clamp(finiteOr(p.intensity, 0.0), 0.0, INTENSITY_MAX) * r * e;
+            w += RAIN_LIFT_PER_I * clamp(finiteOr(p.intensity, 0.0), 0.0, INTENSITY_MAX) * r * e
+                    * remainingForcing(state, topo, p, x, z, tick);
         }
         return finiteOr(w, 0.0);
     }
@@ -526,8 +548,8 @@ public final class Perturbations {
         }
         state.sortById();
 
-        // Tendencies and drift for every active perturbation, in id order.
-        for (Perturbation p : new ArrayList<>(state.perturbations)) {
+        // All overlapping tendencies use the same centres before drift, regardless of command id.
+        for (Perturbation p : state.perturbations) {
             if (k < p.applyStep || k >= p.endStep) continue;
             double rampNow = ramp(p, mid);
             if (p.kind == Perturbation.Kind.CLEAR && rampNow > 0) {
@@ -536,7 +558,9 @@ public final class Perturbations {
             if (rampNow > 0 && hasGridTendency(p.kind)) {
                 tend(state, statics, topo, p, rampNow, span, mid, in.sunTick(), r);
             }
-            drift(p, topo, steerX, steerZ, in);
+        }
+        for (Perturbation p : state.perturbations) {
+            if (k >= p.applyStep && k < p.endStep) drift(p, topo, steerX, steerZ, in);
         }
         state.sortById();
         return r;
@@ -944,6 +968,10 @@ public final class Perturbations {
             double w = edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius);
             if (w <= 0) continue;
             double f = ramp * w;
+            if (requestsPrecipitation(p)) {
+                f *= remainingForcing(s, topo, p, topo.blockX(grid.x(c)), topo.blockZ(grid.z(c)), tick);
+                if (f <= 0) continue;
+            }
             float ts = s.ts[c], ta = s.ta[c], q = s.q[c], cloud = s.c[c];
             if (!(Float.isFinite(ts) && Float.isFinite(ta) && Float.isFinite(q) && Float.isFinite(cloud))) {
                 r.invalid++;
@@ -1079,10 +1107,15 @@ public final class Perturbations {
         return null;
     }
 
+    // Several commands can share a scheduled step. The service assigns increasing ids in queue order.
+    private static boolean earlier(Perturbation a, Perturbation b) {
+        return a.applyStep < b.applyStep || (a.applyStep == b.applyStep && a.id < b.id);
+    }
+
     private static Perturbation oldest(List<Perturbation> list) {
         Perturbation best = null;
         for (Perturbation p : list) {
-            if (best == null || p.applyStep < best.applyStep || (p.applyStep == best.applyStep && p.id < best.id)) best = p;
+            if (best == null || earlier(p, best)) best = p;
         }
         return best;
     }

@@ -52,6 +52,9 @@ class TimelineTransitionTests {
             assertEquals(1, resumed.jumpBlend());
             assertEquals(before.generation() + 1, resumed.generation());
             assertEquals(before.camera().rain(), resumed.camera().rain(), 1e-6);
+            assertEquals(before.cells().getFirst().r, resumed.cells().getFirst().r);
+            assertEquals(0, resumed.cells().getFirst().flashPerMin);
+            int half = (int) (t.fadeLength() / 2);
             var first = t.sampleAt(0, 65, 0, 63, 0, null);
             assertEquals(old.rainIntensity, first.rainIntensity, 1e-6);
             assertEquals(old.cloudLow, first.cloudLow, 1e-6);
@@ -60,10 +63,30 @@ class TimelineTransitionTests {
                 assertFalse(now.holding());
                 assertTrue(now.flashes().isEmpty());
                 assertEquals(resumed.generation(), now.generation());
+                if (k == half) {
+                    float r = now.cells().getFirst().r;
+                    assertTrue(r > 0 && r < before.cells().getFirst().r);
+                }
             }
             assertEquals(0, t.now().camera().rain());
+            assertTrue(t.now().cells().isEmpty());
             assertEquals(0, t.sampleAt(0, 65, 0, 63, 0, null).rainIntensity);
         }
+    }
+
+    @Test
+    void incomingTowerGrowsFromClearAfterAJump() {
+        var t = new AtmosphereTimeline();
+        t.offerWindow(0, packet(0, 0, new SamplerTestFrames.Grid(32, 512).frame(0, 847)));
+        t.advance(0, PROBE, PROBE);
+        t.advance(250, PROBE, PROBE);
+        var storm = new SamplerTestFrames.Grid(32, 512).cell(SamplerTestFrames.storm(7, 0, 0, 0, 0), .01);
+        t.offerWindow(251, packet(251, 10_000, storm.frame(100, 847)));
+        assertTrue(t.advance(251, PROBE, PROBE).cells().isEmpty());
+        int half = (int) (t.fadeLength() / 2);
+        float r = t.advance(251 + half, PROBE, PROBE).cells().getFirst().r;
+        float end = t.advance(452, PROBE, PROBE).cells().getFirst().r;
+        assertTrue(r > 0 && r < end);
     }
 
     @Test

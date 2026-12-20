@@ -274,6 +274,7 @@ public final class AtmosphereTimeline {
     private final WeatherSample mixF = new WeatherSample(), mixN = new WeatherSample(), probe0 = new WeatherSample(),
             probe1 = new WeatherSample();
     private final List<CellView> cellsF = new ArrayList<>(), cellsN = new ArrayList<>(), cellsP = new ArrayList<>();
+    private final List<CellView> jumpCells = new ArrayList<>();
     private int pointStale;
     private double pointGame;
 
@@ -761,7 +762,7 @@ public final class AtmosphereTimeline {
         WeatherSampler.cells(sel.a, sel.b, camProbe.x(), camProbe.z(), CELL_RADIUS, sel.tick, cellsP);
         double[][] at = new double[cellsP.size()][];
         for (int i = 0; i < at.length; i++) at[i] = new double[] {cellsP.get(i).id, cellsP.get(i).x, cellsP.get(i).z};
-        applyCellLayers(cellsP, 1);
+        applyCellLayers(cellsP, 1, false);
         double width = wrapWidth(sel.b);
         for (int i = 0; i < at.length; i++) {
             fadeCellD = Math.max(fadeCellD, StrictMath.hypot(
@@ -965,9 +966,9 @@ public final class AtmosphereTimeline {
     /** The cells of a selection, each one's position and size shifted by the frozen differences of the pairs it replaced. */
     private void cellsMixed(Sel at, double g, List<CellView> out) {
         WeatherSampler.cells(at.a, at.b, camProbe.x(), camProbe.z(), CELL_RADIUS, at.tick, out);
-        if (!layers.isEmpty() && !out.isEmpty()) {
+        if (!layers.isEmpty() && (!out.isEmpty() || layers.getFirst().ftick != layers.getFirst().tick)) {
             double c = remaining(g);
-            if (c > 0) applyCellLayers(out, c);
+            if (c > 0) applyCellLayers(out, c, true);
         }
         if (holding) {
             // the field stands still while it waits, and so do the storms riding it (no velocity to extrapolate on)
@@ -975,8 +976,8 @@ public final class AtmosphereTimeline {
         }
     }
 
-    /** Adds {@code coef * base * (F - N)} of every layer to the cells (matched by id; a cell one side lacks is left alone). */
-    private void applyCellLayers(List<CellView> out, double coef) {
+    /** Match by id. Only the presentation pass can add or remove towers, never the displacement measurement. */
+    private void applyCellLayers(List<CellView> out, double coef, boolean present) {
         for (Layer l : layers) {
             float t = (float) (coef * l.base);
             if (t <= 1e-6f) continue;
@@ -998,7 +999,47 @@ public final class AtmosphereTimeline {
                     cv.coolN = Math.max(0, cv.coolN);
                 }
             }
+            if (present && l.ftick != l.tick) blendJumpCells(out, t);
         }
+    }
+
+    // A sleep can replace every storm id. Merge the two sorted view lists for this fade only.
+    // No stale tower participates in the simulation, flash generator or the next packet.
+    private void blendJumpCells(List<CellView> out, float oldWeight) {
+        int i = 0, j = 0;
+        while (i < cellsF.size() || j < out.size()) {
+            CellView old = i < cellsF.size() ? cellsF.get(i) : null;
+            CellView live = j < out.size() ? out.get(j) : null;
+            if (live == null || old != null && old.id < live.id) {
+                old.vx = old.vz = old.flashPerMin = old.hailMm = 0;
+                scaleTower(old, oldWeight);
+                jumpCells.add(old);
+                i++;
+            } else if (old == null || live.id < old.id) {
+                if (oldWeight < 1) {
+                    scaleTower(live, 1 - oldWeight);
+                    jumpCells.add(live);
+                }
+                j++;
+            } else {
+                jumpCells.add(live);
+                i++;
+                j++;
+            }
+        }
+        out.clear();
+        out.addAll(jumpCells);
+        jumpCells.clear();
+    }
+
+    private static void scaleTower(CellView v, float weight) {
+        v.r *= weight;
+        v.anvilRadius *= weight;
+        v.w *= weight;
+        v.ringRadius *= weight;
+        v.ringStrength *= weight;
+        v.coreRate *= weight;
+        v.coolN *= weight;
     }
 
     private static double wrapWidth(WeatherFrame f) {
