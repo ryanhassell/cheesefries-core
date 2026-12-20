@@ -576,7 +576,9 @@ public final class OceanFloor {
                 float inland=(float)((1-t)*len);
                 if(land[j]==0||inland<-land[j]) land[j]=-Math.max(inland,1e-3f);
             }
-            if(best<Double.POSITIVE_INFINITY) {d[i]=(float)best;queue.add(new double[]{best,i});}
+            // Queue the stored distance, just as for later relaxations. If the float rounded down,
+            // the unrounded seed would fail the stale-entry check and never reach its neighbours.
+            if(best<Double.POSITIVE_INFINITY) {d[i]=(float)best;queue.add(new double[]{d[i],i});}
         }
         var done=new boolean[count];
         while(!queue.isEmpty()) {
