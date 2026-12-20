@@ -309,24 +309,35 @@ public final class RiverTypes {
         };
     }
 
-    /** One site per reach that holds the type: the middle one of the reach's stations of that type. Ascending slot order. A type the
-     *  classifier never returns (a modifier) is held by the stations that carry its modifier bit. */
+    /** One site per matching reach in slot order. Keep the midpoint of the matching span
+     *  if it has the requested type or modifier. In a gap, use the middle of the longest
+     *  matching run, preferring the upstream run on a tie. */
     public List<Site> sites(RiverType wanted) {
         List<Site> out = new ArrayList<>();
         byte code = (byte) (wanted.ordinal() + 1);
         int bit = wanted.classified ? 0 : modifierOf(wanted);
         for (int slot = 0; slot < cellOfSlot.length; slot++) {
-            int first = -1, last = -1;
+            int first = -1, last = -1, run = 0, longest = 0, bestEnd = -1;
             for (int k = 0; k < STATIONS; k++) {
-                int at = slot * STATIONS + k;
-                if (bit != 0 ? (mod[at] & bit) != 0 : type[at] == code) {
+                if (matches(slot * STATIONS + k, code, bit)) {
                     if (first < 0) first = k;
                     last = k;
-                }
+                    if (++run > longest) {
+                        longest = run;
+                        bestEnd = k;
+                    }
+                } else run = 0;
             }
-            if (first >= 0) out.add(new Site(cellOfSlot[slot], (first + last) / 32.0, wanted));
+            if (first < 0) continue;
+            double t = (first + last) / 32.0;
+            if (!matches(slot * STATIONS + nearest(t), code, bit)) t = (2 * bestEnd - longest + 1) / 32.0;
+            out.add(new Site(cellOfSlot[slot], t, wanted));
         }
         return out;
+    }
+
+    private boolean matches(int at, byte code, int bit) {
+        return bit != 0 ? (mod[at] & bit) != 0 : type[at] == code;
     }
 
     /** Stations per type (index = ordinal); the untyped stations are not counted. */
