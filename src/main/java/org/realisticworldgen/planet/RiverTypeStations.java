@@ -183,9 +183,13 @@ public final class RiverTypeStations {
                 double belt = FineErosion.belt(rivers, c, tt);
                 double rho = FULL_WIDTH ? 2 * belt / Math.max(.5, 2 * halfWidth) : RiverTypeLaw.rhoFromBelt(belt, halfWidth);
                 ValleyFloorLaw.Stop stopL = null, stopR = null;
+                boolean hasTread = false;
                 if (floors != null) {
                     int slot = floors.slotOf(c);
                     if (slot >= 0) {
+                        // VF-5 stores the height of the older floor per reach. The classifier
+                        // independently checks the terrace score at this station.
+                        hasTread = floors.tread(slot) > 0;
                         rho = floors.rho(slot, kOf[i], Wi);
                         stopL = floors.stop(slot, kOf[i], ValleyFloors.LEFT);
                         stopR = floors.stop(slot, kOf[i], ValleyFloors.RIGHT);
@@ -255,7 +259,8 @@ public final class RiverTypeStations {
                         .D(rivers.depthLimit(c)).phi(model.saturation(c)).coarse(rivers.grain(c)).hard(rivers.hardness(c)).carb(carb)
                         .relief(rivers.relief(c)).rho(rho).moisture(moisture).temperature(temperature).arid(arid).springUp(springUp)
                         .heat(heat).geyserBasin(basin).falls1km(falls1).lakes3km(lakes3).glacialFallBetween(glacialBetween)
-                        .hangingFall(hanging).terrace(rivers.terrace(c, tt)).mouth(mouth).delta(mouth && deltaMouths.contains(c))
+                        .hangingFall(hanging).terrace(rivers.terrace(c, tt)).hasTread(hasTread)
+                        .mouth(mouth).delta(mouth && deltaMouths.contains(c))
                         .canyon(rivers.canyon(c, tt)).slot(rivers.slot(c, tt)).braid(rivers.braid(c)).anast(rivers.anastomosis(c))
                         .label(rp.label(c)).shiftRR(RiverPlanform.ANCHOR_SHIFT_LOG10)
                         .unitReach(RiverMath.unit(seed, c, 0, 0x6D3E)).unitAn(RiverMath.unit(seed, c, 7, SALT_AN))
@@ -349,7 +354,8 @@ public final class RiverTypeStations {
         List<String> coverage = new ArrayList<>();
         coverage.add("REAL: S (window max(3 stations, 10 W) along the stem across joins, from grade()), acc/discharge, W, D, Phi (RT-3, per reach), coarse, hard, carb (CARBONATE province or dolomitisation), relief, rho (2 FineErosion.belt / W), moisture, temperature, arid, springUp (" + springHeads + " spring heads), heat (SulfurFlats field containing the station), geyser basin (GeyserBasins within 96 blocks), falls1km/lakes3km/glacialFallBetween/hangingFall (from the stem), canyon, slot, terrace, mouth/delta, braid, anast, label (PatternClassifier), u/u2 (reach hashes), frozen (Freezing.freezesMovingWater), swallet (the karst swallets the authority committed, RT-11a: KarstSwallets).");
         coverage.add("RT-23: lava = the station stands in a Volcanoes LOBE or FIELD place; trough = Glaciation.accumulation at MAXIMUM_COOLING >= 2 x ICE_BAR (PROXY: no trough mask is stored); floorWidth = rho x W from the floor tables.");
-        coverage.add("NEUTRAL inputs include glacier (outwash snout) = false, hasTread = false (VF-5), resurgenceUp = false and beaver = false (modifier only).");
+        coverage.add("NEUTRAL inputs include glacier (outwash snout) = false, resurgenceUp = false and beaver = false (modifier only).");
+        coverage.add(floors == null ? "No floor tables. hasTread is false." : "VF-5 hasTread requires a positive tread height in the reach's floor table.");
         coverage.add(PEAT_INPUT ? "Peat uses the radius of each mapped bog on the same face." : "Peat input is disabled.");
         coverage.add("OLD column: the revision 2 per-reach classifier is not in the code; OLD is an approximation = the same rules at the reach's mid station with the scale-free terms read at W = 20 (RiverTypeLaw.terms(in, 20)), no run pass.");
         coverage.add("Waterfall positions use Waterfall.parameter(); lake counts use LakeGraph.lake(cell) on the stem's reaches.");
