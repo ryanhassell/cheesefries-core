@@ -43,6 +43,51 @@ class WrappedRiverTests {
     }
 
     @Test
+    void currentAndFlowChunksAgreeWithTheWetBedAcrossTheWorldEdge() {
+        var m = Fixture.MODEL;
+        var c = RiverCurrents.of(m);
+        int half = m.config.side() / 2;
+        int wet = 0, pairs = 0;
+        for (int x0 : new int[]{576, 944}) {
+            var south = RiverFlowChunk.build(x0 / 16, half / 16 - 1, 1, c);
+            var north = RiverFlowChunk.build(x0 / 16, -half / 16, 1, c);
+            for (int x = x0; x < x0 + 16; x++) {
+                for (int dz = -2; dz < 2; dz++) {
+                    int z = half + dz;
+                    var s = m.column(x, z);
+                    var f = c.flow(x, z);
+                    var cur = c.column(x, z);
+                    int local = Math.floorMod(z, 16) * 16 + x - x0;
+                    var chunk = dz < 0 ? south : north;
+                    assertEquals(s, m.column(x, z - m.config.side()));
+                    assertEquals(f, c.flow(x, z - m.config.side()));
+                    assertEquals(f.present(), cur.present());
+                    assertEquals(f.present(), chunk.present(local));
+                    // Both small reaches have no lakes or falls in this window.
+                    boolean water = s.channelDistance() < 1 && s.top(63) < Math.floor(s.riverWater());
+                    assertEquals(water, f.present(), () -> x0 + "," + z);
+                    if (!water) continue;
+                    wet++;
+                    assertEquals(m.channelOwner(x, z), f.channelKey());
+                    assertEquals(cur.reach(), chunk.scaleKey(local));
+                    assertEquals(s.top(63) + 1, chunk.minY(local));
+                    assertEquals((int) Math.floor(s.riverWater()), chunk.maxY(local));
+                    assertEquals(f.dirX(), chunk.dirX(local), .00006);
+                    assertEquals(f.dirZ(), chunk.dirZ(local), .00006);
+                }
+                var a = c.flow(x, half - 1);
+                var b = c.flow(x, -half);
+                if (!a.present() || !b.present()) continue;
+                pairs++;
+                assertEquals(a.channelKey(), b.channelKey());
+                assertTrue(a.dirX() * b.dirX() + a.dirZ() * b.dirZ() > .95);
+            }
+        }
+        assertEquals(32, wet);
+        assertEquals(8, pairs);
+    }
+
+    @Test
     void translatedCurrentQueriesReuseTheOriginalChunk() {
         var m = Fixture.MODEL;
         var c = RiverCurrents.of(m);

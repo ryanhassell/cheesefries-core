@@ -3,6 +3,7 @@ package org.realisticworldgen.planet.atmosphere;
 import org.realisticworldgen.planet.PlanetConfig;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -219,6 +220,29 @@ public final class WeatherFrame {
     }
 
     boolean hasPhysicalVortexVelocities() { return vortexVelocities != null; }
+
+    /** Equality of the sampler inputs other than time. A resend can carry a different clock,
+     *  health or far view, so callers must still install the new frame. */
+    boolean sameFields(WeatherFrame other) {
+        return this == other || sourceId == other.sourceId && topology == other.topology
+                && originX == other.originX && originZ == other.originZ
+                && cellsX == other.cellsX && cellsZ == other.cellsZ
+                && globalCellsX == other.globalCellsX && globalCellsZ == other.globalCellsZ
+                && cellWidth == other.cellWidth && motionScale == other.motionScale
+                && sunFrac == other.sunFrac && seasonPhase == other.seasonPhase
+                && Arrays.equals(grid, other.grid) && Arrays.equals(cells, other.cells)
+                && Arrays.equals(systems, other.systems) && Arrays.equals(vortices, other.vortices)
+                && Arrays.equals(vortexVelocities, other.vortexVelocities);
+    }
+
+    /** Even identical grids can sample differently across a new time bracket if they advect. */
+    boolean stationary() {
+        if (cells.length != 0 || systems.length != 0 || vortices.length != 0) return false;
+        for (int i = 0; i + CELL_BYTES <= grid.length; i += CELL_BYTES) {
+            if (grid[i + Field.WIND_X.offset] != 0 || grid[i + Field.WIND_Z.offset] != 0) return false;
+        }
+        return true;
+    }
 
     double vortexCarryX(int i) {
         return vortexVelocities != null ? vortexVelocities[2 * i] : vortices[i].vx() * VortexRec.VELOCITY_STEP / motionScale;

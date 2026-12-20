@@ -533,6 +533,9 @@ public final class Perturbations {
                 r.refusedDuplicate++;
                 continue;
             }
+            // Local commands can arrive on any copy of a wrapped map. A newborn
+            // low reads latitude for poleward drift before its first move wraps it.
+            if (topo.wrapped() && !topo.onMap(p.x, p.z)) moveCentre(p, topo.wrap(p.x, p.z));
             state.perturbations.add(p);
             fresh.add(p);
         }

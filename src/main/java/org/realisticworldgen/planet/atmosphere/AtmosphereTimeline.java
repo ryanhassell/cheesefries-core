@@ -129,9 +129,12 @@ public final class AtmosphereTimeline {
 
     /** The surface of the last point packet, faded to neutral with distance from where it was sampled. */
     private static final class FadeSurface implements WeatherSampler.Surface {
-        final double px, pz, windFactor, moisture, water, sky, waterNeutral;
+        final double px, pz, windFactor, moisture, water, sky, waterNeutral, sideX, sideZ;
 
-        FadeSurface(WindowCodec.Point p, double waterNeutral) {
+        FadeSurface(WindowCodec.Point p, double waterNeutral, WeatherFrame frame) {
+            double width = wrapWidth(frame);
+            sideX = width * frame.globalCellsX;
+            sideZ = width * frame.globalCellsZ;
             px = p.blockX();
             pz = p.blockZ();
             windFactor = p.windFactor();
@@ -142,7 +145,12 @@ public final class AtmosphereTimeline {
         }
 
         double weight(double x, double z) {
-            double d = StrictMath.hypot(x - px, z - pz);
+            double dx = x - px, dz = z - pz;
+            if (sideX > 0) {
+                dx -= sideX * Math.rint(dx / sideX);
+                dz -= sideZ * Math.rint(dz / sideZ);
+            }
+            double d = StrictMath.hypot(dx, dz);
             return AtmosMath.clamp((SURFACE_NEUTRAL - d) / (SURFACE_NEUTRAL - SURFACE_FULL), 0, 1);
         }
 
@@ -307,7 +315,7 @@ public final class AtmosphereTimeline {
         return held.isEmpty() ? 0 : held.get(held.size() - 1).frame.sourceId;
     }
 
-    /** Bumped on forget, on a new source and on every jump (a hold that ends). */
+    /** Bumped on forget, a new source, a distant window change and every jump (a hold that ends). */
     public long generation() {
         return generation;
     }
@@ -319,19 +327,26 @@ public final class AtmosphereTimeline {
 
     /** Drops every frame, the clock, the surface and the display state; the generation moves on. */
     public void forget() {
+        discardView();
+        anchored = false;
+        surface = null;
+        pointStale = 0;
+        lastPoint = null;
+        introStartGame = Double.NaN;
+        camProbe = feetProbe = null;
+    }
+
+    /** A long move invalidates the old location's frames and corrections, but the clock
+     *  anchor, current probes, distance-weighted surface and join ramp still belong to this world. */
+    private void discardView() {
         held.clear();
-        anchored = clockInit = reanchorHold = holding = shownValid = heldValid = false;
+        clockInit = reanchorHold = holding = shownValid = heldValid = false;
         heldHa = heldHb = null;
         heldSel.a = heldSel.b = sel.a = sel.b = sel2.a = sel2.b = null;
         selF.a = selF.b = selN.a = selN.b = null;
-        surface = null;
         layers.clear();
-        pointStale = 0;
-        lastPoint = null;
         blendStartGame = Double.NEGATIVE_INFINITY;
-        introStartGame = Double.NaN;
         lastFlashTick = Long.MIN_VALUE;
-        camProbe = feetProbe = null;
         java.util.Arrays.fill(offCam, 0);
         java.util.Arrays.fill(offFeet, 0);
         generation++;
@@ -356,8 +371,15 @@ public final class AtmosphereTimeline {
         if (lastPoint != null && p.clock().serverGameTime() < lastPoint.clock().serverGameTime()) return false;
         lastPoint = p;
         offerClock(p.clock());
+        // A point can precede its first window. Wait for the topology and the
+        // neutral water value instead of treating the map as bounded and dry.
+        if (held.isEmpty()) {
+            pointStale = p.staleTicks();
+            pointGame = gameTime;
+            return true;
+        }
         double waterNeutral = waterNeutral();
-        FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral) : null;
+        FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral, held.getLast().frame) : null;
         int stale = p.staleTicks();
         correcting(() -> {
             // the first surface is taken at once (the intro ramp covers it); later ones fade in
@@ -390,16 +412,39 @@ public final class AtmosphereTimeline {
         if (!held.isEmpty() && held.get(held.size() - 1).frame.sourceId != frame.sourceId) forget();
         // A point may arrive before the first frame. Its provisional source must match as well.
         if (lastPoint != null && lastPoint.sourceIdLow() != (int) frame.sourceId) forget();
+        boolean first = held.isEmpty();
         if (clock != null) {
-            offerClock(clock);
+            Held latest = null;
             for (Held h : held) {
-                if (h.frame.step == frame.step && h.clock != null
-                        && clock.serverGameTime() < h.clock.serverGameTime()) return;
+                if (h.clock == null) continue;
+                if (h.frame.step == frame.step && clock.serverGameTime() < h.clock.serverGameTime()) return;
+                if (latest == null || h.clock.serverGameTime() >= latest.clock.serverGameTime()) latest = h;
+            }
+            // Outside a near window the sampler clamps to its edge. Blending that value
+            // into a distant destination makes rain follow the player across the map.
+            if (latest != null && !coversCentre(latest.frame, frame)) {
+                if (clock.serverGameTime() < latest.clock.serverGameTime()) return;
+                discardView();
+            }
+            offerClock(clock);
+        }
+        correcting(() -> insert(frame, far, clock));
+        if (first && !held.isEmpty()) {
+            introStartGame = gameTime;
+            if (lastPoint != null && lastPoint.surfaceValid()) {
+                surface = new FadeSurface(lastPoint, waterNeutral(), frame);
             }
         }
-        boolean first = held.isEmpty();
-        correcting(() -> insert(frame, far, clock));
-        if (first && !held.isEmpty()) introStartGame = gameTime;
+    }
+
+    private static boolean coversCentre(WeatherFrame old, WeatherFrame next) {
+        int dx = next.originX + next.cellsX / 2 - old.originX;
+        int dz = next.originZ + next.cellsZ / 2 - old.originZ;
+        if (old.topology == PlanetConfig.Topology.WRAPPED) {
+            dx = Math.floorMod(dx, old.globalCellsX);
+            dz = Math.floorMod(dz, old.globalCellsZ);
+        }
+        return dx >= 0 && dx < old.cellsX && dz >= 0 && dz < old.cellsZ;
     }
 
     private void insert(WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
@@ -717,8 +762,12 @@ public final class AtmosphereTimeline {
         }
     }
 
-    private boolean same(Sel p, Sel q) {
-        return p.a == q.a && p.b == q.b && p.hold == q.hold && (p.extrap > 0) == (q.extrap > 0);
+    // Identical resends must not retime active fades or evict a real correction from the
+    // bounded layer list. A different bracket is equivalent only for an unchanged still field.
+    private static boolean sameWeather(WeatherFrame a, WeatherFrame b, Sel next) {
+        if (!a.sameFields(next.a) || !b.sameFields(next.b)) return false;
+        if (a.tick == next.a.tick && b.tick == next.b.tick) return true;
+        return a.sameFields(b) && a.stationary();
     }
 
     /** Runs {@code change}; when the displayed truth at the current weather tick differs, adds the difference to the offsets. */
@@ -737,7 +786,7 @@ public final class AtmosphereTimeline {
         double oldExtrap = sel2.extrap;
         change.run();
         select(wt, holding, sel);
-        if (oldA != null && (sel.a != oldA || sel.b != oldB)) {
+        if (oldA != null && (sel.a != oldA || sel.b != oldB) && !sameWeather(oldA, oldB, sel)) {
             // freeze the old pair as it was shown at this tick and ease its difference to the new pair out, so the sampled
             // scalars and the cells never step and the old slope is never carried on
             freeze(new Layer(oldA, oldB, oldExtrap, sel.a, sel.b, sel.extrap, wt), g);
