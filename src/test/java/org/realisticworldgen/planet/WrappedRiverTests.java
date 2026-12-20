@@ -88,6 +88,39 @@ class WrappedRiverTests {
     }
 
     @Test
+    void translatedColumnsAndOwnersShareOneEntryAtTheSeam() {
+        var m = Fixture.MODEL;
+        int side = m.config.side();
+        for (int z = -4096; z < -4092; z++) {
+            var s = m.column(580, z);
+            long owner = m.channelOwner(580, z);
+            long misses = m.columnCache().misses();
+            assertEquals(owner, m.channelOwner(580 - side, z + side));
+            assertSame(s, m.column(580 + side, z - side));
+            if (ColumnCache.statsEnabled()) assertEquals(misses, m.columnCache().misses());
+        }
+    }
+
+    @Test
+    void integerAliasesAreFoldedBeforeDivisionEvenOnCustomWorldSizes() {
+        int side = 8208;
+        var m = new PlanetModel(847, new PlanetConfig(
+                side, 128, 32, .70, 1, .45, 63, PlanetConfig.Topology.WRAPPED, true));
+        int x = 576, z = 4102;
+        var expected = m.sample(x, z);
+        int u = x + 2 * side, v = z - 2 * side;
+        assertEquals(expected, m.sample(u, v));
+        long[] owner = new long[1];
+        assertEquals(expected, m.sample(u, v, owner));
+        // Fill from the distant copy first. Its coordinates cannot change the canonical result.
+        var copy = m.column(u, v);
+        assertEquals(expected, copy);
+        assertSame(copy, m.column(x, z));
+        assertEquals(owner[0], m.channelOwner(u, v));
+        assertEquals(m.channelOwner(x, z), m.channelOwner(u, v));
+    }
+
+    @Test
     void translatedCurrentQueriesReuseTheOriginalChunk() {
         var m = Fixture.MODEL;
         var c = RiverCurrents.of(m);

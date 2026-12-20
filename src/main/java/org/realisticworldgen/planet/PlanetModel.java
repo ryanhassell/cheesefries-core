@@ -717,6 +717,12 @@ public final class PlanetModel {
         // TOPOLOGY: a cube's six faces sit in block space as a net, and ground outside the net is the unfolded
         // neighbouring face (CubeAtlas.column). A bounded or wrapped plane is face 0 throughout.
         if(config.topology()==PlanetConfig.Topology.CUBE) {var p=CubeAtlas.columnCentre(config.side(),blockX,blockZ);return sampleFace(p.face(),p.u(),p.v(),true,true,true,true,ownerOut);}
+        // Match ColumnCache on integer columns. Dividing before wrapping can round
+        // two copies of a block differently on a non-power-of-two world.
+        if(config.topology()==PlanetConfig.Topology.WRAPPED&&blockX==(int)blockX&&blockZ==(int)blockZ) {
+            blockX=grid.wrapBlock((int)blockX);
+            blockZ=grid.wrapBlock((int)blockZ);
+        }
         return sampleFace(0,blockX*2/config.side(),blockZ*2/config.side(),true,true,true,true,ownerOut);
     }
     /** Least ratio of a column's distance to the PRE-MIGRATION body of any reach in range (below 1: inside such a body).

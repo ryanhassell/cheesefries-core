@@ -48,6 +48,22 @@ class SurfaceTransitionTests {
         }
     }
 
+    @Test void aWrappedPatchKeepsLocalWeightsWhenQueriedFromDifferentWorldCopies() {
+        var m = AtmosTestPlanets.wrapped();
+        var surface = WeatherSampler.surfaceOf(m);
+        int side = m.config.side(), half = side / 2;
+        for (double x : new double[]{-half - .125, -half + .25, 580.125, half - .375}) {
+            for (double z : new double[]{-half - .375, -half + .25, half - .125}) {
+                double water = surface.nearbyWater(x, z);
+                double sky = surface.skyView(x, z);
+                for (int k : new int[]{1, -1, 2}) {
+                    assertEquals(water, surface.nearbyWater(x + k * side, z - k * side));
+                    assertEquals(sky, surface.skyView(x + k * side, z - k * side));
+                }
+            }
+        }
+    }
+
     private static void checkCenter(PlanetModel m, WeatherSampler.Surface s, int cell) {
         double[] p = m.grid.block(0, m.grid.x(cell), m.grid.z(cell));
         assertEquals(m.moisture(cell), s.groundMoisture(p[0], p[1]), 1e-6);

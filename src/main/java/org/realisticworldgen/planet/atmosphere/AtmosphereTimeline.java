@@ -220,12 +220,11 @@ public final class AtmosphereTimeline {
             return t * t * (3 - 2 * t);
         }
 
-        /** Drops a finished blend underneath this one. */
-        void settle() {
-            if (from instanceof BlendSurface b) {
-                b.settle();
-                if (b.w() >= 1) from = b.to;
-            }
+        /** Keep only blends that can still affect the surface at the given game time. */
+        WeatherSampler.Surface settled(double gameTime) {
+            if (gameTime - start >= SURFACE_BLEND_TICKS) return to;
+            if (from instanceof BlendSurface b) from = b.settled(gameTime);
+            return this;
         }
 
         @Override
@@ -259,6 +258,9 @@ public final class AtmosphereTimeline {
 
     private final ArrayList<Held> held = new ArrayList<>();
     private long generation;
+    // Only compare timestamps from the same source, within the current connection.
+    private record DepartedWindow(long sourceId, long serverGameTime) {}
+    private DepartedWindow departed;
 
     // clock
     private boolean anchored, clockInit;
@@ -328,6 +330,7 @@ public final class AtmosphereTimeline {
     /** Drops every frame, the clock, the surface and the display state; the generation moves on. */
     public void forget() {
         discardView();
+        departed = null;
         anchored = false;
         surface = null;
         pointStale = 0;
@@ -341,6 +344,8 @@ public final class AtmosphereTimeline {
     private void discardView() {
         held.clear();
         clockInit = reanchorHold = holding = shownValid = heldValid = false;
+        est = lastGame = 0;
+        lastRate = 1;
         heldHa = heldHb = null;
         heldSel.a = heldSel.b = sel.a = sel.b = sel2.a = sel2.b = null;
         selF.a = selF.b = selN.a = selN.b = null;
@@ -355,7 +360,12 @@ public final class AtmosphereTimeline {
 
     /** A delayed window can fill a missing step without rewinding the clock or replacing a newer copy of that step. */
     public void offerWindow(long gameTime, WindowCodec.Window w) {
-        offerFrame(gameTime, w.near(), w.far(), w.clock());
+        tryOfferWindow(gameTime, w);
+    }
+
+    /** A rejected window cannot count as a new packet for the client health fade. */
+    public boolean tryOfferWindow(long gameTime, WindowCodec.Window w) {
+        return offerFrame(gameTime, w.near(), w.far(), w.clock());
     }
 
     /** A decoded point packet: the clock anchor, the surface values and the stale age. A foreign source is dropped. */
@@ -368,7 +378,9 @@ public final class AtmosphereTimeline {
         if (!held.isEmpty() && (int) held.get(held.size() - 1).frame.sourceId != p.sourceIdLow()) return false;
         // Points and windows have different cadences. Order the surface and stale age against the last point.
         if (lastPoint != null && lastPoint.sourceIdLow() != p.sourceIdLow()) forget();
-        if (lastPoint != null && p.clock().serverGameTime() < lastPoint.clock().serverGameTime()) return false;
+        // Replaying an identical stale point must not restart its age at receipt time.
+        if (lastPoint != null && (p.clock().serverGameTime() < lastPoint.clock().serverGameTime()
+                || p.equals(lastPoint))) return false;
         lastPoint = p;
         offerClock(p.clock());
         // A point can precede its first window. Wait for the topology and the
@@ -382,7 +394,13 @@ public final class AtmosphereTimeline {
         FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral, held.getLast().frame) : null;
         int stale = p.staleTicks();
         correcting(() -> {
-            // the first surface is taken at once (the intro ramp covers it); later ones fade in
+            // A paused tick can receive a backlog. Only its final target can have
+            // positive weight. Keep at most one blend per tick of the fade window.
+            // The very first surface has no blend. Before the first tick it is
+            // provisional too, even if the window arrived between two points.
+            if (!clockInit && pointGame == gameTime && surface instanceof FadeSurface) surface = null;
+            while (surface instanceof BlendSurface b && b.start >= gameTime) surface = b.from;
+            if (surface instanceof BlendSurface b) surface = b.settled(gameTime);
             surface = surface == null ? next : new BlendSurface(surface, next, gameTime, waterNeutral);
             pointStale = stale;
             pointGame = gameTime;
@@ -396,6 +414,7 @@ public final class AtmosphereTimeline {
         anchored = true;
         anchorGame = c.serverGameTime();
         anchorWT = c.targetWeatherTick();
+        if (!clockInit && !held.isEmpty()) est = anchorWT + (lastGame - anchorGame);
     }
 
     /**
@@ -407,9 +426,22 @@ public final class AtmosphereTimeline {
         offerFrame(gameTime, frame, far, null);
     }
 
-    private void offerFrame(long gameTime, WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
-        if (frame == null) return;
-        if (!held.isEmpty() && held.get(held.size() - 1).frame.sourceId != frame.sourceId) forget();
+    private boolean offerFrame(long gameTime, WeatherFrame frame, FarWindow far, WindowCodec.Clock clock) {
+        if (frame == null) return false;
+        if (!held.isEmpty() && sourceId() != frame.sourceId) {
+            // A replay of the source we just left is not a new dimension change.
+            if (clock != null && departed != null && departed.sourceId == frame.sourceId
+                    && clock.serverGameTime() <= departed.serverGameTime) return false;
+            WindowCodec.Clock latest = null;
+            for (Held h : held) {
+                if (h.clock != null && (latest == null || h.clock.serverGameTime() > latest.serverGameTime())) {
+                    latest = h.clock;
+                }
+            }
+            long previous = sourceId();
+            forget();
+            if (latest != null) departed = new DepartedWindow(previous, latest.serverGameTime());
+        }
         // A point may arrive before the first frame. Its provisional source must match as well.
         if (lastPoint != null && lastPoint.sourceIdLow() != (int) frame.sourceId) forget();
         boolean first = held.isEmpty();
@@ -417,24 +449,31 @@ public final class AtmosphereTimeline {
             Held latest = null;
             for (Held h : held) {
                 if (h.clock == null) continue;
-                if (h.frame.step == frame.step && clock.serverGameTime() < h.clock.serverGameTime()) return;
+                if (h.frame.step == frame.step && clock.serverGameTime() < h.clock.serverGameTime()) return false;
                 if (latest == null || h.clock.serverGameTime() >= latest.clock.serverGameTime()) latest = h;
             }
             // Outside a near window the sampler clamps to its edge. Blending that value
             // into a distant destination makes rain follow the player across the map.
             if (latest != null && !coversCentre(latest.frame, frame)) {
-                if (clock.serverGameTime() < latest.clock.serverGameTime()) return;
+                if (clock.serverGameTime() < latest.clock.serverGameTime()) return false;
                 discardView();
             }
             offerClock(clock);
         }
         correcting(() -> insert(frame, far, clock));
+        // A render read can occur as soon as the first frame and clock are present,
+        // before advance initializes the tick state. Use this world's time for that read.
+        if (!clockInit) {
+            lastGame = gameTime;
+            if (anchored) est = anchorWT + (lastGame - anchorGame);
+        }
         if (first && !held.isEmpty()) {
             introStartGame = gameTime;
             if (lastPoint != null && lastPoint.surfaceValid()) {
                 surface = new FadeSurface(lastPoint, waterNeutral(), frame);
             }
         }
+        return true;
     }
 
     private static boolean coversCentre(WeatherFrame old, WeatherFrame next) {
@@ -513,10 +552,7 @@ public final class AtmosphereTimeline {
             offFeet[i] = decayed(i, offFeet[i], decay);
         }
 
-        if (surface instanceof BlendSurface bs) {
-            bs.settle();
-            if (bs.w() >= 1) surface = bs.to;
-        }
+        if (surface instanceof BlendSurface bs) surface = bs.settled(g);
         if (!layers.isEmpty() && g - fadeStart >= fadeLen) layers.clear();
         Held newest = held.get(held.size() - 1);
         boolean late = wt - newest.frame.tick > WeatherSampler.DEAD_RECKON_TICKS;

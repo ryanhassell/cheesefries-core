@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.LongAdder;
 /** The bounded, lock-free cache of sampled columns that every reader of one planet shares: density, biomes,
  *  surface, carvers, decoration, spawn search and the atlas.
  *
- *  Direct-mapped and keyed by the exact block column, so an entry is either the column asked for or it is
+ *  Direct-mapped and keyed by the exact block column (its canonical copy on a wrapped map), so an entry is either the column asked for or it is
  *  ignored — eviction can cost a re-sample, never a different answer. Entries are immutable and written
  *  whole, so a reader racing a writer on another thread sees an old entry or a new one and checks its key
  *  either way; there is no lock to contend on and nothing to tear.
@@ -56,25 +56,23 @@ public final class ColumnCache {
         return Integer.bitCount(clamped)==1?clamped:Integer.highestOneBit(clamped)<<1;
     }
     PlanetModel.Sample get(int x,int z,PlanetModel model) {
-        long key=((long)x<<32)^(z&0xffffffffL);int slot=(int)Noise.mix(key)&mask;
-        Entry old=slots.get(slot);
-        if(old!=null&&old.key==key) {
-            if(STATS) hits.increment();
-            return old.sample;
-        }
-        if(STATS) misses.increment();
-        return fill(slot,key,x,z,model).sample;
+        return lookup(x,z,model).sample;
     }
     /** The owner slot of the column (the winning channel entry or {@code ChannelLayer.NO_OWNER}), sampling it if it is not cached. */
     long owner(int x,int z,PlanetModel model) {
+        return lookup(x,z,model).owner;
+    }
+    private Entry lookup(int x,int z,PlanetModel model) {
+        // Use the same copy for the key and the fill, whichever side of the seam was read first.
+        x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         long key=((long)x<<32)^(z&0xffffffffL);int slot=(int)Noise.mix(key)&mask;
         Entry old=slots.get(slot);
         if(old!=null&&old.key==key) {
             if(STATS) hits.increment();
-            return old.owner;
+            return old;
         }
         if(STATS) misses.increment();
-        return fill(slot,key,x,z,model).owner;
+        return fill(slot,key,x,z,model);
     }
     private Entry fill(int slot,long key,int x,int z,PlanetModel model) {
         long[] owner=new long[1];

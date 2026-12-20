@@ -247,13 +247,20 @@ public final class WeatherSampler {
                 var p = model.grid.facePoint(x, z);
                 double gx = (p.u() + 1) * .5 * model.grid.n - .5, gz = (p.v() + 1) * .5 * model.grid.n - .5;
                 int ix = (int) Math.floor(gx), iz = (int) Math.floor(gz);
+                // Keep the local fractions, but reuse the four corners across all
+                // copies of a wrapped patch, including a patch straddling both seams.
+                double tx = gx - ix, tz = gz - iz;
+                if (model.config.topology() == PlanetConfig.Topology.WRAPPED) {
+                    if (ix < 0 || ix >= model.grid.n) ix = Math.floorMod(ix, model.grid.n);
+                    if (iz < 0 || iz >= model.grid.n) iz = Math.floorMod(iz, model.grid.n);
+                }
                 SkinPatch patch = last;
                 if (patch == null || patch.face != p.face() || patch.x != ix || patch.z != iz) {
                     patch = SkinPatch.read(model, p.face(), ix, iz);
                     last = patch;
                 }
                 double[] a = water ? patch.water : patch.sky;
-                return Noise.lerp(Noise.lerp(a[0], a[1], gx - ix), Noise.lerp(a[2], a[3], gx - ix), gz - iz);
+                return Noise.lerp(Noise.lerp(a[0], a[1], tx), Noise.lerp(a[2], a[3], tx), tz);
             }
 
             @Override
