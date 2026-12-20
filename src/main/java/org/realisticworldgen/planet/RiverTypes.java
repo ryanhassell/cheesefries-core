@@ -417,13 +417,19 @@ public final class RiverTypes {
         RiverNetwork rivers = model.rivers;
         double length = rivers.reachLength(cell);
         int n = (int) Math.max(5, Math.min(385, Math.round(length) + 1));
-        double[] s = new double[n], bed = new double[n], bank = new double[n], width = new double[n];
+        // A single over-wide station disqualifies the entire reach. Test all widths
+        // before sampling any terrain, including reaches that only flare at the mouth.
+        double[] width = new double[n];
+        for (int k = 0; k < n; k++) {
+            width[k] = 2 * rivers.width(cell, k / (double) (n - 1), 0);
+            if (width[k] > TUFA_MAX_WIDTH) return TufaDamLaw.none(model.seed, cell, length);
+        }
+        double[] s = new double[n], bed = new double[n], bank = new double[n];
         for (int k = 0; k < n; k++) {
             double t = k / (double) (n - 1);
             s[k] = t * length;
             double[] f = frame(model, cell, t);
-            double w = 2 * rivers.width(cell, t, 0), reach = w / 2 + BANK_OFFSET;
-            width[k] = w;
+            double reach = width[k] / 2 + BANK_OFFSET;
             bed[k] = model.column((int) Math.floor(f[0]), (int) Math.floor(f[1])).height();
             // the lowest bank at this station: the ground beside the channel on both sides, at the bank offset and one block beyond it
             double low = Double.MAX_VALUE;
@@ -433,7 +439,6 @@ public final class RiverTypes {
             }
             bank[k] = low;
         }
-        for (double w : width) if (w > TUFA_MAX_WIDTH) return TufaDamLaw.none(model.seed, cell, length);
         // a dam sits between two stations: the bank it must clear is the lowest of the neighbouring three
         double[] raw = bank.clone();
         for (int k = 0; k < n; k++) bank[k] = Math.min(raw[k], Math.min(raw[Math.max(0, k - 1)], raw[Math.min(n - 1, k + 1)]));
@@ -446,7 +451,14 @@ public final class RiverTypes {
      */
     public static double lateral(PlanetModel model, int cell, double t, int x, int z) {
         double[] f = frame(model, cell, t);
-        return (x - f[0]) * f[2] + (z - f[1]) * f[3];
+        double dx = x - f[0], dz = z - f[1];
+        if (model.config.topology() == PlanetConfig.Topology.WRAPPED) {
+            // Project against the nearest copy, as RiverNetwork.project does.
+            double side = model.config.side();
+            dx -= side * Math.floor(dx / side + .5);
+            dz -= side * Math.floor(dz / side + .5);
+        }
+        return dx * f[2] + dz * f[3];
     }
 
     // ---- from a column to its station -----------------------------------------------------------------------------------------

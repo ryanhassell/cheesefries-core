@@ -3,6 +3,7 @@ package org.realisticworldgen.planet;
 import org.junit.jupiter.api.Test;
 import org.realisticworldgen.planet.riverform.RiverPlanform;
 import org.realisticworldgen.planet.riverform.RiverType;
+import org.realisticworldgen.planet.riverform.RiverTypeLaw;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -53,6 +54,69 @@ class RiverStationCoordinatesTests {
             }
         });
         assertTrue(hits[0] > 0, "fixture must include a real basin encounter");
+    }
+
+    @Test
+    void bothStationWalksReadTheStoredTreadForEachReach() {
+        var m = Fixture.MODEL;
+        var floors = m.valleyFloors;
+        assertNotNull(floors);
+        for (boolean full : new boolean[]{true, false}) {
+            int[] present = {0}, absent = {0}, threshold = {0};
+            RiverTypeStations.StemSink check = (stem, cells, arc, inputs) -> {
+                for (int i = 0; i < inputs.length; i++) {
+                    int reach = i == 0 ? 0 : (i - 1) / 16;
+                    int slot = floors.slotOf(cells[reach]);
+                    boolean tier = slot >= 0 && floors.tread(slot) > 0;
+                    assertEquals(tier, inputs[i].hasTread());
+                    if (tier) present[0]++;
+                    else absent[0]++;
+                    // Hold all other real inputs fixed and probe the independent score gate.
+                    var edge = inputs[i].toBuilder().terrace(.4).build();
+                    if (RiverTypeLaw.type(edge) == RiverType.TERRACED) {
+                        assertTrue(tier);
+                        assertNotEquals(RiverType.TERRACED, RiverTypeLaw.type(edge.toBuilder()
+                                .terrace(Math.nextDown(.4)).build()));
+                        threshold[0]++;
+                    }
+                }
+            };
+            if (full) RiverTypeStations.walk(m, Fixture.PLAN, check);
+            else RiverTypeStations.walkWithoutHeat(m, Fixture.PLAN, check);
+            assertTrue(present[0] > 0 && absent[0] > 0 && threshold[0] > 0);
+        }
+    }
+
+    @Test
+    void drownedMouthsKeepTheirChannelWithoutClaimingADeltaPlain() {
+        var m = Fixture.MODEL;
+        Set<Integer> drowned = new HashSet<>(), plains = new HashSet<>();
+        for (var delta : m.deltas.deltas()) {
+            if (delta.inland()) continue;
+            (delta.starved() ? drowned : plains).add(delta.mouth());
+        }
+        int[] plainStations = {0}, drownedStations = {0}, estuaries = {0};
+        RiverTypeStations.walk(m, Fixture.PLAN, (stem, cells, arc, inputs) -> {
+            for (int i = 0; i < inputs.length; i++) {
+                var in = inputs[i];
+                if (!in.mouth()) continue;
+                int cell = cells[i == 0 ? 0 : (i - 1) / 16];
+                if (drowned.contains(cell)) {
+                    assertFalse(in.delta());
+                    assertNotEquals(RiverType.DELTA, RiverTypeLaw.type(in));
+                    if (RiverTypeLaw.type(in) == RiverType.ESTUARY) {
+                        assertTrue(in.slope() < .0005 && in.phi() < .3);
+                        estuaries[0]++;
+                    }
+                    drownedStations[0]++;
+                } else if (plains.contains(cell)) {
+                    assertTrue(in.delta());
+                    plainStations[0]++;
+                }
+            }
+        });
+        assertTrue(drownedStations[0] > 0 && plainStations[0] > 0);
+        assertTrue(estuaries[0] > 0 && estuaries[0] < drownedStations[0]);
     }
 
     @Test

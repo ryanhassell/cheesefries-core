@@ -234,7 +234,9 @@ public final class RiverCurrents {
         return model.rivers.contains(cell);
     }
 
-    /** The sample of a column that holds plain river water (no fall, lake or standing body above), else null. */
+    /** The sample of a column that holds plain river water (no fall, lake or standing body above), else null.
+     *  Both current readers first check the reach and waterfall. Sampling even one unowned column here
+     *  can otherwise build an erosion tile just to return NONE. */
     private PlanetModel.Sample riverColumn(int x,int z) {
         PlanetModel.Sample sample=model.column(x,z);
         if(sample.channelDistance()>=1||!Double.isFinite(sample.riverWater())||Double.isFinite(sample.fallingWater()))
@@ -249,10 +251,10 @@ public final class RiverCurrents {
     }
 
     private Flow resolveFlow(int x,int z) {
-        PlanetModel.Sample sample=riverColumn(x,z);
-        if(sample==null)return Flow.NONE;
         Owner owner=owner(x,z);
         if(owner==null||model.rivers.waterfall(owner.reach)!=null)return Flow.NONE;
+        PlanetModel.Sample sample=riverColumn(x,z);
+        if(sample==null)return Flow.NONE;
         int minY=sample.top(model.config.seaLevel())+1,maxY=(int)Math.floor(sample.riverWater());
         if(maxY<minY)return Flow.NONE;
         double[] direction=direction(owner.reach,owner.t);
@@ -361,10 +363,10 @@ public final class RiverCurrents {
     }
 
     private Current resolve(int x,int z) {
-        PlanetModel.Sample sample=riverColumn(x,z);
-        if(sample==null)return Current.NONE;
         Owner owner=owner(x,z);
         if(owner==null||model.rivers.waterfall(owner.reach)!=null)return Current.NONE;
+        PlanetModel.Sample sample=riverColumn(x,z);
+        if(sample==null)return Current.NONE;
         // The generator rebuilds core channels to Sample.top(sea)==floor(height), unlike ordinary terrain's h+.5 top.
         int minY=sample.top(model.config.seaLevel())+1,maxY=(int)Math.floor(sample.riverWater());
         if(maxY<minY)return Current.NONE;
