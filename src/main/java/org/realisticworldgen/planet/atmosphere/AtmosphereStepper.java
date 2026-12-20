@@ -545,7 +545,8 @@ public final class AtmosphereStepper {
     double[] perturbationLift(AtmosState s, long midTick) {
         boolean any = false;
         for (Perturbation p : s.perturbations) {
-            if (p != null && p.kind == Perturbation.Kind.RAIN) {
+            // Expired commands remain for the controller for a day. They cannot lift air.
+            if (p != null && p.kind == Perturbation.Kind.RAIN && Perturbations.ramp(p, midTick) > 0) {
                 any = true;
                 break;
             }
@@ -573,7 +574,7 @@ public final class AtmosphereStepper {
     void addPerturbationWind(AtmosState s, long midTick, double[] lx, double[] lz, double[] sx, double[] sz) {
         boolean any = false;
         for (Perturbation p : s.perturbations) {
-            if (p != null && p.kind == Perturbation.Kind.WIND) {
+            if (p != null && p.kind == Perturbation.Kind.WIND && Perturbations.windFactor(p, midTick) > 0) {
                 any = true;
                 break;
             }

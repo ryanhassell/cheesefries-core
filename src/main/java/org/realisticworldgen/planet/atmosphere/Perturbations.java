@@ -254,7 +254,8 @@ public final class Perturbations {
 
     /**
      * The wind anomaly's envelope at a tick: 0 before its start, a ramp of {@link #WIND_RAMP_TICKS} to 1, the plateau, then an
-     * exponential decay with e-folding {@code duration/4} after the plateau. Zero for kinds other than WIND.
+     * exponential decay with e-folding {@code duration/4} after the plateau. Zero from the exclusive end step,
+     * even while the controller retains the footprint. Zero for kinds other than WIND.
      */
     public static double windFactor(Perturbation p, long tick) {
         if (p.kind != Perturbation.Kind.WIND) return 0.0;
@@ -262,7 +263,7 @@ public final class Perturbations {
         double dur = windDuration(p);
         double plateauEnd = start + dur;
         double t = tick;
-        if (t < start) return 0.0;
+        if (t < start || t >= (double) p.endStep * AtmosState.STEP_TICKS) return 0.0;
         if (t < plateauEnd) return clamp(finiteOr((t - start) / WIND_RAMP_TICKS, 0.0), 0.0, 1.0);
         return StrictMath.exp(-(t - plateauEnd) / (dur / WIND_DECAY_DIVISOR));
     }
