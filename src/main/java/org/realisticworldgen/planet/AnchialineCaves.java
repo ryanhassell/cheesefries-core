@@ -15,10 +15,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *      bed by bed from {@link Lithology}: {@link #SOLUBLE_SHARE} of the samples up its roof must be limestone or karst.
  *      Nothing else dissolves into a cave that the sea can flood.</li>
  *  <li>THE COAST CLOSE. Open sea within {@link #COAST_MAX} blocks of the river's downstream end, found by looking for it,
- *      which also says which way it lies. The cave river model already refuses to let a river resurge that near the sea
- *      ({@link CaveRivers#COAST}) and ends it in a sump at a water table held at sea level instead — which is what coastal
- *      karst does, and is exactly the cave this rule floods. So a system is grown only from a river that ends in a
- *      sump.</li>
+ *      which also says which way it lies. Within {@link CaveRivers#COAST} the river seeks
+ *      a sump first. A coastal spring can feed the same flooded passage if no sump fits.</li>
  *  <li>THE SEA'S OWN LEVEL. The river's water where it ends must lie within {@link #LEVEL_SLOP} blocks of the sea-level
  *      datum, because at a coast the water table IS the sea. That level, and no other, is the level of every pool in the
  *      cave.</li>
@@ -87,7 +85,7 @@ public final class AnchialineCaves {
     public static final int MOUTH_DEPTH=3;
     /** Longest conduit from the sump to the sea, the step the walk takes, and the arc each side of the sea's bearing the
      *  walk may turn into to stay in soluble rock. */
-    static final double CONDUIT_MAX=760,STEP=6,SWEEP=1.15;
+    static final double CONDUIT_MAX=760,STEP=6,SWEEP=1.15,JOINT_SCALE=83;
     /** Steps a conduit may cut through insoluble cover to break out as a submarine spring, and how near the water it has to
      *  be to spend one. A coastal platform carries whatever the sea has laid over it, and a spring discharging through
      *  that cover cuts the last stretch of it: that is real, and it is the difference between a system a diver can swim
@@ -495,13 +493,23 @@ public final class AnchialineCaves {
         double lensRun=LENS_RUN_MIN+(LENS_RUN_MAX-LENS_RUN_MIN)*rng.nextDouble();
 
         // The conduit: walked from the sump toward the sea through the soluble rock, as far as that rock goes.
-        var walk=toSea(face,lx0,lz0,seaAt[0],seaAt[1],seed);
+        var walk=toSea(face,lx0,lz0,seaAt[0],seaAt[1],seed,false);
+        // Where two broad joint intervals barely deflect the conduit, resolve a
+        // shorter fracture set. Walk the rock again so the same roof, lithology
+        // and sea checks constrain every turn of the finer path.
+        var last=walk.points().getLast();
+        double arc=(walk.points().size()-1)*STEP;
+        if(arc>=2*JOINT_SCALE&&Math.hypot(last[0]-lx0,last[1]-lz0)>.96*arc)
+            walk=toSea(face,lx0,lz0,seaAt[0],seaAt[1],seed,true);
         if(TRACE) System.err.printf(Locale.ROOT,"  river %d walk: %s%n",r.id(),walk.why());
         var px=new ArrayList<Double>();var pz=new ArrayList<Double>();
         for(double[] p:walk.points()) {px.add(p[0]);pz.add(p[1]);}
         boolean reachesSea=walk.reachedSea();
         int conduitEnd=px.size()-1;
-        if(conduitEnd<3) {rejected[5]++;return null;}
+        // A blind end against a bed can have a cenote inland. A walk that
+        // exhausted its entire reach without finding the sea or a rock boundary
+        // has no physical terminus. Do not turn the step limit into a chamber.
+        if(conduitEnd<3||!reachesSea&&conduitEnd>=(int)(CONDUIT_MAX/STEP)) {rejected[5]++;return null;}
         var runStart=new ArrayList<Integer>();var runEnd=new ArrayList<Integer>();
         runStart.add(0);runEnd.add(conduitEnd);
         // Where the seaward rock gives out early the system is developed the other way instead, inland along the karst
@@ -718,7 +726,7 @@ public final class AnchialineCaves {
      *  Both are real: the cenotes of Quintana Roo that connect to the sea are dived through, and the ones that do not are
      *  still anchialine, because the salt water below their haloclines seeped in through the rock and never needed a
      *  passage a person could fit through. */
-    private Walk toSea(int face,double lx,double lz,double seaX,double seaZ,long seed) {
+    private Walk toSea(int face,double lx,double lz,double seaX,double seaZ,long seed,boolean fine) {
         var out=new ArrayList<double[]>();
         double x=lx,z=lz,run=0;int cover=GRACE,lens=LENS;
         out.add(new double[]{x,z});
@@ -726,7 +734,8 @@ public final class AnchialineCaves {
             double want=Math.atan2(seaZ-z,seaX-x);
             // The wander: a field read at the point, so the same conduit is walked whichever tile asks. A straight line
             // from a sump to a beach is the one thing a conduit is not (R168).
-            double swing=1.05*Noise.value(seed^0x61L,x/83.,0,z/83.)+.45*Noise.value(seed^0x62L,x/27.,0,z/27.);
+            double swing=1.05*Noise.value(seed^0x61L,x/JOINT_SCALE,0,z/JOINT_SCALE)+.45*Noise.value(seed^0x62L,x/27.,0,z/27.);
+            if(fine)swing+=.85*Noise.value(seed^0x63L,x/19.,0,z/19.);
             double prefer=want+swing*.85;
             // The pull toward the water grows as the conduit spends its length: near its sump a conduit wanders where the
             // rock lets it, and near its spring it is a master conduit graded to base level and runs for the water. Flat,
@@ -788,8 +797,6 @@ public final class AnchialineCaves {
                 }
                 return new Walk(out,true,"it reached open water");
             }
-            if(run>CONDUIT_MAX) return new Walk(out,false,String.format(Locale.ROOT,
-                    "it ran its whole %.0f m without reaching water, %.0f m short",CONDUIT_MAX,Math.hypot(seaX-x,seaZ-z)));
         }
         return new Walk(out,false,"it ran out of steps");
     }

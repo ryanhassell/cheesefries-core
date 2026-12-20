@@ -22,7 +22,6 @@ public final class HostOreTable {
         new Row("basalt","minecraft:basalt",Deposits.Ore.IRON,"realistic_worldgen:basalt_iron_ore"),
         new Row("smooth_basalt","minecraft:smooth_basalt",Deposits.Ore.IRON,"realistic_worldgen:smooth_basalt_iron_ore"),
         new Row("smooth_basalt","minecraft:smooth_basalt",Deposits.Ore.DIAMOND,"realistic_worldgen:basalt_diamond_ore"),
-        new Row("blackstone","minecraft:blackstone",Deposits.Ore.COPPER,"realistic_worldgen:blackstone_copper_ore"),
         new Row("blackstone","minecraft:blackstone",Deposits.Ore.GOLD,"realistic_worldgen:blackstone_gold_ore"),
         new Row("blackstone","minecraft:blackstone",Deposits.Ore.REDSTONE,"realistic_worldgen:blackstone_redstone_ore"),
         new Row("sandstone","minecraft:sandstone",Deposits.Ore.COAL,"realistic_worldgen:sandstone_coal_ore"),

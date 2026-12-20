@@ -32,7 +32,7 @@ class CaveRiverRoutedReachesTests {
         var model = FloodTestPlanet.SMALL;
         var rivers = model.caveRivers();
         var evidence = CaveRiverRoutedReaches.of(model)
-            .inspect(0, 0, 8, 7, 15, 4893142150237550943L, 38);
+            .inspect(0, 0, 8, 7, 15, 4893142150237550943L, 32);
 
         assertNotNull(evidence);
         assertEquals(List.of(148, 146, 135), evidence.layers().stream().map(List::size).toList());
@@ -99,7 +99,7 @@ class CaveRiverRoutedReachesTests {
         assertTrue(source.cachedNearChunk(minX, minZ).isEmpty());
         var prepared = source.prepareChunk(minX, minZ);
         assertTrue(source.prepared(minX, minZ));
-        assertTrue(prepared.stream().anyMatch(e -> e.riverId() == 4893142150237550943L && e.upperVertex() == 38));
+        assertTrue(prepared.stream().anyMatch(e -> e.riverId() == 4893142150237550943L && e.upperVertex() == 32));
         assertEquals(prepared, source.cachedNearChunk(minX, minZ));
     }
 

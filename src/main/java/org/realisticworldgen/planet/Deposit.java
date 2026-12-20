@@ -65,13 +65,13 @@ public final class Deposit {
         } else {bed=null;bedHx=bedHz=bedY0=0;}
         double reach=switch(type) {
             case KIMBERLITE_PIPE->a*1.25+Math.hypot(p0,p1)*b+2;
-            case COAL_SEAM,REDBED_COPPER,IRON_CRUST,LATERITE_IRON->Math.max(a,b)+4;
+            case COAL_SEAM,REDBED_COPPER,SANDSTONE_OPAL,IRON_CRUST,LATERITE_IRON->Math.max(a,b)+4;
             case BANDED_IRON,REEF_PLATINUM->Math.max(a,b)+6;
-            case SKARN_IRON,SKARN_COPPER->Math.max(a,b)*1.45+3;
+            case SKARN_IRON,SKARN_COPPER,GALENA_ZINC,SKARN_LEAD_ZINC,BASALT_SAPPHIRE,SCHIST_GARNET,SERPENTINE_JADE->Math.max(a,b)*1.45+3;
             case PORPHYRY_COPPER->a*1.5+3;
             case GOLD_LODE,EPITHERMAL_GOLD,GREISEN_TIN,GRANITE_URANIUM,FLUORITE_VEIN->Math.hypot(a,(p0*p1)*.5+c*3)+10+Math.abs(p2)*b;
             case CINNABAR_STOCKWORK->a*1.25+3;
-            case MARBLE_LAPIS->Math.max(a,b)*1.45+3;
+            case MARBLE_LAPIS,MARBLE_RUBY->Math.max(a,b)*1.45+3;
             case PEGMATITE_EMERALD->Math.hypot(a,c*3)+8+Math.abs(p2)*b;
             case FOSSIL_WHALE,FOSSIL_SAUROPOD,FOSSIL_MARINE_REPTILE,AMMONITE_PAVEMENT->Math.max(bed.nx,bed.nz)/2.0+2;
         };
@@ -83,8 +83,8 @@ public final class Deposit {
             case GOLD_LODE,EPITHERMAL_GOLD,GREISEN_TIN,GRANITE_URANIUM,FLUORITE_VEIN,PEGMATITE_EMERALD->{lo=y-b-3;hi=y+3;}
             case COAL_SEAM->{double slope=(Math.abs(p0)+Math.abs(p1))*Math.max(a,b);lo=y-p2-c-slope-5;hi=y+c+slope+5;}
             case BANDED_IRON,REEF_PLATINUM->{double slope=(Math.abs(p0)+Math.abs(p1))*Math.max(a,b);lo=y-c-slope-6;hi=y+c+slope+6;}
-            case REDBED_COPPER,IRON_CRUST,LATERITE_IRON->{double slope=(Math.abs(p0)+Math.abs(p1))*Math.max(a,b);lo=y-c-slope-4;hi=y+c+slope+4;}
-            case SKARN_IRON,SKARN_COPPER,MARBLE_LAPIS->{lo=y-c*1.5-2;hi=y+c*1.5+2;}
+            case REDBED_COPPER,SANDSTONE_OPAL,IRON_CRUST,LATERITE_IRON->{double slope=(Math.abs(p0)+Math.abs(p1))*Math.max(a,b);lo=y-c-slope-4;hi=y+c+slope+4;}
+            case SKARN_IRON,SKARN_COPPER,GALENA_ZINC,SKARN_LEAD_ZINC,BASALT_SAPPHIRE,SCHIST_GARNET,SERPENTINE_JADE,MARBLE_LAPIS,MARBLE_RUBY->{lo=y-c*1.5-2;hi=y+c*1.5+2;}
             case FOSSIL_WHALE,FOSSIL_SAUROPOD,FOSSIL_MARINE_REPTILE->{lo=bedY0-1;hi=bedY0+bed.ny;}
             case AMMONITE_PAVEMENT->{lo=Math.floor(y)-5;hi=Math.floor(y)+5;}
             default->{lo=y-1;hi=y+1;}
@@ -114,12 +114,12 @@ public final class Deposit {
         return switch(type) {
             case KIMBERLITE_PIPE->pipe(bx,by,bz);
             case COAL_SEAM->seam(bx,by,bz,true);
-            case REDBED_COPPER->seam(bx,by,bz,false);
+            case REDBED_COPPER,SANDSTONE_OPAL->seam(bx,by,bz,false);
             case BANDED_IRON,REEF_PLATINUM->banded(bx,by,bz);
             case IRON_CRUST->crust(bx,by,bz);
             case LATERITE_IRON->laterite(bx,by,bz);
-            case SKARN_IRON,SKARN_COPPER->pod(bx,by,bz,false);
-            case MARBLE_LAPIS->pod(bx,by,bz,true);
+            case SKARN_IRON,SKARN_COPPER,GALENA_ZINC,SKARN_LEAD_ZINC,BASALT_SAPPHIRE,SCHIST_GARNET,SERPENTINE_JADE->pod(bx,by,bz,false);
+            case MARBLE_LAPIS,MARBLE_RUBY->pod(bx,by,bz,true);
             case PORPHYRY_COPPER->porphyry(bx,by,bz);
             case GOLD_LODE,EPITHERMAL_GOLD,GREISEN_TIN,GRANITE_URANIUM,FLUORITE_VEIN->lode(bx,by,bz);
             case CINNABAR_STOCKWORK->stockwork(bx,by,bz);
@@ -271,7 +271,12 @@ public final class Deposit {
             if(rho2<.62&&cluster(seed^0x1A91L,bx,by,bz)<p0&&hash(seed^0x1A92L,bx,by,bz)<.65) return Deposits.Part.ORE;
             return Deposits.Part.GANGUE;
         }
-        if(rho2<.5&&hash(seed^0x5CA2L,bx,by,bz)<.58) return Deposits.Part.ORE;
+        if(rho2<.5&&hash(seed^0x5CA2L,bx,by,bz)<.58) {
+            // Both sulphides occupy the same lens. Decide the mineral only after
+            // the ore roll so the split cannot increase the grade of the pod.
+            return type.second==Deposits.Ore.ZINC&&hash(seed^0x5CA4L,bx,by,bz)<.4
+                    ?Deposits.Part.SECOND:Deposits.Part.ORE;
+        }
         return rho2<.84||hash(seed^0x5CA3L,bx,by,bz)<.5?Deposits.Part.GANGUE:Deposits.Part.NONE;
     }
 
