@@ -425,7 +425,12 @@ public final class PeatBogs {
     public int holdingDistricts() {return holdingDistricts;}
     public int candidateCells() {return candidateCells;}
     public String census() {return census;}
-    public Layout layout(Bog b) {return layouts.computeIfAbsent(b.id(),id->new Layout(b));}
+    public Layout layout(Bog b) {
+        // IDs are assigned per planet. Only local bogs may read or populate the indexed cache.
+        int id=b.id();
+        if(id<0||id>=bogs.size()||bogs.get(id)!=b) return new Layout(b);
+        return layouts.computeIfAbsent(id,i->new Layout(bogs.get(i)));
+    }
 
     /** Whether any bog can reach the chunk whose north-west block is (minX, minZ): the generator's per-chunk gate. */
     public boolean touches(int minX,int minZ) {

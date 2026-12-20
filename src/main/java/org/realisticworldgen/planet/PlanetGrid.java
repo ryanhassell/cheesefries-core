@@ -56,6 +56,22 @@ public final class PlanetGrid {
         int r=Math.floorMod(block,side);
         return r>=half?r-side:r;
     }
+    /** Canonical field coordinates in CubeSeams packing. Fold the block's centre like columnCentre. */
+    long canonicalColumn(int x,int z) {
+        if(config.topology()==PlanetConfig.Topology.CUBE&&CubeAtlas.faceAt(config.side(),x,z)<0) {
+            var p=CubeAtlas.fold(config.side(),x+.5,z+.5);
+            return CubeSeams.pack((int)Math.floor(p.x()),(int)Math.floor(p.z()));
+        }
+        return CubeSeams.pack(wrapBlock(x),wrapBlock(z));
+    }
+    /** Chunk gates take the transform of the chunk centre. A turned corner need not be north-west. */
+    long canonicalChunkOrigin(int x,int z) {
+        if(config.topology()==PlanetConfig.Topology.CUBE&&CubeAtlas.faceAt(config.side(),x,z)<0) {
+            var p=CubeAtlas.fold(config.side(),x+8.,z+8.);
+            return CubeSeams.pack((int)Math.floor(p.x())&~15,(int)Math.floor(p.z())&~15);
+        }
+        return CubeSeams.pack(wrapBlock(x),wrapBlock(z));
+    }
     /** Block X/Z of a point in face grid coordinates (cell centres at integer gx, gz). */
     public double[] block(int face,double gx,double gz) {
         if(config.topology()==PlanetConfig.Topology.CUBE) return CubeAtlas.world(config.side(),face,2*(gx+.5)/n-1,2*(gz+.5)/n-1);

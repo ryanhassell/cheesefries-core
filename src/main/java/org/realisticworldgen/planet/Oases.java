@@ -199,6 +199,9 @@ public final class Oases {
         int id=o.id();
         int known=levels.get(id);
         if(known!=Integer.MIN_VALUE) return known;
+        // The level slot belongs to this planet. Resolve the same local pond on a cold
+        // lookup as on a cache hit, even if the caller retained a different world's ID.
+        o=oases.get(id);
         // A read of the sampler that came back round to this oasis before its level was known -- some rule inside the
         // sampler asking for a column in the pond -- is given the coarse ground's level rather than recursing for ever.
         // Nothing here should do it (the read below leaves the oasis out), and a level made this way is never stored.
@@ -293,6 +296,7 @@ public final class Oases {
     /** Whether a column at the waterline is salt: the rim the water leaves as it evaporates, a few blocks wide and broken
      *  into crusts rather than drawn as a ring. */
     public boolean salt(int blockX,int blockZ) {
+        blockX=grid.wrapBlock(blockX);blockZ=grid.wrapBlock(blockZ);
         var p=place(blockX,blockZ);
         if(p==null||p.r()<1) return false;
         double width=1.2+2.6*(.5+.5*Noise.value(seed^SALT^0x9L,blockX/19.0,0,blockZ/19.0));
@@ -317,6 +321,7 @@ public final class Oases {
 
     /** Whether a column is the oasis's biome: the water and its green, to where the green gives out. */
     public boolean oasis(PlanetModel.Sample s,int blockX,int blockZ) {
+        blockX=grid.wrapBlock(blockX);blockZ=grid.wrapBlock(blockZ);
         var p=place(blockX,blockZ);
         if(p==null) return false;
         if(p.r()<1) return true;

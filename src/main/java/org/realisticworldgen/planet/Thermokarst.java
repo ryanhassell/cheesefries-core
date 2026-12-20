@@ -367,6 +367,8 @@ public final class Thermokarst {
 
     public boolean touches(int minX,int minZ) {
         if(fields.isEmpty()) return false;
+        long origin=model.grid.canonicalChunkOrigin(minX,minZ);
+        minX=CubeSeams.unpackX(origin);minZ=CubeSeams.unpackZ(origin);
         for(int bz=Math.floorDiv(minZ-1,FIELD_BIN);bz<=Math.floorDiv(minZ+16,FIELD_BIN);bz++)
             for(int bx=Math.floorDiv(minX-1,FIELD_BIN);bx<=Math.floorDiv(minX+16,FIELD_BIN);bx++) if(bins.containsKey(key(bx,bz))) return true;
         return false;
@@ -383,6 +385,10 @@ public final class Thermokarst {
         return r/(f.radius()*lobes)+ragged;
     }
     public Field field(int blockX,int blockZ) {
+        long column=model.grid.canonicalColumn(blockX,blockZ);
+        return localField(CubeSeams.unpackX(column),CubeSeams.unpackZ(column));
+    }
+    private Field localField(int blockX,int blockZ) {
         int[] ids=bins.get(key(Math.floorDiv(blockX,FIELD_BIN),Math.floorDiv(blockZ,FIELD_BIN)));
         if(ids==null) return null;
         Field best=null;double least=1;
@@ -394,7 +400,12 @@ public final class Thermokarst {
         }
         return best;
     }
-    public Layout layout(Field f) {return layouts.computeIfAbsent(f.id(),id->new Layout(this,f));}
+    public Layout layout(Field f) {
+        // IDs are local to this planet. A caller-supplied field can be evaluated, but must not occupy a local slot.
+        int id=f.id();
+        if(id<0||id>=fields.size()||fields.get(id)!=f) return new Layout(this,f);
+        return layouts.computeIfAbsent(id,i->new Layout(this,fields.get(i)));
+    }
 
     /** Every alas whose blocks can fall inside the block rectangle, inclusive. */
     public List<Alas> alases(int minX,int minZ,int maxX,int maxZ) {
@@ -430,10 +441,12 @@ public final class Thermokarst {
     /** The rule's answer at a column, or null. Racy direct-mapped memo, as R223's is. */
     public Ground ground(int blockX,int blockZ) {
         if(fields.isEmpty()) return null;
+        long column=model.grid.canonicalColumn(blockX,blockZ);
+        blockX=CubeSeams.unpackX(column);blockZ=CubeSeams.unpackZ(column);
         long k=key(blockX,blockZ);int slot=(int)(Noise.mix(k^SALT)&(recent.length-1));
         Held held=recent[slot];
         if(held==null||held.key()!=k) {
-            var f=field(blockX,blockZ);Ground g=null;
+            var f=localField(blockX,blockZ);Ground g=null;
             if(f!=null) {
                 var s=model.column(blockX,blockZ);
                 if(dry(s)) g=layout(f).at(blockX,blockZ,s);
