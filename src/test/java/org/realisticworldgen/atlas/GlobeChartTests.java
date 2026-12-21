@@ -1,0 +1,159 @@
+package org.realisticworldgen.atlas;
+
+import java.util.Arrays;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.realisticworldgen.planet.PlanetConfig;
+import org.realisticworldgen.planet.PlanetModel;
+import static org.junit.jupiter.api.Assertions.*;
+
+class GlobeChartTests {
+    private static GlobeChart field(int kind,boolean river) {
+        byte[] land=new byte[64*64];
+        short[] height=new short[land.length];
+        Arrays.fill(land,(byte)kind);
+        Arrays.fill(height,(short)(kind==0?25:kind==6?430:81));
+        return new GlobeChart(4096,63,false,64,land,height,river
+                ?List.of(new GlobeChart.River(new int[]{-384,0,384},new int[]{0,0,0},3)):List.of());
+    }
+
+    private static int[] draw(GlobeChart chart,double zoom,double yaw,MapStyle style) {
+        var view=new MapRaster.Camera(false,yaw,0,zoom,0,0,4096,4096,63,
+                MapRaster.Layer.RELIEF,style,2,MapProjection.bounded(4096));
+        return MapRaster.renderGlobe(257,view,new MapRaster.Scene(List.of(),List.of()),null,chart);
+    }
+
+    @Test void riversAreCloseInspectionDetailOnlyAndFadeWithZoom() {
+        var plain=field(1,false);
+        var river=field(1,true);
+        var style=MapStyle.defaults();
+        for(double zoom:new double[]{.6,1,1.35})
+            assertArrayEquals(draw(plain,zoom,.21,style),draw(river,zoom,.21,style));
+        // The centre pixel stays at the same geographic point through the zoom.
+        int at=128*257+128;
+        int far=draw(river,1,0,style)[at];
+        int middle=draw(river,1.75,0,style)[at];
+        int close=draw(river,2.2,0,style)[at];
+        assertTrue((far>>16&255)>(middle>>16&255)&&(middle>>16&255)>(close>>16&255));
+        assertNotEquals(style.river(),close);
+        assertNotEquals(close,draw(river,2.2,0,style.withColor("river",0xffaa4455))[at]);
+        assertArrayEquals(draw(plain,2.2,Math.PI,style),draw(river,2.2,Math.PI,style));
+        assertArrayEquals(draw(plain,1,0,style),draw(river,1,0,style));
+    }
+
+    @Test void channelsInWoodlandLeaveTreeInkIntact() {
+        var forest=draw(field(4,false),2.2,0,MapStyle.defaults());
+        var stream=draw(field(4,true),2.2,0,MapStyle.defaults());
+        // Compare the central reach on one flat, front-facing patch. Grass in
+        // this sample has one base pigment. Trees add their own pen colours.
+        int[] row=Arrays.copyOfRange(forest,128*257+64,128*257+193);
+        Arrays.sort(row);
+        int ground=row[row.length/2];
+        int trees=0,banks=0;
+        for(int x=64;x<=192;x++) {
+            int index=128*257+x;
+            if(forest[index]!=ground) {
+                assertEquals(forest[index],stream[index]);
+                trees++;
+            } else if(forest[index]!=stream[index]) banks++;
+        }
+        assertTrue(trees>0 && banks>0,"trees="+trees+", banks="+banks);
+    }
+
+    @Test void evenAMappedSegmentCannotDrawOverOceanLakeIceOrPeaks() {
+        for(int kind:new int[]{0,2,5,6})
+            assertArrayEquals(draw(field(kind,false),2.2,0,MapStyle.defaults()),
+                    draw(field(kind,true),2.2,0,MapStyle.defaults()));
+    }
+
+    @Test void chartUsesActualPixelCentresAndTheFinalClimateAndHydrology() {
+        // A 32x32 model keeps this independent of saved planets, chunk generation and atlas observations.
+        var config=new PlanetConfig(4096,32,16,.50,1,.45,63,PlanetConfig.Topology.BOUNDED,true,4,.75);
+        var model=new PlanetModel(847,config);
+        var chart=GlobeChart.from(model);
+        assertEquals(config.side(),chart.side());
+        assertEquals(config.seaLevel(),chart.sea());
+        assertFalse(chart.wrapped());
+        assertEquals(384,chart.size());
+        assertEquals(384*384,chart.land().length);
+        assertEquals(chart.land().length,chart.height().length);
+        int dry=0,sea=0;
+        for(int z:new int[]{0,31,69,159,213,297,383}) for(int x=0;x<384;x+=11) {
+            double bx=(x+.5)*4096/384-2048,bz=(z+.5)*4096/384-2048;
+            var p=model.overview(bx,bz);
+            int i=z*384+x;
+            assertEquals(Math.round(p.height()),chart.height()[i]);
+            double water=model.lakes.water(model.grid,0,(x+.5)*32/384-.5,(z+.5)*32/384-.5,p.height());
+            if(water>63&&water>p.height()) assertEquals(2,chart.land()[i]);
+            else if(p.height()<=63) {assertEquals(0,chart.land()[i]);sea++;}
+            else {assertTrue(chart.land()[i]>=1&&chart.land()[i]<=6&&chart.land()[i]!=2);dry++;}
+        }
+        assertTrue(dry>0&&sea>0);
+        assertFalse(chart.rivers().isEmpty());
+        assertTrue(chart.rivers().size()<=2048);
+        int vertices=0;
+        for(var path:chart.rivers()) {
+            assertEquals(path.x().length,path.z().length);
+            assertTrue(path.x().length>=2&&path.weight()>=1&&path.weight()<=3);
+            vertices+=path.x().length;
+            for(int i=0;i<path.x().length;i++) {
+                assertTrue(path.x()[i]>=-2048&&path.x()[i]<2048);
+                assertTrue(path.z()[i]>=-2048&&path.z()[i]<2048);
+            }
+        }
+        assertTrue(vertices<=24000);
+    }
+
+    @Test void coverIsDryOnlyAndFrostWinsOverPeaks() {
+        assertEquals(1,GlobeChart.cover(12,.20,.40));
+        assertEquals(3,GlobeChart.cover(12,.30,.08));
+        assertEquals(4,GlobeChart.cover(12,.30,.80));
+        assertEquals(5,GlobeChart.cover(190,-.68,.80));
+        assertEquals(6,GlobeChart.cover(190,.20,.40));
+        assertEquals(-GlobeChart.center(0,16384,384),GlobeChart.center(383,16384,384),1e-9);
+    }
+
+    @Test void bothWrappedAxesSplitAtEdgesWithoutWorldSpanningChords() {
+        for(int dx:new int[]{-1,0,1}) for(int dz:new int[]{-1,0,1}) {
+            if(dx==0&&dz==0) continue;
+            var out=new GlobeChart.Lines(4096,true);
+            for(int t:new int[]{2010,2030,2060,2080}) out.add(t*dx,t*dz,3);
+            out.finish(3);
+            assertEquals(2,out.paths.size());
+            for(var p:out.paths) for(int i=1;i<p.x().length;i++) {
+                assertTrue(Math.abs(p.x()[i]-p.x()[i-1])<32);
+                assertTrue(Math.abs(p.z()[i]-p.z()[i-1])<32);
+            }
+        }
+        var bounded=new GlobeChart.Lines(4096,false);
+        bounded.add(2044,0,1);bounded.add(2051,0,1);bounded.finish(1);
+        assertArrayEquals(new int[]{2044,2047},bounded.paths.getFirst().x());
+    }
+
+    @Test void riverEntersWaterAndRestartsOnTheFarBank() {
+        for(byte water:new byte[]{0,2}) {
+            var out=new GlobeChart.Lines(4096,false);
+            byte[] land=new byte[64];Arrays.fill(land,(byte)1);
+            land[3]=land[4]=water;
+            for(int i=0;i<8;i++) out.trace(i*512-1792,-1792,2,land,8);
+            out.finish(2);
+            assertEquals(2,out.paths.size());
+            assertArrayEquals(new int[]{-1792,-1280,-768,-256},out.paths.getFirst().x());
+            assertArrayEquals(new int[]{768,1280,1792},out.paths.getLast().x());
+        }
+    }
+
+    @Test void capsApplyToTheWholeChartIncludingSplitPaths() {
+        var out=new GlobeChart.Lines(4096,false);
+        for(int i=0;i<3000;i++) {out.add(-100,0,3);out.add(100,0,3);out.finish(3);}
+        assertEquals(2048,out.paths.size());
+        var many=new GlobeChart.Lines(1048576,true);
+        for(int i=0;i<30000;i++) many.add(i,0,2);
+        many.finish(2);
+        assertEquals(24000,many.paths.stream().mapToInt(r->r.x().length).sum());
+        for(int i=1;i<many.paths.size();i++) {
+            var prior=many.paths.get(i-1);
+            assertEquals(prior.x()[prior.x().length-1],many.paths.get(i).x()[0]);
+        }
+    }
+}

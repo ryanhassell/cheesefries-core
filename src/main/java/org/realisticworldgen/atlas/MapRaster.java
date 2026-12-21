@@ -53,7 +53,8 @@ public final class MapRaster {
     private static final double PLANET_RELIEF=.55;
     private static double soft(AtlasSample p,double light) {return planet(p)?1+(light-1)*PLANET_RELIEF:light;}
     private record Vertex(double x,double y,double z) {}
-    private record Placed(AtlasSample sample,boolean full,int gx,int gz,double x,double z,double width) {}
+    private record Placed(AtlasSample sample,boolean full,int gx,int gz,double x,double z,double width,int wash) {}
+    private final GlobeEngraving engraving;
     private final int size;
     private final int[] pixels;
     // Reuse at most one scratch z-buffer across frames (8 MiB at the texture cap).
@@ -69,6 +70,8 @@ public final class MapRaster {
     private MapRaster(int size,Camera camera,int[] reuse) {
         if(size<MIN_TEXTURE||size>MAX_TEXTURE) throw new IllegalArgumentException("Map texture size outside budget");
         this.size=size;this.camera=camera;style=camera.style;pixels=reuse!=null&&reuse.length==size*size?reuse:new int[size*size];
+        engraving=!camera.regional&&camera.layer==Layer.RELIEF&&style.palette()==MapStyle.Palette.NATURAL&&style.hillshade()
+                ?new GlobeEngraving(camera.side,camera.sea,style,pixelsAcross(chunks()*16.0)):null;
         double[] spare=SPARE_DEPTH.getAndSet(null);
         depth=spare!=null&&spare.length>=pixels.length?spare:new double[pixels.length];
         Arrays.fill(depth,0,pixels.length,-Double.MAX_VALUE);
@@ -84,6 +87,23 @@ public final class MapRaster {
     /** The caller exclusively owns reuse. A matching array is completely repainted and returned. */
     public static int[] render(int size,Camera camera,Scene scene,int[] reuse) {
         return prepare(size,camera,scene,AtlasStore.MAX_POINTS,reuse).pixels;
+    }
+    /** Public chart for the relief globe. Private observations remain in the survey
+     *  for picking and other layers, never baked into the shared chart pigments. */
+    public static int[] renderGlobe(int size,Camera cam,Scene scene,int[] reuse,GlobeChart chart) {
+        if(chart==null||cam.regional||cam.layer!=Layer.RELIEF||cam.side!=chart.side()||cam.sea!=chart.sea()
+                ||cam.surface.wrapsX()!=chart.wrapped()||!cam.surface.latitudeLongitude())
+            return render(size,cam,scene,reuse);
+        if(scene.markers().size()>512) throw new IllegalArgumentException("Too many map markers");
+        var raster=new MapRaster(size,cam,reuse);
+        var ink=new GlobeChartInk(chart,cam,size);
+        raster.globe(ink);
+        for(var m:scene.markers()) {
+            Vec3 p=cam.surface.direction(m.x,m.z);
+            if(ink.visible(faceIndex(p.x(),p.y(),p.z()))) raster.marker(m);
+        }
+        SPARE_DEPTH.compareAndSet(null,raster.depth);
+        return raster.pixels;
     }
     /** R472: the whole planet drawn from its own coarse fields on the loading screen, never sent over the network: up to
      *  {@link #PLANET_POINTS} points, four times a survey's budget, so the map is 128 cells across. */
@@ -280,7 +300,8 @@ public final class MapRaster {
             // At coarse LOD the sole coloured point is an actual surveyed chunk, never the enclosing unsurveyed cell.
             boolean full=cell.explored()==(long)chunks*chunks;
             double x=full?(gx*chunks-half)*16.0:s.chunkX()*16.0,z=full?(gz*chunks-half)*16.0:s.chunkZ()*16.0;
-            index.put(key(gx,gz),new Placed(s,full,gx,gz,x,z,full?chunks*16.0:16));
+            int wash=engraving!=null&&full&&!planet(s)?engraving.wash(s):0;
+            index.put(key(gx,gz),new Placed(s,full,gx,gz,x,z,full?chunks*16.0:16,wash));
         }
     }
     // DENSE-GRID FAST PATH. Both whole-planet views lay their cells on one contiguous gx/gz grid, and the raster's hot
@@ -356,9 +377,23 @@ public final class MapRaster {
         if(v==null) projected[slot]=v=world(x,z,height);
         return v;
     }
+    // One pen per raster. Only full survey samples can supply neighbouring pigment.
+    private GlobeEngraving pen(Placed p) {
+        if(p.wash==0) return null;
+        if(engraving.bound(p.gx,p.gz)) return engraving;
+        engraving.bind(p.gx,p.gz,p.x,p.z,p.width,p.sample);
+        int count=(int)Math.round(camera.side/p.width);
+        boolean wrap=camera.surface.wrapsX()&&camera.surface.latitudeLongitude()&&count>0&&count*p.width==camera.side;
+        for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++) {
+            int gx=wrap?Math.floorMod(p.gx+dx,count):p.gx+dx;
+            var n=full(gx,p.gz+dz);
+            engraving.neighbour(4+dz*3+dx,n==null?0:n.wash,n==null?null:n.sample);
+        }
+        return engraving;
+    }
     private void cell(Placed p) {
         if(camera.regional&&outside(p,camera.span/size)) return;
-        var s=p.sample;int color=color(s,camera.layer,style,camera.sea);
+        var s=p.sample;int color=p.wash!=0?p.wash:color(s,camera.layer,style,camera.sea);
         double h=reliefHeight(s);
         double h00=h,h10=h,h11=h,h01=h,s00=1,s10=1,s11=1,s01=1;
         if(p.full) {
@@ -390,8 +425,9 @@ public final class MapRaster {
             boolean west=shore&&coast(s,full(p.gx-1,p.gz));
             boolean north=shore&&coast(s,full(p.gx,p.gz-1));
             double radius=shore&&thick(p.width)?1:.5;
-            shadedTriangle(a,b,c,color,s00,s10,s11,north,east,false,radius);
-            shadedTriangle(a,c,d,color,s00,s11,s01,false,south,west,radius);
+            var pen=pen(p);
+            shadedTriangle(a,b,c,color,s00,s10,s11,north,east,false,radius,pen,true);
+            shadedTriangle(a,c,d,color,s00,s11,s01,false,south,west,radius,pen,false);
         }
         if(Math.abs(a.x-c.x)<1.5&&Math.abs(a.y-c.y)<1.5) dot(world(x0+p.width/2,z0+p.width/2,h),color,camera.regional?0:1);
         if(!camera.regional&&p.full&&style.relief()>0) {
@@ -446,7 +482,9 @@ public final class MapRaster {
             // high across a whole valley and cannot say where the channel is; river-flagged water is tinted instead,
             // because joining every chunk of a wide river's water drew a lattice rather than a channel.
             boolean river=s.has(AtlasSample.RIVER)&&!s.has(AtlasSample.WATER);
-            if(river&&layerShowsWater()) {
+            // The relief globe has geographic river pigment. A survey-centre
+            // connector would also paint a square lattice while the chart loads.
+            if(river&&layerShowsWater()&&(camera.regional||camera.layer!=Layer.RELIEF)) {
                 var center=world(p.x+p.width/2,p.z+p.width/2,reliefHeight(s)+.5);boolean joined=false;
                 for(int[] step:new int[][]{{1,0},{0,1},{-1,0},{0,-1}}) {
                     var n=full(p.gx+step[0],p.gz+step[1]);
@@ -532,7 +570,12 @@ public final class MapRaster {
             if(world[0]>=camera.side*.5) cx=camera.surface.wrapsX()?-half:half-1;
             if(world[1]>=camera.side*.5) cz=half-1;
             Placed p=full(Math.floorDiv(cx+half,width),Math.floorDiv(cz+half,width));
-            if(p!=null) pixels[i]=color(p.sample,camera.layer,style,camera.sea);
+            if(p!=null) {
+                var pen=pen(p);
+                double x=world[0]>=camera.side*.5&&camera.surface.wrapsX()?world[0]-camera.side:world[0];
+                pixels[i]=pen==null?color(p.sample,camera.layer,style,camera.sea)
+                        :pen.ink((x-p.x)/p.width,(world[1]-p.z)/p.width,1,false);
+            }
         }
         folds=null;
     }
@@ -564,7 +607,8 @@ public final class MapRaster {
             for(int row=top;row<bottom;row++) folds.set(row*size+left,row*size+right);
         }
     }
-    private void globe() {
+    private void globe() {globe(null);}
+    private void globe(GlobeChartInk chart) {
         double scale=size*MapCamera.GLOBE_SCALE*camera.zoom;
         Vec3 ray=MapCamera.unrotate(new Vec3(0,0,-1),camera.yaw,camera.pitch);
         // The cube has six flat faces. Rotate their normals once, and factor the same
@@ -617,11 +661,13 @@ public final class MapRaster {
                 double hx=ox+dx*t,hy=oy+dy*t,hz=oz+dz*t;
                 int index=y*size+x;
                 depth[index]=hy*sp+(-hx*sn+hz*cs)*cp;
-                pixels[index]=faces[faceIndex(hx,hy,hz)];
+                int face=faceIndex(hx,hy,hz);
+                pixels[index]=chart==null?faces[face]:chart.paint(hx,hy,hz,face);
             }
         }
         var surface=camera.surface;
         if(!surface.latitudeLongitude()) return;
+        if(chart!=null&&!style.graticule()) return;
         if(style.graticule()) {
             polyline(-camera.side/2.0,0,camera.side/2.0,0,style.grid(),false);
             polyline(0,-camera.side/2.0,0,camera.side/2.0,style.grid(),false);
@@ -843,9 +889,9 @@ public final class MapRaster {
         return u*u+v*v<=radius*radius;
     }
     private void shadedTriangle(Vertex a,Vertex b,Vertex c,int color,double sa,double sb,double sc,
-                                boolean coastAB,boolean coastBC,boolean coastCA,double radius) {
+                                boolean coastAB,boolean coastBC,boolean coastCA,double radius,GlobeEngraving pen,boolean upper) {
         boolean flat=sa==1&&sb==1&&sc==1;
-        if(flat&&!coastAB&&!coastBC&&!coastCA) {triangle(a,b,c,color);return;}
+        if(pen==null&&flat&&!coastAB&&!coastBC&&!coastCA) {triangle(a,b,c,color);return;}
         double area=edge(a,b,c.x,c.y);if(Math.abs(area)<.00001) return;
         double ab=coastAB?band(a,b,radius,area):-1;
         double bc=coastBC?band(b,c,radius,area):-1;
@@ -861,7 +907,14 @@ public final class MapRaster {
                 boolean shore=w2<=ab&&nearEdge(a,b,x+.5,y+.5,radius)
                         ||w0<=bc&&nearEdge(b,c,x+.5,y+.5,radius)
                         ||w1<=ca&&nearEdge(c,a,x+.5,y+.5,radius);
-                pixel(x,y,a.z*w0+b.z*w1+c.z*w2,shore?style.coast():flat?color:shade(color,sa*w0+sb*w1+sc*w2));
+                double z=a.z*w0+b.z*w1+c.z*w2;
+                if(z<depth[y*size+x]) continue;
+                double light=flat?1:sa*w0+sb*w1+sc*w2;
+                // Interpolate the original geographic corners along with their relief.
+                // Both triangles meet at u=v and share their outer edges with the next cell.
+                int pigment=pen!=null?pen.ink(upper?w1+w2:w1,upper?w2:w1+w2,light,shore)
+                        :shore?style.coast():flat?color:shade(color,light);
+                pixel(x,y,z,pigment);
             }
         }
     }

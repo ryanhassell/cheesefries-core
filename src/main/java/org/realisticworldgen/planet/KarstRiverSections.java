@@ -1,5 +1,8 @@
 package org.realisticworldgen.planet;
 
+import org.realisticworldgen.planet.riverform.ChannelLayer;
+import org.realisticworldgen.planet.riverform.OwnerScan;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -87,7 +90,6 @@ public final class KarstRiverSections {
     record Owner(int cell,double ratio,long projection,int surfaceY,List<Integer> contributors) {
         Owner {contributors=List.copyOf(contributors);}
     }
-    private record OwnerCandidate(int cell,double ratio,long projection) {}
     private record Draft(long transferId,int systemId,int sinkCell,int receiverCell,int reachCell,int stationOrdinal,
                          double parameter,long projection,double worldX,double worldZ,double tangentX,double tangentZ,
                          double normalX,double normalZ,int naturalSurfaceY,double baseFlow,double outgoingFlow,
@@ -368,8 +370,9 @@ public final class KarstRiverSections {
     private static Column column(PlanetModel model,int reachCell,int x,int z,List<Integer> affectedCells) {
         if(reachCell<0||reachCell>=model.grid.count||!model.rivers.contains(reachCell))
             throw new IllegalArgumentException("inactive river reach "+reachCell);
-        var sample=model.column(x,z);var own=owner(model,x,z);
-        var face=model.grid.facePoint(x,z);
+        var sample=model.column(x,z);
+        var face=columnFace(model.grid,x,z);
+        var own=owner(model,face);
         double gx=(face.u()+1)*model.grid.n*.5-.5,gz=(face.v()+1)*model.grid.n*.5-.5;
         long projection=model.rivers.project(reachCell,gx,gz);
         int reachSurface=(int)Math.floor(model.rivers.gradeAt(reachCell,projection,gx,gz))+1;
@@ -397,48 +400,35 @@ public final class KarstRiverSections {
         return Double.isFinite(sample.water())?(int)Math.floor(sample.water())+1:NO_SURFACE;
     }
 
-    /** Replays the sampler's exact nearest-reach selection and records every core tie that can alter its water plane. */
+    // Match ColumnCache and PlanetModel.sampleFace before projecting either reach.
+    private static CubeProjection.FacePoint columnFace(PlanetGrid grid,int x,int z) {
+        var p=grid.facePoint(grid.wrapBlock(x),grid.wrapBlock(z));
+        return grid.config.topology()==PlanetConfig.Topology.CUBE?CubeProjection.canonical(p.face(),p.u(),p.v()):p;
+    }
+
     static Owner owner(PlanetModel model,int blockX,int blockZ) {
-        var grid=model.grid;var river=model.rivers;var facePoint=grid.facePoint(blockX,blockZ);
-        int face=facePoint.face();double gx=(facePoint.u()+1)*grid.n*.5-.5,gz=(facePoint.v()+1)*grid.n*.5-.5;
-        var span=model.channels.legacyCandidates(face,(int)Math.round(gx),(int)Math.round(gz));// RR-1 header: the sampler's own candidate list
-        int owner=-1;double nearest=Double.POSITIVE_INFINITY;
-        long ownerProjection=0;
-        var candidates=new ArrayList<OwnerCandidate>(Math.max(8,span.size()));
-        var ties=new ArrayList<OwnerCandidate>(8);
-        for(int k=span.from();k<span.to();k++) {
-            int from=span.cells()[k];
-            long projection=river.project(from,gx,gz);double t=river.fallParameter(from,projection);
-            double distance=Math.sqrt(RiverNetwork.distanceSquared(projection))*model.config.cellWidth();
-            double width=river.channelWidth(from,t,distance);
-            double section=river.sectionRatio(from,gx,gz);
-            boolean migrated=Double.isFinite(section)&&section>=0;
-            double effective=migrated?river.sampledEnvelope(from,t,width):river.effectiveWidth(from,width);
-            double mouthTip=river.mouthTip(from,projection,gx,gz,effective);
-            effective*=mouthTip;
-            if(!(effective>0))continue;
-            double ratio=migrated?section/mouthTip:distance/effective;
-            int existing=-1;
-            for(int i=0;i<candidates.size();i++)if(candidates.get(i).cell()==from){existing=i;break;}
-            if(existing<0)candidates.add(new OwnerCandidate(from,ratio,projection));
-            else if(ratio<candidates.get(existing).ratio())candidates.set(existing,new OwnerCandidate(from,ratio,projection));
-            if(ratio<1+ChannelSurface.BAND&&ties.size()<8)ties.add(new OwnerCandidate(from,ratio,projection));
-            if(ratio<nearest){nearest=ratio;owner=from;ownerProjection=projection;}
-        }
-        if(owner<0)return new Owner(-1,Double.POSITIVE_INFINITY,0,NO_SURFACE,List.of());
-        double nearGrade=Math.floor(river.gradeAt(owner,ownerProjection,gx,gz));
-        double pull=0,weights=0;
-        var contributors=new ArrayList<Integer>();contributors.add(owner);
-        for(var candidate:ties)if(candidate.cell()!=owner) {
-            double weight=ChannelSurface.weight(nearest,candidate.ratio());
-            if(weight<=0)continue;
-            if(!contributors.contains(candidate.cell()))contributors.add(candidate.cell());
-            double other=Math.floor(river.gradeAt(candidate.cell(),candidate.projection(),gx,gz));
-            pull+=weight*(other-nearGrade);weights+=weight;
+        return owner(model,columnFace(model.grid,blockX,blockZ));
+    }
+
+    /** Read the terrain winner and its shared plane. A yielding tributary can still contribute to the plane. */
+    private static Owner owner(PlanetModel model,CubeProjection.FacePoint p) {
+        var ch=model.channels;
+        double gx=(p.u()+1)*model.grid.n*.5-.5,gz=(p.v()+1)*model.grid.n*.5-.5;
+        var scan=OwnerScan.scan(ch,p.face(),(int)Math.round(gx),(int)Math.round(gz),gx,gz,model.config.cellWidth(),model.seed,
+                (int)Math.floor(p.u()*model.config.side()/2.),(int)Math.floor(p.v()*model.config.side()/2.),true);
+        if(!scan.found)return new Owner(-1,Double.POSITIVE_INFINITY,0,NO_SURFACE,List.of());
+        OwnerScan.surface(ch,scan,gx,gz,(e,t,w)->model.riverChannelDepth(ChannelLayer.reachOf(e),t,w,0));
+        var contributors=new ArrayList<Integer>();
+        contributors.add(scan.reach());
+        if(scan.ties>1&&!ch.waterfall(scan.entry)) {
+            for(int k=0;k<scan.ties;k++) {
+                if(scan.tieEntry[k]==scan.entry||ChannelSurface.weight(scan.nearest,scan.tieRatio[k])<=0)continue;
+                int reach=ChannelLayer.reachOf(scan.tieEntry[k]);
+                if(!contributors.contains(reach))contributors.add(reach);
+            }
         }
         contributors.sort(Integer::compareTo);
-        int surface=(int)Math.floor(nearGrade+(weights>0?Math.round(pull/(1+weights)):0))+1;
-        return new Owner(owner,nearest,ownerProjection,surface,contributors);
+        return new Owner(scan.reach(),scan.nearest,scan.projection,(int)scan.channelWater+1,contributors);
     }
 
     public List<Analysis> analyses() {return analyses;}
