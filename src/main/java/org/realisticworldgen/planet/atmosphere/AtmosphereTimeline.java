@@ -963,6 +963,11 @@ public final class AtmosphereTimeline {
         high.reset(ground);
         overhead.reset(ground);
         double previous = 0;
+        // A clear sample stores ground in fogTopY. Like the deck sentinels,
+        // that height must not collapse a fog layer that is still fading out.
+        boolean incomingFog = s.fogDensity > 0;
+        boolean outgoingFogLayer = false;
+        double fogHeight = 0, fogWeight = 0;
         // In the sampler, reciprocal visibility is linear in rain, snow, fog and inCloud.
         double extinction = 1.0 / s.visibilityBlocks;
         // Correct the amount of drizzle alongside the other rates. Blending shares
@@ -980,6 +985,13 @@ public final class AtmosphereTimeline {
             // The layers run oldest to newest with nondecreasing coefficients. Each pose keeps the
             // share left after the older one, even for several replacements received in a single tick.
             addDecks(mixF, c - previous);
+            if (mixF.fogDensity > 0 && c > previous) {
+                fogHeight += (c - previous) * mixF.fogTopY;
+                fogWeight += c - previous;
+                outgoingFogLayer |= mixF.lowType == AtmosMicrophysics.LowType.FOG.ordinal();
+            } else if (mixF.fogDensity == 0 && !Double.isFinite(groundY)) {
+                ground = mixF.fogTopY;
+            }
             previous = c;
             extinction += c * (1.0 / mixF.visibilityBlocks - 1.0 / mixN.visibilityBlocks);
             drizzle += c * (drizzleRate(mixF) - drizzleRate(mixN));
@@ -989,6 +1001,17 @@ public final class AtmosphereTimeline {
             addDecks(s, 1 - previous);
             s.visibilityBlocks = (float) (1.0 / AtmosMath.clamp(extinction, 1.0 / WeatherSampler.CLEAR_VISIBILITY, 1));
             clampSample(s);
+            if (incomingFog) {
+                fogHeight += (1 - previous) * s.fogTopY;
+                fogWeight += 1 - previous;
+            }
+            if (s.fogDensity == 0) {
+                s.fogTopY = ground;
+            } else if (fogWeight > 0) {
+                s.fogTopY = (float) (fogHeight / fogWeight);
+                if (outgoingFogLayer && s.lowType == AtmosMicrophysics.LowType.NONE.ordinal())
+                    s.lowType = (byte) AtmosMicrophysics.LowType.FOG.ordinal();
+            }
             double total = s.rainMmPerTick + s.snowMmPerTick;
             s.drizzle = total > 0 ? (float) Math.clamp(drizzle / total, 0, 1) : 0;
         }
@@ -1272,6 +1295,14 @@ public final class AtmosphereTimeline {
     /** Scales the precipitation fields by {@code precip} and the darkening fields by {@code dark}. */
     private static void scale(WeatherSample s, double precip, double dark) {
         float p = (float) precip, d = (float) dark;
+        if (p < 1 && (s.rainIntensity > 0 || s.snowIntensity > 0)) {
+            // Fade precipitation out of visibility as well. Preserve the independently
+            // blended fog and cloud extinction, including the observer's altitude.
+            double clear = 1 / WeatherSampler.CLEAR_VISIBILITY;
+            double wet = s.rainIntensity / 220.0 + s.snowIntensity / 70.0;
+            double background = s.fogDensity > 0 || s.inCloud > 0 ? Math.max(clear, 1.0 / s.visibilityBlocks - wet) : clear;
+            s.visibilityBlocks = (float) (1 / (background + p * wet));
+        }
         s.rainIntensity *= p;
         s.snowIntensity *= p;
         s.rainMmPerTick *= p;

@@ -1863,8 +1863,12 @@ public final class WeatherSampler {
             // ---- the 2.6.1 stack: nominal heights for every deck at once (covers only switch decks on and off)
             double lclEff = CloudGeometry.lclEffective(lcl, gridP);
             CloudGeometry.Layers L = c.layers;
+            // A flat sea surface is still at sea level after the 16-tap gather
+            // and frame interpolation. Roundoff here otherwise switches the
+            // entire 30-block advection fog layer on and off at a fixed point.
+            boolean overWater = hm <= CloudGeometry.SEA_Y + 32 * Math.ulp(CloudGeometry.SEA_Y);
             CloudGeometry.layers(hm, lcl, lclEff, cloudW, highWater, bu, 1, 1, 1, 1, stratRate, tDay, fogShare, rh,
-                    ground, water >= 0.5, L);
+                    ground, overWater, L);
             clamped += L.clamped;
             double lowB = lerp(L.stratusBaseY, L.cumulusBaseY, cuShare);
             double lowT = lerp(L.stratusTopY, L.cumulusTopY, cuShare);
@@ -1907,7 +1911,10 @@ public final class WeatherSampler {
             inCloud = Math.max(inCloud, inside(y, lowBase, lowTop) * coverIn(lowRaw));
             inCloud = Math.max(inCloud, inside(y, midBase, midTop) * coverIn(midRaw));
             inCloud = Math.max(inCloud, inside(y, highBase, highTop) * coverIn(highRaw));
-            inCloud = Math.max(inCloud, inside(y, ground - 64, fogTop) * coverIn(fogDensity));
+            // Keep the column fog for the renderer below the observer. Its contribution
+            // to local visibility must end at the same soft edge as immersion in it.
+            double fogHere = fogTop > ground ? inside(y, ground - 64, fogTop) : 0;
+            inCloud = Math.max(inCloud, fogHere * coverIn(fogDensity));
 
             // ---- light
             double gridOptical = 4 * cloudW + 1.5 * highWater;
@@ -1937,7 +1944,7 @@ public final class WeatherSampler {
             double speed = StrictMath.hypot(outWx, outWz);
 
             double surfaceC = skin(groundAir, moisture, nearWater, sky, shortwave, speed, rainI);
-            double visibility = 1 / (1 / CLEAR_VISIBILITY + rainI / 220 + snowI / 70 + fogDensity / 20 + inCloud / 10);
+            double visibility = 1 / (1 / CLEAR_VISIBILITY + rainI / 220 + snowI / 70 + fogHere * fogDensity / 20 + inCloud / 10);
 
             // ---- publish, sanitised
             s.airC = out(airC, 15, -150, 150);
