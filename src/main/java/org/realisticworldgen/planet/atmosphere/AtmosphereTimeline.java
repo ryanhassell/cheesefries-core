@@ -348,21 +348,26 @@ public final class AtmosphereTimeline {
      *  anchor, current probes, distance-weighted surface and join ramp still belong to this world. */
     private void discardView() {
         held.clear();
-        clockInit = reanchorHold = holding = shownValid = heldValid = false;
-        camLoss = feetLoss = 0;
+        clockInit = reanchorHold = holding = heldValid = false;
         expiredThrough = Long.MIN_VALUE;
         est = lastGame = 0;
         lastRate = 1;
         heldHa = heldHb = null;
         heldSel.a = heldSel.b = sel.a = sel.b = sel2.a = sel2.b = null;
         selF.a = selF.b = selN.a = selN.b = null;
+        discardCorrections();
+        now = AtmosphereNow.EMPTY;
+    }
+
+    private void discardCorrections() {
+        shownValid = false;
+        camLoss = feetLoss = 0;
         layers.clear();
         blendStartGame = Double.NEGATIVE_INFINITY;
         lastFlashTick = Long.MIN_VALUE;
         java.util.Arrays.fill(offCam, 0);
         java.util.Arrays.fill(offFeet, 0);
         generation++;
-        now = AtmosphereNow.EMPTY;
     }
 
     /** A delayed window can fill a missing step without rewinding the clock or replacing a newer copy of that step. */
@@ -523,6 +528,15 @@ public final class AtmosphereTimeline {
      * {@code camera} and {@code feet} are the two probes; null probes keep the previous ones.
      */
     public AtmosphereNow advance(long gameTime, Probe camera, Probe feet) {
+        // The destination can still be inside the same near window. Its frame
+        // pair and clock remain usable, but the outgoing player's adjustments
+        // and any in-progress sleep blend belong to the previous location.
+        if (shownValid && camera != null && camProbe != null && !held.isEmpty()) {
+            WeatherFrame frame = held.getLast().frame;
+            double width = wrapWidth(frame);
+            if (WindowSchedule.teleported(camera.x() - camProbe.x(), camera.z() - camProbe.z(),
+                    width * frame.globalCellsX, width * frame.globalCellsZ)) discardCorrections();
+        }
         if (camera != null) camProbe = camera;
         if (feetProbe == null || feet != null) feetProbe = feet != null ? feet : camProbe;
         double g = gameTime;
@@ -615,17 +629,18 @@ public final class AtmosphereTimeline {
         if (resume) {
             holding = heldValid = reanchorHold = false;
             heldHa = heldHb = null;
-            blendStartGame = g;
+            blendStartGame = shownValid ? g : Double.NEGATIVE_INFINITY;
             System.arraycopy(shownCam, 0, fromCam, 0, N);
             System.arraycopy(shownFeet, 0, fromFeet, 0, N);
             java.util.Arrays.fill(offCam, 0);
             java.util.Arrays.fill(offFeet, 0);
-            generation++;
+            if (shownValid) generation++; // a simultaneous teleport already invalidated the view
             lastFlashTick = (long) Math.floor(wt);
         }
         select(wt, holding, sel);
         if (resume) {
-            freeze(new Layer(heldSel.a, heldSel.b, heldSel.tick, heldSel.extrap, sel.a, sel.b, sel.extrap, sel.tick), g);
+            if (shownValid)
+                freeze(new Layer(heldSel.a, heldSel.b, heldSel.tick, heldSel.extrap, sel.a, sel.b, sel.extrap, sel.tick), g);
             heldSel.a = heldSel.b = null;
         }
         truth(camProbe, sel, g, vecA);

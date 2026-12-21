@@ -17,9 +17,9 @@ public final class PlanetSnapshot {
         PlanetStore.Manifest saved=PlanetStore.present(manifest)?PlanetStore.read(manifest):null;
         if(saved!=null&&(saved.seed()!=seed||!saved.config().equals(config)||saved.algorithm()!=PlanetModel.ALGORITHM_VERSION))
             throw new IOException("Saved planet settings/algorithm mismatch: "+manifest+". Restore the original generator before loading.");
-        // RT-3: a snapshot written by an older FORMAT lacks fields this build keeps. It is refused, not read: the planet is
-        // rebuilt from its seed (the same algorithm version makes the same planet, which the fingerprint check proves) and the
-        // snapshot written again. No reader for the old layout exists.
+        // RT-3: rebuild the missing load and carry from the seed. The manifest fingerprint
+        // covers only height, moisture and downstream links, so check the other stored
+        // generation fields against the staged rebuild before replacing a legacy snapshot.
         boolean exists=PlanetStore.present(snapshot);
         if(exists&&saved==null) throw new IOException("Planet snapshot has no generation manifest: "+manifest);
         long legacy=exists?legacyChecksum(snapshot,seed,config):-1;
@@ -28,7 +28,8 @@ public final class PlanetSnapshot {
             PlanetModel model=new PlanetModel(seed,config,progress);
             if(model.fingerprint()!=saved.fingerprint()) throw new IOException("Rebuilt planet fingerprint differs from the world manifest");
             write(snapshot,model,tmp->{
-                if(!saved.equals(PlanetStore.read(manifest))||legacyChecksum(snapshot,seed,config)!=legacy)
+                verifyUpgrade(snapshot,tmp,model,legacy);
+                if(!saved.equals(PlanetStore.read(manifest)))
                     throw new IOException("Planet files changed during snapshot upgrade: "+manifest);
                 Files.move(tmp,snapshot,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
             });
@@ -42,6 +43,7 @@ public final class PlanetSnapshot {
             if(!saved.equals(PlanetStore.read(manifest))) throw new IOException("Planet manifest changed during load: "+manifest);
             model.bearDenSidecar(denCache);return model;
         }
+        if(saved!=null) progress.accept("Planet snapshot missing. Rebuilding and checking the saved fingerprint");
         PlanetModel model=new PlanetModel(seed,config,progress);
         write(snapshot,model,tmp->{
             if(PlanetStore.present(snapshot)) throw new FileAlreadyExistsException(snapshot.toString());
@@ -86,6 +88,40 @@ public final class PlanetSnapshot {
             return crc.getValue();
         }
     }
+    /** Recheck the original stream during publication. Both formats share the same generation
+     * records except for the two RT-3 float arrays. Only the final diagnostic text may differ. */
+    private static void verifyUpgrade(Path path,Path staged,PlanetModel model,long expected) throws IOException {
+        try(var raw=new BufferedInputStream(open(path));var inflater=new Inflater();
+            var checked=new CheckedInputStream(new InflaterInputStream(raw,inflater),new CRC32());
+            var old=new DataInputStream(checked);
+            var next=new DataInputStream(new InflaterInputStream(new BufferedInputStream(open(staged))))) {
+            if(old.readInt()!=MAGIC||old.readInt()!=1||next.readInt()!=MAGIC||next.readInt()!=FORMAT)
+                throw new IOException("Planet snapshot format changed during upgrade: "+path);
+            long cells=model.config.cells();
+            // Algorithm, seed, cell count and terrain. Then drainage, two counts,
+            // 45-byte wonders and 141-byte volcanic edifices. Use only rebuilt sizes.
+            compareFields(old,next,16+54*cells,path);
+            next.skipNBytes(8*cells);
+            compareFields(old,next,21*cells+8+45L*model.wonders.size()+141L*model.volcanoes.edifices().size(),path);
+            old.readUTF();
+            if(checked.getChecksum().getValue()!=expected||old.readLong()!=expected||old.read()!=-1||
+                    !inflater.finished()||inflater.getRemaining()!=0||raw.read()!=-1)
+                throw new IOException("Changed or extended legacy planet snapshot: "+path);
+        }
+    }
+
+    private static void compareFields(DataInputStream old,DataInputStream next,long bytes,Path path) throws IOException {
+        byte[] a=new byte[8192],b=new byte[a.length];
+        while(bytes>0) {
+            int n=(int)Math.min(bytes,a.length);
+            old.readFully(a,0,n);
+            next.readFully(b,0,n);
+            if(!java.util.Arrays.equals(a,0,n,b,0,n))
+                throw new IOException("Saved planet fields differ from the rebuild. Original snapshot preserved: "+path);
+            bytes-=n;
+        }
+    }
+
     public static PlanetModel read(Path path,long seed,PlanetConfig config) throws IOException {
         return read(path,seed,config,org.realisticworldgen.planet.riverform.RiverFormOptions.PRODUCTION);
     }

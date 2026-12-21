@@ -38,6 +38,13 @@ public final class WindowSchedule {
         return Math.floorMod(uuidHash, STAGGER_TICKS);
     }
 
+    /** Shared by server window resends and client view changes. Wrapped copies are neighbours. */
+    static boolean teleported(double dx, double dz, double wrapX, double wrapZ) {
+        if (wrapX > 0) dx -= wrapX * Math.rint(dx / wrapX);
+        if (wrapZ > 0) dz -= wrapZ * Math.rint(dz / wrapZ);
+        return dx * dx + dz * dz > TELEPORT_BLOCKS * TELEPORT_BLOCKS;
+    }
+
     /** One player's send state. Server thread only. */
     public static final class State {
         String dimension;
@@ -68,10 +75,7 @@ public final class WindowSchedule {
 
         /** The last window covers nearby copies across a seam. Only a real jump needs a fresh triple. */
         private boolean teleported(double x, double z) {
-            double dx = x - lastX, dz = z - lastZ;
-            if (wrapX > 0) dx -= wrapX * Math.rint(dx / wrapX);
-            if (wrapZ > 0) dz -= wrapZ * Math.rint(dz / wrapZ);
-            return dx * dx + dz * dz > TELEPORT_BLOCKS * TELEPORT_BLOCKS;
+            return WindowSchedule.teleported(x - lastX, z - lastZ, wrapX, wrapZ);
         }
 
         /**

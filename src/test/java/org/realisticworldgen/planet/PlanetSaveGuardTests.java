@@ -90,6 +90,35 @@ class PlanetSaveGuardTests {
         preserve(java.util.Arrays.copyOf(compressed,compressed.length+1));
     }
 
+    @Test void validChecksumDoesNotAuthorizeReplacingDifferentLegacyFields() throws Exception {
+        byte[] old=legacy();
+        byte[] manifest=Files.readAllBytes(manifest());
+        // Temperature is not covered by the manifest fingerprint. The alternate
+        // value is legal and the stream checksum is correct.
+        int temperature=24+4*CONFIG.cells();
+        ByteBuffer.wrap(old).putFloat(temperature,MODEL.temperature(0)>0?-.25f:.25f);
+        check(old);
+        preserve(compress(old));
+        assertArrayEquals(manifest,Files.readAllBytes(manifest()));
+        try(var entries=Files.list(dir)) {assertFalse(entries.anyMatch(p->p.toString().endsWith(".tmp")));}
+    }
+
+    @Test void legacyCensusWordingMayChangeButExtraRecordsAreRefused() throws Exception {
+        byte[] old=legacy();
+        int census=24+75*CONFIG.cells()+8+45*MODEL.wonders.size()+141*MODEL.volcanoes.edifices().size();
+        var bytes=new ByteArrayOutputStream();
+        bytes.write(old,0,census);
+        try(var out=new DataOutputStream(bytes)) {out.writeUTF("older diagnostic text");out.writeLong(0);}
+        byte[] text=bytes.toByteArray();
+        byte[] extended=java.util.Arrays.copyOf(text,text.length+1);
+        check(extended);
+        preserve(compress(extended));
+        check(text);
+        Files.write(snapshot(),compress(text));
+        assertFalse(load().restored);
+        assertTrue(load().restored);
+    }
+
     private void preserve(byte[] bytes) throws IOException {
         Files.write(snapshot(),bytes);
         assertThrows(IOException.class,this::load);
@@ -162,7 +191,9 @@ class PlanetSaveGuardTests {
         assertTrue(load().restored);
         byte[] before=Files.readAllBytes(snapshot());
         Files.delete(snapshot());
-        assertFalse(load().restored);
+        var messages=new java.util.ArrayList<String>();
+        assertFalse(PlanetSnapshot.loadOrCreate(manifest(),847,CONFIG,messages::add).restored);
+        assertTrue(messages.getFirst().contains("missing"));
         assertArrayEquals(before,Files.readAllBytes(snapshot()));
         assertTrue(load().restored);
     }
