@@ -36,20 +36,23 @@ public final class KarstSwallets {
     /** Builds the records afresh from the authority's accepted transfers (tests compare this to the held ones). */
     public static KarstSwallets build(PlanetModel model) {
         var authority = KarstTransferAuthority.of(model);
-        return fromSources(model, authority.entries().stream().map(KarstTransferAuthority.Entry::source).toList());
+        // The authority's immutable ledger already accounts for the committed captures.
+        // Rejected sources affect neither transfers() nor the flow arrays.
+        return place(model, CaveSolver.of(model), authority.ledger());
     }
 
     /**
      * The records for a given set of transfer sources: the ledger is built over the planet's own drainage and natural runoff, the
-     * ledger's transfers are placed on their reaches at the cave solver's swallets, and the budget is taken. {@link #build} passes the
-     * authority's accepted sources. A test passes sources of its own (for instance the solver's swallets, which the authority refuses
-     * today) and installs the result with {@link PlanetModel#derive} before the first read, to exercise the placement, the type law
-     * and the budget on a planet that has committed swallets.
+     * ledger's transfers are placed on their reaches at the cave solver's swallets, and the budget is taken.
+     * Tests can pass independent sources and install the result with {@link PlanetModel#derive} before the first read
+     * to exercise placement, the type law and the budget on a planet that has committed swallets.
      */
     public static KarstSwallets fromSources(PlanetModel model, List<KarstTransfers.Source> sources) {
-        var solver = CaveSolver.of(model);
+        return place(model, CaveSolver.of(model), KarstTransfers.build(model, sources));
+    }
+
+    private static KarstSwallets place(PlanetModel model, CaveSolver solver, KarstTransfers.Ledger ledger) {
         var rivers = model.rivers;
-        var ledger = KarstTransfers.build(model, sources);
         var found = new ArrayList<Swallet>();
         var committedSources = new ArrayList<KarstTransfers.Source>();
         int off = 0;

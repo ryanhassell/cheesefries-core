@@ -36,7 +36,7 @@ public final class CutoffLoops {
     private final SmallMeanders sm;
     private final double cw, side;
     private final boolean wrapped;
-    private final Map<Long, int[]> buckets = new HashMap<>();
+    private final Map<Long, int[]> buckets;
     private final AtomicReferenceArray<List<Loop>> bySeg;
 
     public static CutoffLoops of(PlanetModel model) {
@@ -51,25 +51,38 @@ public final class CutoffLoops {
         this.wrapped = model.config.topology() == PlanetConfig.Topology.WRAPPED;
         int n = sm == null ? 0 : sm.segmentCount();
         bySeg = new AtomicReferenceArray<>(n);
-        if (sm == null) return;
+        if (sm == null) {buckets = Map.of(); return;}
         double reach = RiverNetwork.MEANDER_CAP * cw + 48;
         Map<Long, List<Integer>> tmp = new HashMap<>();
         for (int seg = 0; seg < n; seg++) {
-            double[][] p = path(seg);
+            double[][] p = path(seg, false);
+            int prevX0 = 0, prevX1 = -1, prevZ0 = 0, prevZ1 = -1;
             for (int i = 0; i < p[0].length; i++) {
                 double[] w = world(seg, p[0][i], p[1][i]);
                 int b0x = Math.floorDiv((int) Math.floor(w[0] - reach), BUCKET), b1x = Math.floorDiv((int) Math.floor(w[0] + reach), BUCKET);
                 int b0z = Math.floorDiv((int) Math.floor(w[1] - reach), BUCKET), b1z = Math.floorDiv((int) Math.floor(w[1] + reach), BUCKET);
+                // The previous point already registered this segment throughout the overlap.
+                // Keep the tail check for nonconsecutive returns, including across the wrap.
+                if (b0x == prevX0 && b1x == prevX1 && b0z == prevZ0 && b1z == prevZ1) continue;
                 for (int bz = b0z; bz <= b1z; bz++) for (int bx = b0x; bx <= b1x; bx++) {
-                    var list = tmp.computeIfAbsent(key(bx, bz), k -> new ArrayList<>());
+                    if (bx >= prevX0 && bx <= prevX1 && bz >= prevZ0 && bz <= prevZ1) continue;
+                    var list = tmp.computeIfAbsent(key(bx, bz), k -> new ArrayList<>(2));
                     if (list.isEmpty() || list.get(list.size() - 1) != seg) list.add(seg);
                 }
+                prevX0 = b0x; prevX1 = b1x; prevZ0 = b0z; prevZ1 = b1z;
             }
         }
-        for (var e : tmp.entrySet()) buckets.put(e.getKey(), e.getValue().stream().mapToInt(Integer::intValue).toArray());
+        buckets = HashMap.newHashMap(tmp.size());
+        for (var e : tmp.entrySet()) {
+            var list = e.getValue();
+            int[] ids = new int[list.size()];
+            for (int i = 0; i < ids.length; i++) ids[i] = list.get(i);
+            buckets.put(e.getKey(), ids);
+        }
     }
 
-    private static long key(int bx, int bz) {return ((long) bx << 32) ^ (bz & 0xFFFFFFFFL);}
+    // Spread adjacent X coordinates before Long.hashCode XORs the halves. Odd multiplication is bijective.
+    private static long key(int bx, int bz) {return ((long) (bx * 0x9E3779B9) << 32) ^ (bz & 0xFFFFFFFFL);}
 
     /** The number of L1 segments of the planet's small-meander cache. */
     public int segmentCount() {return sm == null ? 0 : sm.segmentCount();}
@@ -77,12 +90,13 @@ public final class CutoffLoops {
     /** True when this planet serves small meanders at all. */
     public boolean any() {return sm != null;}
 
-    /** The segment's base path in its block frame: {x[], z[], u[], w[]} (the frame the cutoff records are in). */
-    private double[][] path(int seg) {
+    /** The segment's base path in its block frame: {x[], z[]} with optional {u[], w[]} (the frame the cutoff records are in). */
+    private double[][] path(int seg, boolean withWidths) {
         int[] slots = sm.segmentSlots(seg);
         int S = RiverNetwork.STEPS;
         int nv = slots.length * S + 1;
-        double[] px = new double[nv], pz = new double[nv], u = new double[nv], w = new double[nv];
+        double[] px = new double[nv], pz = new double[nv];
+        double[] w = withWidths ? new double[nv] : null;
         var rn = model.rivers;
         int p = 0;
         double shiftX = 0, shiftZ = 0, lastX = Double.NaN, lastZ = Double.NaN;
@@ -96,12 +110,15 @@ public final class CutoffLoops {
             for (int j = i == 0 ? 0 : 1; j <= S; j++) {
                 px[p] = (rn.smX(r, j) + shiftX) * cw;
                 pz[p] = (rn.smZ(r, j) + shiftZ) * cw;
-                w[p] = Math.max(1.2, 2 * rn.legacyChannelWidth(rn.smCell(r), (double) j / S, 0));
+                if (withWidths) w[p] = Math.max(1.2, 2 * rn.legacyChannelWidth(rn.smCell(r), (double) j / S, 0));
                 p++;
             }
             lastX = px[p - 1];
             lastZ = pz[p - 1];
         }
+        // Bucket coverage needs only coordinates. Only an actual cutoff uses width by station.
+        if (!withWidths) return new double[][] {px, pz};
+        double[] u = new double[nv];
         for (int i = 1; i < nv; i++) u[i] = u[i - 1] + Math.hypot(px[i] - px[i - 1], pz[i] - pz[i - 1]);
         return new double[][] {px, pz, u, w};
     }
@@ -141,7 +158,7 @@ public final class CutoffLoops {
         List<Loop> built = new ArrayList<>();
         var records = sm.cutoffRecords(seg);
         if (!records.isEmpty()) {
-            double[][] p = path(seg);
+            double[][] p = path(seg, true);
             int k = 0, steps = sm.runSteps(seg), maxSteps = MeanderGrowthOptions.DEFAULT.maxSteps();
             for (MeanderGrowthLaw.Cutoff c : records) {
                 int idx = k++;
