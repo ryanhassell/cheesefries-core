@@ -36,10 +36,17 @@ public final class PlanetSnapshot {
             model.bearDenSidecar(denCache);return model;
         }
         if(exists) {
+            var before=PlanetStore.attributes(snapshot);
             progress.accept("Loading persisted planet fields");
             PlanetModel model=read(snapshot,seed,config);
             if(model.fingerprint()!=saved.fingerprint()) throw new IOException("Snapshot fingerprint differs from the world manifest");
             progress.accept("Persisted planet loaded in "+Math.round(model.creationNanos/1e6)+" ms");
+            // Rebuilding derived fields can take time. A valid checksum describes the
+            // stream we opened, even if a concurrent restore has replaced its path.
+            var after=PlanetStore.attributes(snapshot);
+            if(before.size()!=after.size()||!before.lastModifiedTime().equals(after.lastModifiedTime())||
+                    !before.creationTime().equals(after.creationTime())||!java.util.Objects.equals(before.fileKey(),after.fileKey()))
+                throw new IOException("Planet snapshot changed during load: "+snapshot);
             if(!saved.equals(PlanetStore.read(manifest))) throw new IOException("Planet manifest changed during load: "+manifest);
             model.bearDenSidecar(denCache);return model;
         }

@@ -175,4 +175,46 @@ class TimelineRefreshTests {
         }
         assertEquals(generation + 1, t.generation());
     }
+
+    @Test void correctedJoinTimeCannotRestartOrStrandTheWeatherIntro() {
+        for (int lead : new int[]{0, 20, 400}) {
+            var t = new AtmosphereTimeline();
+            for (int step = 240; step <= 242; step++)
+                t.offerWindow(100 + lead, packet(1, 100, 24000, step, true));
+            t.advance(100 + lead, PROBE, PROBE);
+            var before = t.advance(120 + lead, PROBE, PROBE);
+            assertEquals(.028, before.introRamp(), 1e-9);
+            assertEquals(before.introRamp(), t.advance(120, PROBE, PROBE).introRamp(), 1e-9);
+            assertEquals(.5, t.advance(200, PROBE, PROBE).introRamp(), 1e-9);
+            var wet = t.advance(300, PROBE, PROBE);
+            assertEquals(1, wet.introRamp());
+            assertTrue(wet.camera().rain() > .15);
+            t.forget();
+            t.offerWindow(5, packet(2, 5, 100, 1, false));
+            assertEquals(0, t.advance(5, PROBE, PROBE).introRamp());
+        }
+    }
+
+    @Test void correctedTimeCannotRollBackTheBlendOutOfAHeldSave() {
+        var t = running();
+        assertTrue(t.advance(11300, PROBE, PROBE).holding());
+        for (int step = 480; step <= 482; step++)
+            t.offerWindow(11400, packet(1, 11300, 48000, step, false));
+        assertFalse(t.advance(11400, PROBE, PROBE).holding());
+        var before = t.advance(11450, PROBE, PROBE);
+        double age = 11450 - t.fadeStartGame();
+        assertTrue(before.jumpBlend() < 1 && before.jumpBlend() > 0);
+        var corrected = t.advance(11350, PROBE, PROBE);
+        assertEquals(before.jumpBlend(), corrected.jumpBlend(), 1e-9);
+        assertEquals(age, 11350 - t.fadeStartGame(), 1e-9);
+        assertEquals(before.camera().rain(), corrected.camera().rain(), 1e-6);
+    }
+
+    @Test void correctionBetweenJoinWindowsBeforeFirstTickStartsAFreshIntro() {
+        var t = new AtmosphereTimeline();
+        t.offerWindow(500, packet(1, 100, 24000, 240, true));
+        t.offerWindow(120, packet(1, 120, 24020, 241, true));
+        assertEquals(0, t.advance(120, PROBE, PROBE).introRamp());
+        assertEquals(.5, t.advance(220, PROBE, PROBE).introRamp(), 1e-9);
+    }
 }

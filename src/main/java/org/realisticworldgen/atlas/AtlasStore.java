@@ -27,14 +27,14 @@ public final class AtlasStore implements AutoCloseable {
     private final AtlasJournal journal;
     public final int sideChunks,levels;
     private int migratedTiles,quarantinedFiles;
-    private boolean repairDue;
+    private boolean marked,repairDue;
     public AtlasStore(Path root,int sideBlocks,Consumer<String> warning) throws IOException {
         if(sideBlocks<4096||sideBlocks>1048576||sideBlocks%16!=0) throw new IllegalArgumentException("Invalid atlas size");
         this.root=root;this.sideChunks=((sideBlocks+31)/32)*2;this.warning=warning;
         levels=32-Integer.numberOfLeadingZeros(sideChunks-1);
         journal=new AtlasJournal(root.resolve("journal.rwj"),sideChunks);
         pendingRepair=root.resolve("repair.pending");
-        repairDue=Files.isRegularFile(pendingRepair);
+        marked=repairDue=Files.isRegularFile(pendingRepair);
         // A store written before the journal existed has observations only in its tiles. Seed the journal
         // from them once, so the first corruption after an upgrade is as recoverable as any later one.
         if(!journal.exists()&&Files.isDirectory(root.resolve("lod0"))) journal.rewrite(lod0Samples());
@@ -60,11 +60,20 @@ public final class AtlasStore implements AutoCloseable {
         int x=sample.chunkX()+sideChunks/2,z=sample.chunkZ()+sideChunks/2;
         if(x<0||z<0||x>=sideChunks||z>=sideChunks) return;
         var old=get(0,x,z);
+        // The service may record a visit before its next repair pass. A stale detail tile
+        // would let this visit supersede a newer depth survey still held only in the log.
+        if(repairDue) {rebuild();old=get(0,x,z);}
         sample=sample.retainKnownDepth(old==null?null:old.sample);
         if(old!=null&&old.sample.equals(sample)) return;
         journal.append(sample);
-        set(0,x,z,new Cell(sample,1));
-        for(int level=1;level<=levels;level++) {x>>=1;z>>=1;aggregate(level,x,z);}
+        try {
+            set(0,x,z,new Cell(sample,1));
+            for(int level=1;level<=levels;level++) {x>>=1;z>>=1;aggregate(level,x,z);}
+        } catch(IOException e) {
+            // A later successful flush cannot finish a parent chain abandoned on eviction.
+            repairDue=true;
+            throw e;
+        }
         if(journal.pendingRecords()>=4096) flush();
     }
     /** Parents are built only from recorded observations, never interpolated unseen terrain.
@@ -177,10 +186,21 @@ public final class AtlasStore implements AutoCloseable {
     // The service can evict this store or shut down before its next repair pass. Mark it before
     // moving a tile or rebuilding in place, so reopening the store also retries interrupted repairs.
     private void requestRepair() throws IOException {
-        if(repairDue) return;
+        markPending();
+        repairDue=true;
+    }
+    private void markPending() throws IOException {
+        if(marked) return;
         Files.createDirectories(root);
         Files.createFile(pendingRepair);
-        repairDue=true;
+        marked=true;
+    }
+    private void flushJournal() throws IOException {
+        // An eviction can publish the journal well before flush writes the last dirty tile.
+        // On a clean batch only a restart should see a repair request.
+        if(journal.pendingRecords()==0) return;
+        markPending();
+        journal.flush(warning);
     }
     private void quarantine(Path file,String suffix,String reason) throws IOException {
         Path moved=file.resolveSibling(file.getFileName()+suffix+UUID.randomUUID());
@@ -192,7 +212,7 @@ public final class AtlasStore implements AutoCloseable {
     }
     private void write(Key key,Tile tile) throws IOException {
         if(!tile.dirty) return;
-        journal.flush(warning);
+        flushJournal();
         Path destination=path(key);
         if(Arrays.stream(tile.cells).allMatch(Objects::isNull)) {Files.deleteIfExists(destination);tile.dirty=false;return;}
         var bytes=new ByteArrayOutputStream();
@@ -246,7 +266,7 @@ public final class AtlasStore implements AutoCloseable {
         long compacted=journal.rewrite(lod0Samples());
         long count=explored();
         Files.deleteIfExists(pendingRepair);
-        repairDue=false;
+        marked=repairDue=false;
         return new RebuildReport(replay.records(),restored[0],lodTiles,compacted,quarantinedFiles-quarantinedBefore,count,replay.torn());
     }
     private static long pack(int x,int z) {return ((long)x<<32)|(z&0xffffffffL);}
@@ -295,9 +315,16 @@ public final class AtlasStore implements AutoCloseable {
     public int cachedTiles() {return cache.size();}
     public int migratedTiles() {return migratedTiles;}
     public int quarantinedFiles() {return quarantinedFiles;}
-    /** True across reopens after quarantine or an interrupted rebuild, until {@link #rebuild()} succeeds. */
+    /** True across reopens after quarantine, an interrupted flush or an interrupted rebuild. */
     public boolean repairDue() {return repairDue;}
     public long journalBytes() throws IOException {return journal.size();}
-    public void flush() throws IOException {journal.flush(warning);for(var entry:cache.entrySet()) write(entry.getKey(),entry.getValue());}
+    public void flush() throws IOException {
+        flushJournal();
+        for(var entry:cache.entrySet()) write(entry.getKey(),entry.getValue());
+        if(marked&&!repairDue) {
+            Files.deleteIfExists(pendingRepair);
+            marked=false;
+        }
+    }
     @Override public void close() throws IOException {flush();cache.clear();}
 }

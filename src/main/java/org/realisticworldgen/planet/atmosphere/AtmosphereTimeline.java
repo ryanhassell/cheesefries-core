@@ -480,6 +480,7 @@ public final class AtmosphereTimeline {
         // A render read can occur as soon as the first frame and clock are present,
         // before advance initializes the tick state. Use this world's time for that read.
         if (!clockInit) {
+            rebaseFades(gameTime);
             lastGame = gameTime;
             if (anchored) est = anchorWT + (lastGame - anchorGame);
         }
@@ -540,6 +541,7 @@ public final class AtmosphereTimeline {
         if (camera != null) camProbe = camera;
         if (feetProbe == null || feet != null) feetProbe = feet != null ? feet : camProbe;
         double g = gameTime;
+        rebaseFades(g);
         if (!ready() || camProbe == null) {
             lastGame = g;
             now = AtmosphereNow.EMPTY;
@@ -1309,6 +1311,17 @@ public final class AtmosphereTimeline {
         d.ringStrength += (f.ringStrength - n.ringStrength) * t;
         d.coolN += (f.coolN - n.coolN) * t;
         d.surfaceY += (f.surfaceY - n.surfaceY) * t;
+    }
+
+    // A vanilla time confirmation can rewind local prediction during join or
+    // catch-up. Preserve elapsed presentation time without changing the weather
+    // clock, packet order, or the stale age reported by the server.
+    private void rebaseFades(double game) {
+        if (game >= lastGame) return;
+        double correction = game - lastGame;
+        introStartGame += correction;
+        blendStartGame += correction;
+        if (!layers.isEmpty()) fadeStart += correction;
     }
 
     private double blendProgress(double g) {

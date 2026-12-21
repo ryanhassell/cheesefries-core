@@ -15,15 +15,25 @@ public final class PlanetStore {
         if(present(path)) {
             Manifest saved=read(path);
             if(!saved.equals(expected)) throw new IOException("Planet settings or algorithm mismatch at "+path+". Save is read-only until its original generator is restored.");
-        } else write(path,expected,false);
+        } else {
+            // Level-load verification must enforce the same rule as loadOrCreate.
+            // The model contains no river density and cannot prove all settings.
+            if(present(path.resolveSibling(path.getFileName()+".model")))
+                throw new IOException("Planet snapshot has no generation manifest. Restore the matching manifest: "+path);
+            write(path,expected,false);
+        }
     }
     /** Only absence permits creation. In particular, a dangling link is an occupied save entry. */
     static boolean present(Path path) throws IOException {
         try {
-            var a=Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
-            if(!a.isRegularFile()||a.isSymbolicLink()||a.isOther()) throw new IOException("Expected regular planet file: "+path);
+            attributes(path);
             return true;
         } catch(NoSuchFileException absent) {return false;}
+    }
+    static BasicFileAttributes attributes(Path path) throws IOException {
+        var a=Files.readAttributes(path,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(!a.isRegularFile()||a.isSymbolicLink()||a.isOther()) throw new IOException("Expected regular planet file: "+path);
+        return a;
     }
     public static Manifest read(Path path) throws IOException {
         if(!present(path)) throw new NoSuchFileException(path.toString());

@@ -37,10 +37,10 @@ public final class AtlasJournal {
     public void flush(Consumer<String> warning) throws IOException {
         if(pendingRecords==0) return;
         Files.createDirectories(file.getParent());
-        if(Files.exists(file)) {
+        if(!Files.notExists(file,LinkOption.NOFOLLOW_LINKS)) {
             if(!headerMatches()) {
-                Path quarantine=file.resolveSibling(file.getFileName()+".corrupt-"+java.util.UUID.randomUUID());
-                Files.move(file,quarantine);warning.accept("Preserved unreadable atlas journal as "+quarantine+"; a new journal was started.");
+                var quarantine=preserveUnreadable();
+                warning.accept("Preserved unreadable atlas journal as "+quarantine+"; a new journal was started.");
             } else {
                 // Replay stops at the first torn record. Appending after it would hide every new visit
                 // and let a later rebuild overwrite newer tile data with the pre-crash observations.
@@ -101,11 +101,37 @@ public final class AtlasJournal {
         }
         return new Replay(records,valid,total,true);
     }
-    /** Atomically replaces the journal with exactly the given samples: compaction, or seeding a store that predates it. */
+    /** Compacts or seeds a journal. Keep an incompatible original just as the append path does. */
     public long rewrite(Iterable<AtlasSample> samples) throws IOException {
         Files.createDirectories(file.getParent());
-        Path temporary=file.resolveSibling(file.getFileName()+".tmp");long records=0;
-        try(var channel=FileChannel.open(temporary,StandardOpenOption.CREATE,StandardOpenOption.TRUNCATE_EXISTING,StandardOpenOption.WRITE)) {
+        // The old fixed .tmp path may still contain a recoverable journal from an interrupted save.
+        Path temporary=Files.createTempFile(file.getParent(),"atlas-journal-",".tmp");
+        try {
+            long records=stage(temporary,samples);
+            // Finish and force the scan before moving anything out of the way.
+            if(!Files.notExists(file,LinkOption.NOFOLLOW_LINKS)&&!headerMatches()) {
+                var original=preserveUnreadable();
+                try {Files.move(temporary,file);}
+                catch(IOException e) {
+                    try {Files.move(original,file);}
+                    catch(IOException restore) {e.addSuppressed(restore);}
+                    throw e;
+                }
+            } else {
+                try {Files.move(temporary,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
+                catch(AtomicMoveNotSupportedException e) {Files.move(temporary,file,StandardCopyOption.REPLACE_EXISTING);}
+            }
+            pending.reset();pendingRecords=0;verifiedSize=-1;
+            return records;
+        } catch(IOException|RuntimeException|Error e) {
+            try {Files.deleteIfExists(temporary);}
+            catch(IOException cleanup) {e.addSuppressed(cleanup);}
+            throw e;
+        }
+    }
+    private long stage(Path temporary,Iterable<AtlasSample> samples) throws IOException {
+        long records=0;
+        try(var channel=FileChannel.open(temporary,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS)) {
             write(channel,header());var block=new ByteArrayOutputStream();var out=new DataOutputStream(block);
             for(var sample:samples) {
                 byte[] payload=encode(sample);out.writeInt(payload.length);out.write(payload);out.writeInt(crc(payload));records++;
@@ -113,11 +139,13 @@ public final class AtlasJournal {
             }
             write(channel,block.toByteArray());channel.force(true);
         }
-        try {Files.move(temporary,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}
-        catch(AtomicMoveNotSupportedException e) {Files.move(temporary,file,StandardCopyOption.REPLACE_EXISTING);}
-        pending.reset();pendingRecords=0;return records;
+        return records;
+    }
+    private Path preserveUnreadable() throws IOException {
+        return Files.move(file,file.resolveSibling(file.getFileName()+".corrupt-"+java.util.UUID.randomUUID()));
     }
     private boolean headerMatches() throws IOException {
+        if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)) throw new IOException("Expected a regular atlas journal at "+file);
         if(Files.size(file)<HEADER_BYTES) return false;
         try(var in=new DataInputStream(Files.newInputStream(file))) {return in.readInt()==MAGIC&&in.readInt()==FORMAT&&in.readInt()==sideChunks;}
     }
