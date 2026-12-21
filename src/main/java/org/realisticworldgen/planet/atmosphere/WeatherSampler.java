@@ -1854,6 +1854,16 @@ public final class WeatherSampler {
             double stratVirga = 0.25 * (1 - rh) * (1 - rh);
             virgaRate += stratRate * stratVirga / Math.max(1e-6, 1 - stratVirga);
             double drizzle = total > 0 ? drizzleRate / total : 0;
+            // A dry column can carry the warm-nose flag. It must not turn a neighbour's
+            // warm drizzle into freezing rain. Cap the flag by the eligible liquid left
+            // after the eye and dry-land loss. Locally evaluated storms keep their phase.
+            double freezing = f[F_FZ];
+            if (freezing > 0 && rain > 0 && f[F_WARM] > 0) {
+                double outsideEye = va == null ? 1 : 1 - va.eye;
+                double coldGrid = (f[F_LIQUID] - f[F_WARM]) * outsideEye;
+                double localRain = (cellRain * outsideEye + (va == null ? 0 : va.rain)) * rainFrac;
+                freezing = Math.min(freezing, (coldGrid + localRain * freezing) / rain);
+            }
 
             // ---- covers with texture
             double cloudLow = AtmosMath.clamp(lowRaw * texMul, 0, 1);
@@ -1962,7 +1972,7 @@ public final class WeatherSampler {
             s.snowMmPerTick = out(snow, 0, 0, 10);
             s.rainIntensity = out(rainI, 0, 0, 1);
             s.snowIntensity = out(snowI, 0, 0, 1);
-            s.freezingRain = out(f[F_FZ] * smoothRain(rain), 0, 0, 1);
+            s.freezingRain = out(freezing * smoothRain(rain), 0, 0, 1);
             s.hailMm = out(hail, 0, 0, 200);
             s.virga = out(1 - StrictMath.exp(-virgaRate / P0), 0, 0, 1);
             s.drizzle = out(drizzle, 0, 0, 1);

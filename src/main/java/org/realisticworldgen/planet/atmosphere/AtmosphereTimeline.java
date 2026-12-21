@@ -290,6 +290,9 @@ public final class AtmosphereTimeline {
     private int pointStale;
     private double pointGame;
     private WindowCodec.Point lastPoint;
+    // A healthy point can precede the first post-pause window. Once precipitation
+    // has fully faded, neither the held pair nor its outgoing layer can restore it.
+    private long expiredThrough = Long.MIN_VALUE;
 
     // display state
     private Probe camProbe, feetProbe;
@@ -346,6 +349,7 @@ public final class AtmosphereTimeline {
         held.clear();
         clockInit = reanchorHold = holding = shownValid = heldValid = false;
         camLoss = feetLoss = 0;
+        expiredThrough = Long.MIN_VALUE;
         est = lastGame = 0;
         lastRate = 1;
         heldHa = heldHb = null;
@@ -589,6 +593,8 @@ public final class AtmosphereTimeline {
             }
         }
 
+        if (holding && staleFactor(g) == 0) expiredThrough = heldSel.b.tick;
+
         // A clock alone must not release into skipped time. If the bracket came with it, waiting for
         // another packet would freeze the new view for an extra publishing interval.
         boolean resume = holding && !late && newest.frame.tick > heldSel.b.tick
@@ -631,6 +637,11 @@ public final class AtmosphereTimeline {
             shownFeet[i] = limit(i, f);
         }
         shownValid = true;
+        if (sel.b.tick <= expiredThrough) {
+            // A stalled client can skip the fade and still carry a positive offset.
+            clearPrecipitation(shownCam);
+            clearPrecipitation(shownFeet);
+        }
 
         cellBuf.clear();
         cellsMixed(sel, g, cellBuf);
@@ -851,6 +862,12 @@ public final class AtmosphereTimeline {
     /** One read of the sampler at a selection (a late pair is held at its frame's end: the sampler's own extrapolation only). */
     private void read(Sel s, double x, double y, double z, double groundY, WeatherSample out) {
         WeatherSampler.sample(s.a, s.b, x, y, z, groundY, s.tick, surface, out, s.extrap);
+        if (s.b.tick <= expiredThrough) scale(out, 0, 1);
+    }
+
+    private static void clearPrecipitation(float[] v) {
+        // AtmosphereNow.Player order, matching the precipitation fields in scale().
+        v[0] = v[1] = v[2] = v[11] = v[14] = v[15] = v[16] = 0;
     }
 
     /** The fraction of the fade still to run at game time {@code g}, linear (the lowest peak rate for a given length). */
