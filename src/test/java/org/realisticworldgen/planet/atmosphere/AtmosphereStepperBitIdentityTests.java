@@ -128,6 +128,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>The coastal soil correction feeds only deposits on land to the bucket. This changes subsequent ET
  * and weather. Core 0.14.20 reproduced the prior spin (12e7f0de, cd1303ba) and run (55e72293, d9d60fa7)
  * before the change. CoastalSoilRainTests checks against the independent model-cell sum.
+ *
+ * <p>Coastal snowline correction retargets the lapse to the air boundary. Both spin digests
+ * and all 150 state digests per topology stayed identical to 0.14.23. Adding the new phase
+ * split back together rounds some delivered means differently (at most 8.89e-16 mm here).
+ * Previous run digests began ee85abd5 and 86b6ff2d. CoastalSnowlineTests checks the phase.
  */
 class AtmosphereStepperBitIdentityTests {
     private static final int STEPS = 150;
@@ -135,9 +140,9 @@ class AtmosphereStepperBitIdentityTests {
     /** SHA-256 of the spin-up state after the coastal soil correction. */
     private static final String SPIN_BOUNDED = "85f42cf5426b92ee92b9653019ea7c576a62156016bb0bf862cfbef9f6e6b795";
     private static final String SPIN_WRAPPED = "37e2076bd1184418e9e208e68532a99b6b73902b4fb980476461e14ab8b17831";
-    /** SHA-256 over the whole run after the coastal soil correction. */
-    private static final String RUN_BOUNDED = "ee85abd5c97879360d7cb66d564728483132b7f3db2305b10d501c6a28b8753f";
-    private static final String RUN_WRAPPED = "86b6ff2d2814537008ed55b4ae58e0b483fde008857b0f703d3aa6a11cdb970d";
+    /** SHA-256 over the whole run after the coastal snowline correction. */
+    private static final String RUN_BOUNDED = "e59c4af09ba7b9bf7c04f45b797a6a54cc70722569d9cbcceb4c1a1d9b8517db";
+    private static final String RUN_WRAPPED = "45883c7231ed24b5254081c0795135413327b31f5d4b1932996c901d49970bc2";
 
     private record Outcome(String spin, String run, int maxCells, int maxSystems, int maxPerts, double rain) {}
 

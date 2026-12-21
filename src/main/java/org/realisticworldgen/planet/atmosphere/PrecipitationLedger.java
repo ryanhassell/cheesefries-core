@@ -32,7 +32,7 @@ import java.util.function.BooleanSupplier;
  * The shape and {@code s_m} only place water; they never invent or lose it.
  *
  * <p><b>Phase.</b> Per model cell from the bilinear (tent) {@code Ts}, {@code Ta} and {@code h̄} at its centre and its own
- * height: {@code Tcol = Ts + Γ·(h̄ − h_m)}, {@code fr = smooth((Tcol + 2)/4)}; freezing rain
+ * surface height (at least sea level at both scales): {@code Tcol = Ts + Γ·(h̄ − h_m)}, {@code fr = smooth((Tcol + 2)/4)}; freezing rain
  * {@code (Ta + 13 > 1) ∧ (Tcol < 0)} falls as liquid (2.6).
  *
  * <p><b>Controller scaling (2.9, 2.10).</b> Everything above is the raw deposit {@code raw_m}. The ledger receives
@@ -198,10 +198,12 @@ public final class PrecipitationLedger {
         for (int m = 0; m < models; m++) {
             float h = modelHeightY[m];
             if (!Float.isFinite(h)) {
-                h = statics.hMean(grid.atmosOfModel(m));
+                h = statics.surfaceY(grid.atmosOfModel(m));
                 replacedHeights++;
             }
-            modelHeight[m] = h;
+            // Ts is defined at the air boundary. Precipitation reaches the water
+            // surface, so seabed depth must not enter either end of the lapse.
+            modelHeight[m] = Math.max(h, statics.seaLevel());
         }
 
         this.tentAxis = new double[3 * mp + 1];
@@ -707,7 +709,7 @@ public final class PrecipitationLedger {
     private double tentMeanHeight(int[] tc, double[] tw, int nt) {
         double num = 0, den = 0;
         for (int k = 0; k < nt; k++) {
-            num += tw[k] * statics.hMean(tc[k]);
+            num += tw[k] * statics.surfaceY(tc[k]);
             den += tw[k];
         }
         return den > 0 ? num / den : 0;

@@ -18,8 +18,8 @@ import org.realisticworldgen.planet.atmosphere.PrecipitationLedger;
  * <p><b>Temperature.</b> The ledger's own phase rule (see {@code PrecipitationLedger}): the bilinear (tent) mean of the
  * slice-mean surface temperature of the up to four atmos cells around the model cell centre, plus
  * {@link PrecipitationLedger#LAPSE_C_PER_BLOCK} times (the tent mean of the atmos cells' mean height minus the model
- * cell's own height). An atmos cell whose slice mean is NaN (no sample) is left out of the temperature mean, as the
- * ledger leaves it out; when all four are missing the mean is 0 (the ledger's choice) and the cell is counted in
+ * cell's own height, both measured at the air boundary above land or water). An atmos cell whose slice mean is
+ * NaN (no sample) is left out of the temperature mean, as the ledger leaves it out; when all four are missing the mean is 0 (the ledger's choice) and the cell is counted in
  * {@link Slice#noDataCells()}. BOUNDED maps drop off-map neighbours, WRAPPED wraps across the seam.
  *
  * <p>Pure and thread-safe after construction (it holds only immutable arrays); {@link StrictMath} is not needed because
@@ -28,7 +28,7 @@ import org.realisticworldgen.planet.atmosphere.PrecipitationLedger;
 public final class LedgerSnowForcing {
     public static final long POLICY_ID=0x4c53464f52433031L;
 
-    private final AtmosGrid grid;private final AtmosTopology topology;private final int models,atmosCells,res,mp;
+    private final AtmosGrid grid;private final AtmosTopology topology;private final int models,atmosCells,res,mp,seaLevel;
     private final float[] modelHeight,atmosMeanHeight;
 
     /** One prepared slice: immutable, usable directly as the {@link PlanetSnowpackCheckpoint.Forcing} of the slice. */
@@ -65,14 +65,14 @@ public final class LedgerSnowForcing {
 
     /**
      * @param modelHeightY   absolute Y of every model cell, the same array the ledger was built with
-     * @param atmosMeanHeight {@code h̄} of every atmos cell (the ledger reads {@code AtmosStatics.hMean})
+     * @param atmosMeanHeight {@code h̄} of every atmos cell (the ledger reads {@code AtmosStatics.surfaceY})
      */
     public LedgerSnowForcing(AtmosStatics statics,float[] modelHeightY,float[] atmosMeanHeight) {
         if(statics==null||modelHeightY==null||atmosMeanHeight==null||modelHeightY.length!=statics.modelCount()
                 ||atmosMeanHeight.length!=statics.count())
             throw new IllegalArgumentException("invalid ledger snow forcing inputs");
         this.grid=statics.grid();this.topology=statics.topology();this.models=statics.modelCount();this.atmosCells=statics.count();
-        this.res=grid.modelResolution();this.mp=grid.modelPerAtmos();
+        this.seaLevel=statics.seaLevel();this.res=grid.modelResolution();this.mp=grid.modelPerAtmos();
         this.modelHeight=modelHeightY.clone();this.atmosMeanHeight=atmosMeanHeight.clone();
     }
 
@@ -81,7 +81,7 @@ public final class LedgerSnowForcing {
         if(statics==null||model==null)throw new IllegalArgumentException("missing ledger snow forcing inputs");
         float[] h=new float[statics.modelCount()],a=new float[statics.count()];
         for(int m=0;m<h.length;m++)h[m]=model.height(m);
-        for(int i=0;i<a.length;i++)a[i]=statics.hMean(i);
+        for(int i=0;i<a.length;i++)a[i]=statics.surfaceY(i);
         return new LedgerSnowForcing(statics,h,a);
     }
 
@@ -109,7 +109,7 @@ public final class LedgerSnowForcing {
             int nt=tent(m,tc,tw);
             double ts=tentMean(meanTs,tc,tw,nt);
             if(Double.isNaN(ts)){ts=0;noData++;}
-            temperature[m]=ts+PrecipitationLedger.LAPSE_C_PER_BLOCK*(tentHeight(tc,tw,nt)-modelHeight[m]);
+            temperature[m]=ts+PrecipitationLedger.LAPSE_C_PER_BLOCK*(tentHeight(tc,tw,nt)-surfaceY(m));
         }
         return new Slice(slice.startTick(),slice.endTick(),total,rain,temperature,noData,sumL,sumS);
     }
@@ -159,7 +159,7 @@ public final class LedgerSnowForcing {
             throw new IllegalArgumentException("invalid column temperature lookup");
         int[] tc=new int[4];double[] tw=new double[4];int nt=tent(modelCell,tc,tw);
         double ts=tentMean(meanTs,tc,tw,nt);if(Double.isNaN(ts))ts=0;
-        return ts+PrecipitationLedger.LAPSE_C_PER_BLOCK*(tentHeight(tc,tw,nt)-modelHeight[modelCell]);
+        return ts+PrecipitationLedger.LAPSE_C_PER_BLOCK*(tentHeight(tc,tw,nt)-surfaceY(modelCell));
     }
 
     /**
@@ -173,9 +173,11 @@ public final class LedgerSnowForcing {
             throw new IllegalArgumentException("invalid ledger sample lookup");
         int[] tc=new int[4];double[] tw=new double[4];int nt=tent(modelCell,tc,tw);
         double ts=tentMean(meanTs,tc,tw,nt);
-        out[0]=Double.isNaN(ts)?Double.NaN:ts+PrecipitationLedger.LAPSE_C_PER_BLOCK*(tentHeight(tc,tw,nt)-modelHeight[modelCell]);
+        out[0]=Double.isNaN(ts)?Double.NaN:ts+PrecipitationLedger.LAPSE_C_PER_BLOCK*(tentHeight(tc,tw,nt)-surfaceY(modelCell));
         for(int k=0;k<fields.length;k++)out[1+k]=tentMean(fields[k],tc,tw,nt);
     }
+
+    private float surfaceY(int cell){return Math.max(modelHeight[cell],seaLevel);}
 
     public float modelHeight(int modelCell){return modelHeight[modelCell];}
 

@@ -1890,10 +1890,19 @@ public final class WeatherSampler {
             // ---- fog: frame fog and the valley refinement with the caller's ground
             CloudGeometry.valleyFog(rh, hm, ground, windGrid, lowRaw + midRaw, sunTick, c.fog);
             clamped += c.fog.clamped;
-            double fogDensity = Math.max(fogShare, c.fog.active ? c.fog.density : 0);
-            double fogTop = ground;
-            if (fogShare > 0) fogTop = Math.max(fogTop, L.fogTopY);
-            if (c.fog.active) fogTop = Math.max(fogTop, c.fog.topY);
+            // Evaluate each bank at its own top. Combining maximum density and
+            // maximum height first would extend a dense ground fog to the top
+            // of even the faintest regional bank as soon as it arrives.
+            double fogTop = Math.max(L.fogTopY, c.fog.topY);
+            double bankHere = L.fogTopY > ground ? inside(y, ground - 64, L.fogTopY) : 0;
+            double valleyHere = c.fog.active ? inside(y, ground - 64, c.fog.topY) : 0;
+            double fogExtinction = Math.max(bankHere * fogShare, valleyHere * c.fog.density);
+            double fogDensity = Math.max(fogShare, c.fog.density);
+            if (fogShare > 0 && c.fog.active && bankHere != valleyHere) {
+                // The sky's layer rule needs the density at this height before
+                // the outer two-block edge fade, already in fogExtinction.
+                fogDensity = fogExtinction / Math.max(bankHere, valleyHere);
+            }
 
             // ---- overhead base and top, inCloud
             double base = Double.POSITIVE_INFINITY, top = Double.NEGATIVE_INFINITY;
@@ -1923,8 +1932,8 @@ public final class WeatherSampler {
             inCloud = Math.max(inCloud, inside(y, highBase, highTop) * coverIn(highRaw));
             // Keep the column fog for the renderer below the observer. Its contribution
             // to local visibility must end at the same soft edge as immersion in it.
-            double fogHere = fogTop > ground ? inside(y, ground - 64, fogTop) : 0;
-            inCloud = Math.max(inCloud, fogHere * coverIn(fogDensity));
+            inCloud = Math.max(inCloud, bankHere * coverIn(fogShare));
+            inCloud = Math.max(inCloud, valleyHere * coverIn(c.fog.density));
 
             // ---- light
             double gridOptical = 4 * cloudW + 1.5 * highWater;
@@ -1954,7 +1963,7 @@ public final class WeatherSampler {
             double speed = StrictMath.hypot(outWx, outWz);
 
             double surfaceC = skin(groundAir, moisture, nearWater, sky, shortwave, speed, rainI);
-            double visibility = 1 / (1 / CLEAR_VISIBILITY + rainI / 220 + snowI / 70 + fogHere * fogDensity / 20 + inCloud / 10);
+            double visibility = 1 / (1 / CLEAR_VISIBILITY + rainI / 220 + snowI / 70 + fogExtinction / 20 + inCloud / 10);
 
             // ---- publish, sanitised
             s.airC = out(airC, 15, -150, 150);

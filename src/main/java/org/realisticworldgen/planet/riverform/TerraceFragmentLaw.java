@@ -233,7 +233,9 @@ public final class TerraceFragmentLaw {
     private static int[] lastReworked(Input in) {
         int[] date = new int[in.grid().size()];
         java.util.Arrays.fill(date, -1);
-        for (int k = 0; k < in.history().size(); k++) stamp(in, in.history().get(k), k, date);
+        // The last covering snapshot wins. Visit newest first so a cell already
+        // covered by this or a later belt never needs another edge-noise sample.
+        for (int k = in.history().size() - 1; k >= 0; k--) stamp(in, in.history().get(k), k, date);
         return date;
     }
 
@@ -249,13 +251,15 @@ public final class TerraceFragmentLaw {
             int iy0 = (int) Math.floor((s.y()[i] - rMax - g.y0()) / g.cell()), iy1 = (int) Math.ceil((s.y()[i] + rMax - g.y0()) / g.cell());
             for (int iy = Math.max(0, iy0); iy <= Math.min(g.ny() - 1, iy1); iy++) {
                 for (int ix = Math.max(0, ix0); ix <= Math.min(g.nx() - 1, ix1); ix++) {
+                    int cell = iy * g.nx() + ix;
+                    if (date[cell] >= 0) continue;
                     double dx = g.cx(ix) - s.x()[i], dy = g.cy(iy) - s.y()[i];
                     double d2 = dx * dx + dy * dy;
                     if (d2 > rMax * rMax) continue;
                     // the edge noise is a property of the ground position (a level set of kernel x noise), so successive
                     // snapshots perturb the same place the same way
                     double r = reach * (1 + EDGE_NOISE * noise(in.seed(), g.cx(ix) / wl, g.cy(iy) / wl));
-                    if (d2 <= r * r && k > date[iy * g.nx() + ix]) date[iy * g.nx() + ix] = k;
+                    if (d2 <= r * r) date[cell] = k;
                 }
             }
         }

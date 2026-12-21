@@ -611,8 +611,8 @@ public final class CloudGeometry {
     /**
      * Valley fog of 2.6.1: {@code inv = cool·calm·clear·clamp((h̄ − groundY − 8)/24, 0, 1)} with {@code cool} from the
      * clock ({@code sunTick} wraps every 24,000 ticks), calm when the wind is below 3 m/s, clear when the low plus mid
-     * cover is below 0.3. {@code RHv = min(1, RH·exp(0.065·4·inv))}; fog is active when {@code RHv > 0.97}, with
-     * density {@code smooth((RHv − 0.97)/0.03)} and top {@code h̄ − 4} (never below the ground).
+     * cover is below 0.3. {@code RHv = min(1, RH·exp(0.065·4·inv))}; fog is active when {@code RHv > 0.97}
+     * and the top {@code h̄ − 4} is above ground, with density {@code smooth((RHv − 0.97)/0.03)}.
      */
     public static void valleyFog(double rh, double hMeanY, double groundY, double windMps, double cloudCover,
                                  double sunTick, Fog out) {
@@ -635,7 +635,9 @@ public final class CloudGeometry {
         double slope = AtmosMath.clamp((h - g - 8) / 24, 0, 1);
         double inv = cool * calm * clear * slope;
         double rhv = Math.min(1, rr * StrictMath.exp(0.065 * 4 * inv));
-        double density = AtmosMath.smooth((rhv - 0.97) / 0.03);
+        // Saturation alone cannot fill a valley of zero depth. Allow for the
+        // same interpolation roundoff as the sampler's sea-level comparison.
+        double density = h - 4 > g + 32 * Math.ulp(h) ? AtmosMath.smooth((rhv - 0.97) / 0.03) : 0;
 
         out.inversion = inv;
         out.density = density;
