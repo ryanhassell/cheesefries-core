@@ -2662,12 +2662,21 @@ public final class RiverNetwork {
         if(grown!=null)return grown.project(gx,gz);
         var served=legacy?null:smallEntry(r);
         double servedPad=served==null?0:served.maxLat*1.01+1e-6;
-        for(int j=0;j<STEPS;j++) {
+        // Start near the projection on the reach's chord. The hint only changes visit order:
+        // every other segment still gets the same conservative test, even on a tight bend.
+        int first=0;
+        if(served!=null) {
+            double ax=x[base],az=z[base],vx=x[base+STEPS]-ax,vz=z[base+STEPS]-az;
+            first=Math.clamp((int)(STEPS*((gx-ax)*vx+(gz-az)*vz)/(vx*vx+vz*vz)),0,STEPS-1);
+        }
+        double reject=Double.POSITIVE_INFINITY;
+        for(int i=0;i<STEPS;i++) {
+            int j=i==0?first:i<=first?i-1:i;
             double ax=x[base+j],az=z[base+j],vx=x[base+j+1]-ax,vz=z[base+j+1]-az;
             double t=Noise.clamp(((gx-ax)*vx+(gz-az)*vz)/(vx*vx+vz*vz),0,1);
             double fx=ax+vx*t,fz=az+vz*t;
             // RT-R11: a served foot moves by at most maxLat, so a segment whose undisplaced foot is farther than the best so far plus that cannot win
-            if(served!=null&&nearest<Double.POSITIVE_INFINITY) {double ex=gx-fx,ez=gz-fz,lim=Math.sqrt(nearest)+servedPad;if(ex*ex+ez*ez>lim*lim) continue;}
+            if(served!=null) {double ex=gx-fx,ez=gz-fz;if(ex*ex+ez*ez>reject) continue;}
             double lateral=served!=null?served.lateral((j+t)/STEPS):legacyLateral(r,(j+t)/STEPS);
             // Displacing the foot, not the parameter, keeps project() consistent with point() at the same t.
             if(lateral!=0) {
@@ -2675,7 +2684,12 @@ public final class RiverNetwork {
                 else {double len=Math.sqrt(vx*vx+vz*vz);fx-=vz/len*lateral;fz+=vx/len*lateral;}
             }
             double dx=gx-fx,dz=gz-fz,d=dx*dx+dz*dz;
-            if(d<nearest) {nearest=d;position=(j+t)/STEPS;footX=fx;footZ=fz;segment=j;along=t;}
+            // A vertex can be equally close on two segments. Preserve the original first
+            // segment in a tie, including its foot, because that decides the bank sign.
+            if(d<nearest||d==nearest&&j<segment) {
+                nearest=d;position=(j+t)/STEPS;footX=fx;footZ=fz;segment=j;along=t;
+                if(served!=null) {double limit=Math.sqrt(nearest)+servedPad;reject=limit*limit;}
+            }
         }
         // Which side of the centreline, judged against a normal that turns CONTINUOUSLY through each vertex.
         // Each segment displaces its foot along its own normal, so at a vertex the two candidate feet sit a

@@ -657,13 +657,13 @@ public final class FineErosion {
         for(int k=0;k<count;k++)if(!water[k]&&!held[k])geometricFill+=Math.max(0,z[k]-uncarved[k]);
         double kdt=STREAM/PASSES,creep=CREEP/PASSES/(CELL*CELL);
         int creepSteps=Math.max(1,(int)Math.ceil(creep/.2));double c=creep/creepSteps;
-        double[] scratch=new double[count];
-        int[] donors=new int[count],first=new int[count+1],stack=new int[count];
+        Routing work=new Routing(count);
+        double[] scratch=work.scratch;
         for(int pass=0;pass<PASSES;pass++) {
             // The full flood every fourth pass, which is what finds a way out of a closed hollow; between, steepest descent on
             // the ground as it stands and an order from the outlets up by the donor tree, which is linear rather than a heap.
-            if(pass%4==0) route(z,seed,filled,order,receiver);
-            else descend(z,seed,order,receiver,donors,first,stack);
+            if(pass%4==0) route(z,seed,filled,order,receiver,work);
+            else descend(z,seed,order,receiver,work);
             // Geometry still sets the channel-head area; climate sets the water routed through it.
             // Both follow this pass's receiver tree, so wet headwaters can cut a dry lower slope.
             accumulateRunoff(order,receiver,localWater,area,waterArea);
@@ -687,7 +687,7 @@ public final class FineErosion {
         // Repair them BEFORE routing, including any slope-failure lowering from the last pass.
         for(int k=0;k<count;k++)lowest[k]=Math.min(lowest[k],z[k]);
         geometricFill+=enforceFloors(z,floor,fixed,held);
-        route(z,seed,filled,order,receiver);
+        route(z,seed,filled,order,receiver,work);
         // The old fill targets remain ceilings. Only the local incision supply can fill to them;
         // Phi describes the floor's shape, not a volume to manufacture in an unsupplied hollow.
         for(int k=0;k<count;k++)if(start!=null&&Double.isFinite(start[k]))
@@ -837,17 +837,30 @@ public final class FineErosion {
     private static double distance(int a,int b) {
         int d=Math.abs(a-b);return d==1||d==N?CELL:DIAG;
     }
+    /** Private to one tile. The flood, donor walk and creep never overlap. Only their
+     * outputs survive a pass, so the bucket links can borrow the donor arrays, and
+     * the heap can borrow the walk stack and the creep copy. */
+    static final class Routing {
+        final int[] donors,first,stack;
+        final double[] scratch;
+        final boolean[] seen;
+        Routing(int count) {
+            donors=new int[count];first=new int[Math.max(count+1,Frontier.BUCKETS)];stack=new int[count];
+            scratch=new double[count];seen=new boolean[count];
+        }
+    }
     /** The priority flood (Barnes, Lehman and Mulla 2014) from every held cell: the filled surface, the order cells leave the
      *  queue in (outlets first, which is an order every receiver precedes its donors in), and each cell's receiver -- the
      *  steepest descent on the filled surface, or across a closed hollow the cell it was reached from. Ties break on the
      *  cell index, so the answer never depends on anything but the heights. */
-    private static void route(double[] z,boolean[] seeds,double[] filled,int[] order,int[] receiver) {
+    static void route(double[] z,boolean[] seeds,double[] filled,int[] order,int[] receiver,Routing work) {
         int count=z.length;
-        var heap=BUCKET_FLOOD?new Frontier(z,filled):new Frontier(z,filled,true);
-        boolean[] seen=new boolean[count];
+        var heap=new Frontier(z,filled,work);
+        boolean[] seen=work.seen;
+        System.arraycopy(seeds,0,seen,0,count);
         for(int k=0;k<count;k++) {
             receiver[k]=-1;
-            if(seeds[k]) {filled[k]=z[k];seen[k]=true;receiver[k]=k;heap.push(k,filled[k]);}
+            if(seeds[k]) {filled[k]=z[k];receiver[k]=k;heap.push(k,filled[k]);}
         }
         int popped=0;
         while(heap.size>0) {
@@ -883,8 +896,9 @@ public final class FineErosion {
     /** Steepest descent on the ground as it stands, every seed its own outlet and a cell with no lower neighbour a closed
      *  hollow that keeps its water, then the cells in an order every receiver precedes its donors in (a walk of the donor
      *  tree from each outlet). */
-    private static void descend(double[] z,boolean[] seeds,int[] order,int[] receiver,int[] donors,int[] first,int[] stack) {
+    static void descend(double[] z,boolean[] seeds,int[] order,int[] receiver,Routing work) {
         int count=z.length;
+        int[] donors=work.donors,first=work.first,stack=work.stack;
         for(int j=0;j<N;j++) for(int i=0;i<N;i++) {
             int k=j*N+i;
             if(seeds[k]) {receiver[k]=k;continue;}
@@ -907,10 +921,12 @@ public final class FineErosion {
             }
             receiver[k]=to;
         }
-        Arrays.fill(first,0);
+        Arrays.fill(first,0,count+1,0);
         for(int k=0;k<count;k++) if(receiver[k]!=k) first[receiver[k]+1]++;
         for(int k=0;k<count;k++) first[k+1]+=first[k];
-        int[] fill=Arrays.copyOf(first,count);
+        // The walk starts only after all donor lists have been filled.
+        int[] fill=stack;
+        System.arraycopy(first,0,fill,0,count);
         for(int k=0;k<count;k++) if(receiver[k]!=k) donors[fill[receiver[k]]++]=k;
         int placed=0;
         for(int k=0;k<count;k++) {
@@ -938,18 +954,17 @@ public final class FineErosion {
         final double[] filled;final int[] head,next;final double lo,scale;
         final Heap small;int current=-1;int size;
         /** True for the plain binary heap alone (-Drwg.fineFlood=heap), the structure this replaced, kept to measure against. */
-        private final boolean plain;
-        Frontier(double[] z,double[] filled) {this(z,filled,false);}
-        Frontier(double[] z,double[] filled,boolean plain) {
-            this.plain=plain;
+        private final boolean plain=!BUCKET_FLOOD;
+        Frontier(double[] z,double[] filled,Routing work) {
             this.filled=filled;int count=z.length;
             double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY;
             for(double v:z) {if(v<min) min=v;if(v>max) max=v;}
             // Keys run from the lowest height to the highest plus the flood's 1e-4 steps (at most one per cell, more than any chain can add).
             double top=max+1e-4*count+1e-3;
             lo=min;scale=(BUCKETS-1)/Math.max(top-min,1e-9);
-            head=new int[BUCKETS];java.util.Arrays.fill(head,-1);next=new int[count];
-            small=new Heap(count);
+            head=work.first;next=work.donors;
+            if(!plain) Arrays.fill(head,0,BUCKETS,-1);
+            small=new Heap(work.stack,work.scratch);
         }
         private int bucket(double key) {
             double b=(key-lo)*scale;
@@ -980,7 +995,7 @@ public final class FineErosion {
      *  order out. */
     private static final class Heap {
         final int[] items;final double[] keys;int size;
-        Heap(int capacity) {items=new int[capacity];keys=new double[capacity];}
+        Heap(int[] items,double[] keys) {this.items=items;this.keys=keys;}
         private boolean less(int a,int b) {return keys[a]<keys[b]||keys[a]==keys[b]&&items[a]<items[b];}
         private void swap(int a,int b) {int t=items[a];items[a]=items[b];items[b]=t;double u=keys[a];keys[a]=keys[b];keys[b]=u;}
         void push(int k,double key) {

@@ -97,12 +97,15 @@ public final class LakeGraph {
         // actual terrain separates them. Choosing a nearest-cell ID first printed its Voronoi
         // boundary as a water step through deep, continuous lake ground.
         int selected=-1;double level=Double.NEGATIVE_INFINITY,best=Double.POSITIVE_INFINITY;
-        for(int dz=-2;dz<=2;dz++)for(int dx=-2;dx<=2;dx++) {
+        // The rounded centre is at most .5 away on each axis. An offset of two
+        // is at least 1.5 away, outside the 1.15 footprint even after the float
+        // cast. Grid folding changes cell IDs, not these local distances.
+        // contain() still needs the outer ring for its wider bank fade.
+        for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++) {
             int id=lakeId[grid.index(face,x+dx,z+dz)];if(id<0)continue;
             double candidate=lakes.get(id).level;if(!(height<candidate))continue;
             double distance=Math.hypot(gx-x-dx,gz-z-dz);
-            // Keep the existing float-packed distance's footprint test exactly. Ownership
-            // changes inside that footprint, never the radius or the bounded candidate scan.
+            // Keep the existing float-packed distance's footprint test exactly.
             if(!((float)distance<1.15))continue;
             if(candidate>level||candidate==level&&(distance<best||distance==best&&(selected<0||id<selected))) {
                 selected=id;level=candidate;best=distance;
