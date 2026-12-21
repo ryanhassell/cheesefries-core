@@ -124,16 +124,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>C1 changes cloud release, commanded rain over dry regions and the grid contribution to sampled rain.
  * The release jar for Core 0.13.0 reproduced the WX-7 digests with one and three bands (spin 900b503e
  * and caee749a, run 451dfa84 and df84fb6c). The new physics also matched across both band counts.
+ *
+ * <p>The coastal soil correction feeds only deposits on land to the bucket. This changes subsequent ET
+ * and weather. Core 0.14.20 reproduced the prior spin (12e7f0de, cd1303ba) and run (55e72293, d9d60fa7)
+ * before the change. CoastalSoilRainTests checks against the independent model-cell sum.
  */
 class AtmosphereStepperBitIdentityTests {
     private static final int STEPS = 150;
 
-    /** SHA-256 of the spin-up state at C1. */
-    private static final String SPIN_BOUNDED = "12e7f0de165abed2ef337e502fadefaab77c23f68a3bd7328d96639330389952";
-    private static final String SPIN_WRAPPED = "cd1303bae23183e10691a61ae0914e2d63d3cd46d201c12f802e26a9c14fb142";
-    /** SHA-256 over the whole run at C1. */
-    private static final String RUN_BOUNDED = "55e722934a2535519a4b19c1270dcd1311f6fba80e976c2e1ff1ec9bd6591899";
-    private static final String RUN_WRAPPED = "d9d60fa764c16e764177c8cf661ff6097725c4e71afebb8ffae45d076f6fe7bd";
+    /** SHA-256 of the spin-up state after the coastal soil correction. */
+    private static final String SPIN_BOUNDED = "85f42cf5426b92ee92b9653019ea7c576a62156016bb0bf862cfbef9f6e6b795";
+    private static final String SPIN_WRAPPED = "37e2076bd1184418e9e208e68532a99b6b73902b4fb980476461e14ab8b17831";
+    /** SHA-256 over the whole run after the coastal soil correction. */
+    private static final String RUN_BOUNDED = "ee85abd5c97879360d7cb66d564728483132b7f3db2305b10d501c6a28b8753f";
+    private static final String RUN_WRAPPED = "86b6ff2d2814537008ed55b4ae58e0b483fde008857b0f703d3aa6a11cdb970d";
 
     private record Outcome(String spin, String run, int maxCells, int maxSystems, int maxPerts, double rain) {}
 

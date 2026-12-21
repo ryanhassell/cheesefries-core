@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.21
+# Cheesefries’ Core 0.14.22
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -8,9 +8,9 @@ Core by itself leaves the vanilla world picker unchanged. Add World Generator to
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.21.
+Core can run alone. To generate planets, add World Generator 0.15.22.
 
-Place `cheesefries-core-0.14.21.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.22.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -18,7 +18,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.21 · World Generator 0.15.21 · Biomes 0.6.21 · Mobs 0.62.21 · Weather & Effects 0.1.21
+Core 0.14.22 · World Generator 0.15.22 · Biomes 0.6.22 · Mobs 0.62.22 · Weather & Effects 0.1.22
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

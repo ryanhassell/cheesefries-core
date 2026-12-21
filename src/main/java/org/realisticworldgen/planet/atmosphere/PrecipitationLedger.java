@@ -275,8 +275,18 @@ public final class PrecipitationLedger {
      */
     public PrecipStep deposit(AtmosState state, long step, int span, double[] stratiformMm, double[] drizzleMm,
                               List<PrecipStamp> stamps, boolean[] excluded, AtmosDiagnostics diag, double sun) {
+        return deposit(state, step, span, stratiformMm, drizzleMm, stamps, excluded, diag, sun, null);
+    }
+
+    /** Also fill the stepper's land-only depth buffer during the existing pass over wet model cells. */
+    PrecipStep deposit(AtmosState state, long step, int span, double[] stratiformMm, double[] drizzleMm,
+                       List<PrecipStamp> stamps, boolean[] excluded, AtmosDiagnostics diag, double sun, double[] soilMm) {
         Objects.requireNonNull(state, "state");
         int count = grid.count();
+        if (soilMm != null) {
+            if (soilMm.length != count) throw new IllegalArgumentException("soil depth must have one value per atmos cell");
+            Arrays.fill(soilMm, 0);
+        }
         if (state.count() != count) throw new IllegalArgumentException("state is laid over another grid");
         if (stratiformMm != null && stratiformMm.length != count) {
             throw new IllegalArgumentException("stratiform must have one value per atmos cell");
@@ -385,9 +395,20 @@ public final class PrecipitationLedger {
             controllerSource += (k - 1.0) * r * modelArea;
             int a = grid.atmosOfModel(m);
             deliveredMm[a] += (l + s) / perAtmos;
+            if (soilMm != null && modelHeight[m] > statics.seaLevel()) soilMm[a] += l + s;
             delLiquid[a] += l / perAtmos;
             delSolid[a] += s / perAtmos;
             drzMm[a] += k * stepDrz[m] / perAtmos;
+        }
+
+        // The controller uses the full cell. The soil bucket covers just its land, including
+        // dry land cells in the divisor. Preserve the original summation on solid land.
+        if (soilMm != null) {
+            for (int a = 0; a < count; a++) {
+                double land = statics.landFrac(a);
+                if (land == 1) soilMm[a] = deliveredMm[a];
+                else if (land > 0) soilMm[a] /= Math.round(land * perAtmos);
+            }
         }
 
         // The watched ring (the whole step), then the controller and the slices.

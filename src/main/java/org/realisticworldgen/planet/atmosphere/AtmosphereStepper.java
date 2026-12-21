@@ -448,13 +448,14 @@ public final class AtmosphereStepper {
                 ledger = led;
             }
             boolean[] excluded = Perturbations.footprintMask(work, topo);
+            // The initial lift is no longer read after step 2. Reuse its buffer for P_land.
+            double[] soilMm = initialLift;
             ledgerStarted = true;
             PrecipStep precip = led.deposit(work, k, span, col.stratiformMm, col.drizzleMm, stamps, excluded, diag,
-                    AtmosClimatology.sun(sunTick));
+                    AtmosClimatology.sun(sunTick), soilMm);
             bud.add(WaterBudget.Term.CONTROLLER_SOURCE, precip.controllerSource());
-            double[] delivered = precip.deliveredMm();
             for (int i = 0; i < n; i++) {
-                if (statics.landFrac(i) > 0) AtmosColumn.soilRain(work, statics, i, delivered[i], bud);
+                if (statics.landFrac(i) > 0) AtmosColumn.soilRain(work, statics, i, soilMm[i], bud);
             }
             fillPrecipitation(diag, precip, work, led, span);
 

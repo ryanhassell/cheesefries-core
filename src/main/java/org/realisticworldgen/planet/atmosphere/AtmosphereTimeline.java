@@ -293,6 +293,7 @@ public final class AtmosphereTimeline {
 
     // display state
     private Probe camProbe, feetProbe;
+    private double camLoss, feetLoss;
     private final float[] offCam = new float[N], offFeet = new float[N];
     private final float[] shownCam = new float[N], shownFeet = new float[N];
     private final float[] fromCam = new float[N], fromFeet = new float[N];
@@ -344,6 +345,7 @@ public final class AtmosphereTimeline {
     private void discardView() {
         held.clear();
         clockInit = reanchorHold = holding = shownValid = heldValid = false;
+        camLoss = feetLoss = 0;
         est = lastGame = 0;
         lastRate = 1;
         heldHa = heldHb = null;
@@ -554,6 +556,8 @@ public final class AtmosphereTimeline {
         }
 
         if (surface instanceof BlendSurface bs) surface = bs.settled(g);
+        camLoss = easedLoss(camProbe, camLoss, dg);
+        feetLoss = feetProbe == camProbe ? camLoss : easedLoss(feetProbe, feetLoss, dg);
         if (!layers.isEmpty() && g - fadeStart >= fadeLen) layers.clear();
         Held newest = held.get(held.size() - 1);
         boolean late = wt - newest.frame.tick > WeatherSampler.DEAD_RECKON_TICKS;
@@ -610,6 +614,14 @@ public final class AtmosphereTimeline {
         double blend = blendProgress(g);
         double mix = blend >= 1 ? 1 : blend * blend * (3 - 2 * blend);
         for (int i = 0; i < N; i++) {
+            // A late wet frame can leave a negative correction larger than the
+            // remaining shower. Discard only the excess already hidden by the
+            // zero clamp, or it can cancel the next shower after a dry interval.
+            // Keep the full correction while mixing in a held view.
+            if (blend >= 1 && (i == 0 || i == 1 || i == 14 || i == 15)) { // rain/snow intensity and rate
+                if (offCam[i] < -vecA[i]) offCam[i] = -vecA[i];
+                if (offFeet[i] < -vecB[i]) offFeet[i] = -vecB[i];
+            }
             float c = vecA[i] + offCam[i], f = vecB[i] + offFeet[i];
             if (blend < 1) {
                 c = (float) (fromCam[i] + (c - fromCam[i]) * mix);
@@ -1211,9 +1223,25 @@ public final class AtmosphereTimeline {
         return 1 - Math.min(1, stale / STALE_FADE_TICKS);
     }
 
+    // The 40-tick skin blend alone can change rain much faster than RAIN_BOUND. Ease
+    // just the local multiplier k, never a previous storm's rate. For any warm grid
+    // rate r in units of P0 the intensity slope in log(k) is at most k*r*exp(-k*r)
+    // <= 1/e. A new view starts at its own target without inheriting the old climate.
+    private double easedLoss(Probe p, double previous, double dt) {
+        double target = surface == null ? 0 : WeatherSampler.dryLandLoss(
+                surface.groundMoisture(p.x(), p.z()), surface.nearbyWater(p.x(), p.z()));
+        if (!shownValid || target == previous) return target;
+        // Beyond the full dry-to-damp ratio, even a long pause can settle in one update.
+        double step = dt * Math.E * RAIN_BOUND;
+        if (step >= -StrictMath.log(AtmosStatics.DOWNSCALE_FLOOR)) return target;
+        double factor = StrictMath.exp(step);
+        return Math.clamp(target, 1 - (1 - previous) * factor, 1 - (1 - previous) / factor);
+    }
+
     /** Samples one probe at a selection into a scalar vector (truth: surface, stale and intro applied, no correction). */
     private void truth(Probe p, Sel s, double g, float[] out) {
-        read(s, p.x(), p.y(), p.z(), p.groundY(), tmp);
+        WeatherSampler.sample(s.a, s.b, p.x(), p.y(), p.z(), p.groundY(), s.tick, surface, tmp, null,
+                s.extrap, p == camProbe ? camLoss : feetLoss);
         scale(tmp, staleFactor(g) * introRamp(g), introRamp(g));
         double wx = tmp.windX, wz = tmp.windZ;
         double speed = StrictMath.hypot(wx, wz);

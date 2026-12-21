@@ -67,7 +67,8 @@ import java.util.Map;
  * <ul>
  *   <li>The grid's {@code precip} byte is the delivered stratiform plus drizzle rate; convective cells add their own
  *       delivered {@code coreRate} through the cell shape around the rain shaft. A stepper that also stamps cell rain into
- *       the grid byte would count it twice here.</li>
+ *       the grid byte would count it twice here. With surface inputs, warm regional rain is downscaled on dry land
+ *       before computing intensity. This affects the sampled surface weather only, never the water ledger.</li>
  *   <li>The frame carries neither the marine-air fraction {@code A} nor the land fraction. {@link WeatherSample#marineAir}
  *       and the "over water" switch of the advection fog are a proxy from the mean surface: {@code smooth((63 + 4 − h̄)/8)},
  *       1 for a column at or below sea level, 0 from 4 blocks above it.</li>
@@ -189,7 +190,19 @@ public final class WeatherSampler {
     // ---- the per-point grid fields, in gather order ------------------------------------------------------------
     static final int F_CL = 0, F_CH = 1, F_CW = 2, F_PR = 3, F_RF = 4, F_FZ = 5, F_FOG = 6, F_RC = 7, F_DZ = 8,
             F_WX = 9, F_WZ = 10, F_TS = 11, F_RH = 12, F_CAPE = 13, F_PP = 14, F_HM = 15, F_LCL = 16, F_EL = 17,
-            F_CM = 18, F_CU = 19, F_TDAY = 20, F_LIQUID = 21, NF = 22;
+            F_CM = 18, F_CU = 19, F_TDAY = 20, F_LIQUID = 21, F_WARM = 22, F_WARM_DZ = 23, NF = 24;
+
+    // The point packet carries local moisture and open-water share, but not the ledger's
+    // regional tent average. Approximate its downscale against neutral ground, with the
+    // same annual-rain curve and floor. Fade out across the column's moisture band and
+    // towards open water. A missing surface (moisture .5) always keeps the regional rate.
+    static double dryLandLoss(double moisture, double water) {
+        if (!(moisture < AtmosColumn.BAND_MOISTURE_FULL) || !Double.isFinite(water)) return 0;
+        double ratio = AtmosphereInputs.annualRainMm(moisture) / AtmosphereInputs.annualRainMm(.5);
+        double damp = AtmosMath.smooth((moisture - AtmosColumn.BAND_MOISTURE_ON)
+                / (AtmosColumn.BAND_MOISTURE_FULL - AtmosColumn.BAND_MOISTURE_ON));
+        return (1 - Math.max(AtmosStatics.DOWNSCALE_FLOOR, ratio)) * (1 - damp) * (1 - AtmosMath.smooth(water));
+    }
 
     /** Decoded log bytes (cloud water, rate), so a gather never calls {@code pow}. */
     private static final float[] WATER_TABLE = new float[256], RATE_TABLE = new float[256];
@@ -354,6 +367,13 @@ public final class WeatherSampler {
 
     static WeatherSample sample(WeatherFrame a, WeatherFrame b, double x, double y, double z, double groundY,
                                 double tick, Surface surface, WeatherSample out, Parts parts, double extrapolateTicks) {
+        return sample(a, b, x, y, z, groundY, tick, surface, out, parts, extrapolateTicks, Double.NaN);
+    }
+
+    // Only the two player probes supply an eased local loss during a change of surface.
+    static WeatherSample sample(WeatherFrame a, WeatherFrame b, double x, double y, double z, double groundY,
+                                double tick, Surface surface, WeatherSample out, Parts parts, double extrapolateTicks,
+                                double localLoss) {
         WeatherSample s = out == null ? new WeatherSample() : out;
         s.clamped = 0;
         if (parts != null) parts.reset();
@@ -366,7 +386,7 @@ public final class WeatherSampler {
         try (Ctx c = queryContext()) {
             c.pair(a, b);
             c.at(tick);
-            new Point(c, a, b, x, y, z, groundY, tick, surface, s, parts, extrapolateTicks).run();
+            new Point(c, a, b, x, y, z, groundY, tick, surface, s, parts, extrapolateTicks).run(localLoss);
             return s;
         }
     }
@@ -1437,7 +1457,12 @@ public final class WeatherSampler {
                     // fraction but supplies no liquid to a snow shower, and vice versa.
                     double rate = wgt * RATE_TABLE[g[o + 3] & 0xFF];
                     acc[F_PR] += rate;
-                    acc[F_LIQUID] += rate * ((g[o + 4] & 0xFF) * FrameQuantizer.COVER_STEP);
+                    double liquid = rate * ((g[o + 4] & 0xFF) * FrameQuantizer.COVER_STEP);
+                    acc[F_LIQUID] += liquid;
+                    if ((flags & (1 << WeatherFrame.FLAG_FREEZING)) == 0) {
+                        acc[F_WARM] += liquid;
+                        acc[F_WARM_DZ] += liquid * ((flags >> WeatherFrame.FLAG_DRIZZLE) & 1);
+                    }
                     acc[F_RF] += wgt * (g[o + 4] & 0xFF) * FrameQuantizer.COVER_STEP;
                     acc[F_FZ] += wgt * ((flags >> WeatherFrame.FLAG_FREEZING) & 1);
                     acc[F_FOG] += wgt * ((flags >> WeatherFrame.FLAG_FOG) & 1);
@@ -1573,7 +1598,7 @@ public final class WeatherSampler {
             if (!Double.isFinite(x) || !Double.isFinite(z)) clamped++;
         }
 
-        void run() {
+        void run(double localLoss) {
             double alpha = c.alpha(tick);
             double spanS = c.span / TICKS_PER_SECOND;
 
@@ -1814,6 +1839,16 @@ public final class WeatherSampler {
             }
             rain = AtmosMath.clamp(rain, 0, total);
             double snow = total - rain;
+            // Remove only the warm grid contribution that survived the eye. Leave snow,
+            // freezing sources, moving cores, vortex rain and the cloud geometry intact.
+            double loss = Double.isNaN(localLoss) ? dryLandLoss(moisture, nearWater) : localLoss;
+            double gridLoss = f[F_WARM] * loss;
+            if (gridLoss > 0) {
+                double outsideEye = va == null ? 1 : 1 - va.eye;
+                rain = Math.max(0, rain - gridLoss * outsideEye);
+                total = rain + snow;
+                drizzleRate = AtmosMath.clamp(drizzleRate - f[F_WARM_DZ] * loss * outsideEye, 0, total);
+            }
             double rainI = 1 - StrictMath.exp(-rain / P0);
             double snowI = 1 - StrictMath.exp(-snow / P0);
             double stratVirga = 0.25 * (1 - rh) * (1 - rh);
@@ -1968,9 +2003,9 @@ public final class WeatherSampler {
                 parts.gridTs = f[F_TS];
                 parts.lowRaw = lowRaw;
                 parts.texMul = texMul;
-                parts.gridRate = gridP;
+                parts.gridRate = gridP - gridLoss;
                 parts.cellRate = cellRain;
-                parts.gridLiquid = f[F_LIQUID];
+                parts.gridLiquid = f[F_LIQUID] - gridLoss;
                 parts.cellLiquid = cellRain * rainFrac;
                 parts.rainFrac = total > 0 ? rain / total : rainFrac;
                 parts.convective = convective;

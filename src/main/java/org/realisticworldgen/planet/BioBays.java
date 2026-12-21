@@ -821,10 +821,47 @@ public final class BioBays {
     /** The bay whose water a column's nearest lattice water is, or null: searching the column's cluster first if no one
      *  has. Cheap where no cluster is near, which is nearly everywhere. */
     public Bay bayAt(int blockX,int blockZ) {
+        return bayAt(blockX,blockZ,false,0);
+    }
+    private Bay bayAt(int blockX,int blockZ,boolean biome,int y) {
         int[] ids=bins.get(key(Math.floorDiv(blockX,BIN),Math.floorDiv(blockZ,BIN)));
         if(ids==null) return null;
-        for(int id:ids) for(var b:bays(clusters.get(id))) if(b.member(blockX,blockZ)) return b;
+        boolean checked=false;
+        for(int id:ids) {
+            var cluster=clusters.get(id);
+            // Don't start (or wait for) a whole lattice search for an impossible query.
+            // Keep the bin-only miss and the already-searched path free of terrain reads.
+            if(cluster.bays==null&&!checked) {
+                if(biome) {
+                    var s=model.column(blockX,blockZ);
+                    if(!claimable(s,y)) return null;
+                } else if(!possibleShore(blockX,blockZ)) return null;
+                checked=true;
+            }
+            for(var b:bays(cluster)) if(b.member(blockX,blockZ)) return b;
+        }
         return null;
+    }
+    // Oyster decoration visits a 40x40 square. The root itself may be dry, so rule out
+    // only chunks without ANY possible sea point in Bay.member's jittered neighbourhood.
+    // Immutable negative entries are per planet. A collision just repeats the check.
+    private record Dry(int x,int z) {}
+    private final Dry[] dry=new Dry[64];
+    private boolean possibleShore(int x,int z) {
+        int x0=x&~15,z0=z&~15,slot=((x>>4)&7)|(((z>>4)&7)<<3);
+        Dry known=dry[slot];
+        if(known!=null&&known.x()==x0&&known.z()==z0) return false;
+        // member uses floor(lattice coordinate) plus -1..2, at most two steps
+        // either way. Include river channels as Reader.raw does for crossings.
+        int pad=2*STEP+(int)Math.ceil(JITTER);
+        int firstX=Math.floorDiv(x0-pad-OFFSET+STEP-1,STEP)*STEP+OFFSET;
+        int firstZ=Math.floorDiv(z0-pad-OFFSET+STEP-1,STEP)*STEP+OFFSET;
+        for(int bz=firstZ;bz<=z0+15+pad;bz+=STEP) for(int bx=firstX;bx<=x0+15+pad;bx+=STEP) {
+            var s=model.column(bx,bz);
+            if(s.height()<sea&&Double.isFinite(s.water())&&s.water()<=sea+.01) return true;
+        }
+        dry[slot]=new Dry(x0,z0);
+        return false;
     }
     /** Whether a column is bay water: sea water, and the bay's. */
     public boolean water(PlanetModel.Sample s,int blockX,int blockZ) {
@@ -833,19 +870,22 @@ public final class BioBays {
     /** The biome source's claim at a quart whose north-west-bottom block is (4x, 4y, 4z), read at its centre column: the bay's
      *  water ({@link #claims}), less the block of water among a mangrove's roots the wetland keeps as its fringe, and less a
      *  blue hole's shaft or a sabkha's flooded edge where the source has those, which keep their own claims. The bay is looked
-     *  for first, from the bins alone, so everywhere but a bay's clusters costs one lookup and no column. */
+     *  for first in the bins, so everywhere but a bay's clusters costs at most one lookup and no column. */
     public boolean claimsQuart(int x,int y,int z,boolean blueHoles,boolean sabkha) {
-        int cx=x*4+2,cz=z*4+2;
-        if(bayAt(cx,cz)==null) return false;
+        int cx=x*4+2,cz=z*4+2,cy=y*4+2;
+        if(cy>sea+24||bayAt(cx,cz,true,cy)==null) return false;
         var c=model.column(cx,cz);
-        if(!claims(c,cx,y*4+2,cz)) return false;
+        if(!claimable(c,cy)) return false;
         if(c.wetland()>=Wetlands.BIOME_BAR&&sea-c.height()<FRINGE) return false;
         if(blueHoles&&BlueHoles.of(model).claims(cx,y*4+2,cz)) return false;
         return !sabkha||!SubBiomes.sabkha(model,c,cx,cz);
     }
     /** The biome claim at a block (a quart's centre): the bay's water from just under its bed to the air over it. */
     public boolean claims(PlanetModel.Sample s,int blockX,int y,int blockZ) {
-        return y>=s.height()-8&&y<=sea+24&&water(s,blockX,blockZ);
+        return claimable(s,y)&&bayAt(blockX,blockZ)!=null;
+    }
+    private boolean claimable(PlanetModel.Sample s,int y) {
+        return y>=s.height()-8&&y<=sea+24&&water(s,sea);
     }
     /** R212. Whether a column is a bay's shore for its oysters: its nearest water on the lattice is a bay's, which holds for the
      *  bay's own water, for the block of water among a mangrove's roots at its edge that the wetland keeps, and for the ground a
