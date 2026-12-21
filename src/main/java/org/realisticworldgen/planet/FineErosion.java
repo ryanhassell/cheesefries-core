@@ -1175,8 +1175,13 @@ public final class FineErosion {
     /** One reach as {@link #planeFloors} builds it for a tile: its 17 points in the tile's frame, then {@link #floorReach} (tread tier included), or null
      *  when it belongs to another face or a point is off the tile's frame. The one path production and the tests take. */
     private FloorPlaning.Reach reachIn(int slot,int face,double lo,double hi,double loZ,double hiZ) {
-        var tables=model.valleyFloors;var rivers=model.rivers;var grid=model.grid;
-        int from=tables.cell(slot),home=grid.face(from);
+        var axis=axisIn(slot,face,lo,hi,loZ,hiZ);
+        return axis==null?null:floorReach(axis.from,face,axis.px,axis.pz);
+    }
+    private record FloorAxis(int from,double[] px,double[] pz) {}
+    private FloorAxis axisIn(int slot,int face,double lo,double hi,double loZ,double hiZ) {
+        var rivers=model.rivers;
+        int from=model.valleyFloors.cell(slot),home=model.grid.face(from);
         if(home!=face&&!cube) return null;
         double[] px=new double[17],pz=new double[17];
         for(int s=0;s<=16;s++) {
@@ -1188,7 +1193,31 @@ public final class FineErosion {
             if(Double.isNaN(bx)||Double.isNaN(bz)) return null;
             px[s]=bx;pz[s]=bz;
         }
-        return floorReach(from,face,px,pz);
+        return new FloorAxis(from,px,pz);
+    }
+    /** Boundary cones need the fixed axis, grade and floor widths only. The interior
+     *  planation alone uses deposits, swales and the raster of old terrace treads. */
+    record EdgeFloor(Chain chain,double[] held,double[] f) {}
+    EdgeFloor edgeFloor(int slot,int face,double lo,double hi,double loZ,double hiZ) {
+        var axis=axisIn(slot,face,lo,hi,loZ,hiZ);
+        if(axis==null) return null;
+        // Reject only when every station is beyond the same side of the tile,
+        // allowing the full projection margin. The migrated channel is independent.
+        double pad=OUTSIDE+1;
+        boolean west=true,east=true,north=true,south=true;
+        for(int s=0;s<=16;s++) {
+            west&=axis.px[s]<lo-pad;east&=axis.px[s]>hi+pad;
+            north&=axis.pz[s]<loZ-pad;south&=axis.pz[s]>hiZ+pad;
+            if(!(west||east||north||south)) break;
+        }
+        if(west||east||north||south) return null;
+        var tables=model.valleyFloors;
+        double[] held=new double[17],f=new double[34];
+        for(int s=0;s<=16;s++) {
+            held[s]=model.rivers.grade(axis.from,s/16.)+1;
+            for(int sd=0;sd<2;sd++) f[2*s+sd]=tables.f(slot,s,sd);
+        }
+        return new EdgeFloor(new Chain(axis.px,axis.pz),held,f);
     }
     /** {@link #reachIn} for the tile {@code (tx, tz)} of a face (tests: the reach exactly as the planation of that tile reads it). */
     FloorPlaning.Reach reachForTile(int slot,int face,int tx,int tz) {
@@ -1342,7 +1371,7 @@ public final class FineErosion {
             double[] belts=widths.belts;
             // VF-3: the hillside rises from the floor's far edge F, not from the belt, where the tables hold the reach.
             int slot=model.valleyFloors==null?-1:model.valleyFloors.slotOf(from);
-            var floorReach=start==null||slot<0?null:reachIn(slot,face,lo,hi,loZ,hiZ);
+            var floorReach=start==null||slot<0?null:edgeFloor(slot,face,lo,hi,loZ,hiZ);
             // A migrated river and its fixed floor have independent footprints.
             if(!chain.reachesTile(x0,z0,OUTSIDE)&&(floorReach==null||!floorReach.chain.reachesTile(x0,z0,OUTSIDE))) continue;
             double[] where=new double[4];
@@ -1359,7 +1388,7 @@ public final class FineErosion {
                 // The fixed valley can reach this edge even when the migrated channel has moved
                 // farther away than OUTSIDE. Test both footprints independently. This existing
                 // fixed-floor datum still controls the outer simulation edge for tile consistency.
-                if(floorReach!=null&&FloorPlaning.locate(floorReach,lx,lz,OUTSIDE,near,where)) {
+                if(floorReach!=null&&FloorPlaning.locate(floorReach.chain,lx,lz,OUTSIDE,near,where)) {
                     int s=Math.min(15,(int)where[1]);int side=(int)where[2];double w=where[1]-s;
                     double fw=floorReach.f[2*s+side]+(floorReach.f[2*s+2+side]-floorReach.f[2*s+side])*w;
                     double fh=Noise.lerp(floorReach.held[s],floorReach.held[s+1],w);

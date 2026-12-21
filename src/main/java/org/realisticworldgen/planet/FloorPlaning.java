@@ -105,7 +105,10 @@ final class FloorPlaning {
 
     /** Where a point lies against a reach: out = {distance, station coordinate in 0..16, side, metres past an open end (<= 0 inside)}. */
     static boolean locate(Reach r, double x, double z, double cutoff, double[] near, double[] out) {
-        var c = r.chain;
+        return locate(r.chain, x, z, cutoff, near, out);
+    }
+
+    static boolean locate(FineErosion.Chain c, double x, double z, double cutoff, double[] near, double[] out) {
         if (!c.project(x, z, cutoff, near)) return false;
         double at = near[1] * (STATIONS - 1);
         int s = Math.min(STATIONS - 2, (int) at);
