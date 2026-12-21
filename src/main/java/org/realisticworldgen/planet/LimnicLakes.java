@@ -353,28 +353,79 @@ public final class LimnicLakes {
     }
 
     // ---- The walk down the valley, and the hollows it finds ----
-    /** Walks the fall line from the saddle and floods every hollow it drops into, until the reach or the pool count
-     *  runs out. The walk resumes at the lip each flood escaped over, which is where the gas would go on. */
+    // Only the current valley is resident. Its span is bounded by REACH, one final
+    // escape stride and the two shoulders. No world-sized grid or cross-lake cache.
+    private static final class Site {
+        final long key;
+        final double ground;
+        double distance,off,water,ceiling;
+        int wet=-1,visit;
+        boolean taken;
+
+        Site(int x,int z,PlanetModel.Sample s) {
+            key=key(x,z);
+            boolean submerged=Double.isFinite(s.water())&&s.water()>s.height();
+            ground=submerged?Double.NaN:s.height();
+            water=submerged?s.water():Double.NaN;
+        }
+        boolean drains() {return ground<water+WATER_RISE;}
+    }
+
+    private static final class Band {
+        final int x0,z0,width,height;
+        final Site[] sites;
+        int visit;
+
+        Band(List<double[]> path,int reach) {
+            int left=Integer.MAX_VALUE,right=Integer.MIN_VALUE,top=Integer.MAX_VALUE,bottom=Integer.MIN_VALUE;
+            for(var p:path) {
+                int x=(int)Math.floor(p[0]),z=(int)Math.floor(p[1]);
+                left=Math.min(left,x);right=Math.max(right,x);
+                top=Math.min(top,z);bottom=Math.max(bottom,z);
+            }
+            x0=Math.floorDiv(left-reach,LATTICE);z0=Math.floorDiv(top-reach,LATTICE);
+            width=Math.floorDiv(right+reach,LATTICE)-x0+1;
+            height=Math.floorDiv(bottom+reach,LATTICE)-z0+1;
+            sites=new Site[width*height];
+        }
+
+        Site get(int x,int z) {
+            int i=x-x0,j=z-z0;
+            return i<0||j<0||i>=width||j>=height?null:sites[j*width+i];
+        }
+    }
+
+    @FunctionalInterface
+    interface Columns {PlanetModel.Sample get(int x,int z);}
+
+    /** Walks the fall line from the saddle and floods the hollows in its path. */
     private List<Pool> run(int lake,int lakeX,int lakeZ,double[] saddle,double strength) {
         var path=fallLine(lakeX,lakeZ,saddle);
+        return pools(lake,path,strength,model::column);
+    }
+
+    static List<Pool> pools(int lake,List<double[]> path,double strength,Columns columns) {
         if(path.size()<3) return List.of();
-        // 1. THE BAND. Every lattice column within reach of the fall line, with the ground read once. The band is
-        //    wider than the corridor by MIN_RADIUS, because the surface over a column is set by the ground a little
-        //    way round it and that ground has to have been read first.
-        var groundAt=new HashMap<Long,Double>();
-        var along=new HashMap<Long,double[]>();// cell -> {distance along the walk, distance off the line}
+        // Keep exactly the old ground map's Long keys and insertion order for the water-source
+        // traversal below. Equidistant wet cells can have different water levels. All repeated
+        // neighbourhood probes and overlapping strides use the local lattice directly.
         int reach=CORRIDOR+HOLLOW;
+        var band=new Band(path,reach);
+        var groundAt=new HashMap<Long,Site>();
         for(var at:path) {
             int px=(int)Math.floor(at[0]),pz=(int)Math.floor(at[1]);
             for(int dz=-reach;dz<=reach;dz+=LATTICE) for(int dx=-reach;dx<=reach;dx+=LATTICE) {
                 double off=Math.hypot(dx,dz);
                 if(off>reach) continue;
                 int x=Math.floorDiv(px+dx,LATTICE),z=Math.floorDiv(pz+dz,LATTICE);
-                long k=key(x,z);
-                var was=along.get(k);
-                if(was!=null&&was[1]<=off) continue;
-                along.put(k,new double[]{at[2],off});
-                if(was==null) groundAt.put(k,ground(x*LATTICE,z*LATTICE));
+                int index=(z-band.z0)*band.width+(x-band.x0);
+                var site=band.sites[index];
+                if(site==null) {
+                    site=new Site(x,z,columns.get(x*LATTICE,z*LATTICE));
+                    band.sites[index]=site;
+                    groundAt.put(site.key,site);
+                } else if(site.off<=off) continue;
+                site.distance=at[2];site.off=off;
             }
         }
         // 2. WHERE THE GAS CAN LIE AT ALL. Three fields of the country, multiplied, and every one of them is a reason
@@ -390,38 +441,21 @@ public final class LimnicLakes {
         //    out sideways, so nothing here ends at an arc drawn round the walk.
         //    Both of the first two were put here by a render after the numbers already looked right, which is the
         //    order this project's own standard says to expect.
-        var wet=new HashMap<Long,Integer>();
-        var waterY=new HashMap<Long,Double>();// the elevation of the water that the layer here would drain into
-        var front=new ArrayDeque<Long>();
-        for(var e:groundAt.entrySet()) if(Double.isNaN(e.getValue())) {
-            long k=e.getKey();
-            wet.put(k,0);waterY.put(k,waterline((int)(k>>32)*LATTICE,(int)k*LATTICE));front.add(k);
+        var front=new ArrayDeque<Site>();
+        for(var site:groundAt.values()) if(Double.isNaN(site.ground)) {
+            site.wet=0;front.add(site);
         }
         int steps=WATER_TAPER/LATTICE;
         while(!front.isEmpty()) {
-            long k=front.remove();int d=wet.get(k);
-            if(d>=steps) continue;
-            int cx=(int)(k>>32),cz=(int)k;
-            for(int[] dd:new int[][]{{1,0},{-1,0},{0,1},{0,-1}}) {
-                long n=key(cx+dd[0],cz+dd[1]);
-                if(!groundAt.containsKey(n)||wet.containsKey(n)) continue;
-                wet.put(n,d+1);waterY.put(n,waterY.get(k));front.add(n);
+            var site=front.remove();
+            if(site.wet>=steps) continue;
+            int cx=(int)(site.key>>32),cz=(int)site.key;
+            for(int[] dd:ORTHOGONAL) {
+                var n=band.get(cx+dd[0],cz+dd[1]);
+                if(n==null||n.wet>=0) continue;
+                n.wet=site.wet+1;n.water=site.water;front.add(n);
             }
         }
-        var ceiling=new HashMap<Long,Double>();// cell -> the most gas that may stand over the ground there
-        for(var e:along.entrySet()) {
-            long k=e.getKey();
-            double off=e.getValue()[1],distance=e.getValue()[0];
-            if(off>CORRIDOR) continue;
-            Double own=groundAt.get(k);
-            if(own==null||Double.isNaN(own)) continue;
-            int cx=(int)(k>>32),cz=(int)k;
-            if(drains(waterY,k,own)) continue;
-            double flat=Noise.smooth(Noise.clamp((SLOPE_MAX-slope(groundAt,cx,cz))/SLOPE_MAX,0,1));
-            double thick=thickness(distance,off,strength)*flat;
-            if(thick>=THICK_MIN) ceiling.put(k,thick);
-        }
-        if(ceiling.isEmpty()) return List.of();
         // 3. THE POOLS, and each one is LEVEL. A body of gas standing in a hollow has one elevation for its surface,
         //    exactly as a body of water does -- R269 says so in as many words -- so a pool is grown from the lowest
         //    ground in it, its surface set at that floor plus the thickness the supply can hold up there, and its
@@ -432,35 +466,37 @@ public final class LimnicLakes {
         //    Grown lowest-first (a priority flood), so when a pool reaches the cap it has taken the LOWEST cells and
         //    its boundary is still a contour rather than a circle drawn round a centre.
         var pools=new ArrayList<Pool>();
-        var taken=new java.util.HashSet<Long>();
-        // Only a LOCAL LOW may seed a pool, because the pool's surface is set from the ground the seed stands on: a
-        // seed halfway up a slope sets its level from ground the pool then floods far below, and the result was a
-        // flat slab of red nine metres deep over a whole bench instead of gas lying in a hollow.
-        var starts=new ArrayList<Long>();
-        for(long k:ceiling.keySet()) {
-            double own=groundAt.get(k);
-            int cx=(int)(k>>32),cz=(int)k;boolean low=true;
-            for(int[] d:new int[][]{{1,0},{-1,0},{0,1},{0,-1},{1,1},{-1,1},{1,-1},{-1,-1}}) {
-                Double n=groundAt.get(key(cx+d[0],cz+d[1]));
-                if(n!=null&&!Double.isNaN(n)&&n<own) {low=false;break;}
+        // Only a local low may seed a pool. This traversal has a total sort below.
+        var starts=new ArrayList<Site>();
+        for(var site:band.sites) {
+            if(site==null||site.off>CORRIDOR||Double.isNaN(site.ground)||site.drains()) continue;
+            int cx=(int)(site.key>>32),cz=(int)site.key;
+            double flat=Noise.smooth(Noise.clamp((SLOPE_MAX-slope(band,cx,cz))/SLOPE_MAX,0,1));
+            site.ceiling=thickness(site.distance,site.off,strength)*flat;
+            if(!(site.ceiling>=THICK_MIN)) continue;
+            boolean low=true;
+            for(int[] d:NEIGHBOURS) {
+                var n=band.get(cx+d[0],cz+d[1]);
+                if(n!=null&&n.ground<site.ground) {low=false;break;}
             }
-            if(low) starts.add(k);
+            if(low) starts.add(site);
         }
         // Seeded where the most gas can stand, not at the lowest ground: the lowest ground in a valley is the bank of
         // its own river, where the water clause above has already thinned the layer to nothing. The deepest part of a
         // pool is then found by the flood rather than chosen, which is what makes it the ground's answer and not this
         // class's.
         starts.sort((a,b)->{
-            int c=Double.compare(ceiling.get(b),ceiling.get(a));
+            int c=Double.compare(b.ceiling,a.ceiling);
             if(c!=0) return c;
-            c=Double.compare(groundAt.get(a),groundAt.get(b));
-            return c!=0?c:Long.compare(a,b);
+            c=Double.compare(a.ground,b.ground);
+            return c!=0?c:Long.compare(a.key,b.key);
         });
-        for(long seed:starts) {
+        var queue=new PriorityQueue<Site>(Comparator.comparingDouble(site->site.ground));
+        var body=new ArrayList<Site>();
+        for(var seed:starts) {
             if(pools.size()>=POOLS_MAX) break;
-            if(taken.contains(seed)) continue;
-            double floor=groundAt.get(seed),level=0;
-            var body=new ArrayList<Long>();
+            if(seed.taken) continue;
+            double floor=seed.ground,level=0;
             // THE LEVEL IS LOWERED UNTIL THE GROUND CLOSES ROUND IT. A body of gas is only a body if the country
             // holds it: the deepest level the supply could hold up is tried first and then a metre less, and the
             // first one whose flood shuts inside the cap is the pool. A flood that runs to the cap has not found a
@@ -468,71 +504,56 @@ public final class LimnicLakes {
             // ten thousand columns of flat orange over a smooth coastal slope, its edge the truncation and not the
             // country. So an open slope now holds nothing, and every pool that is kept ends where the ground rises,
             // which is a contour of the real surface on every side.
-            for(double thick=ceiling.get(seed);thick>=THICK_MIN;thick-=1) {
+            boolean closed=false;
+            for(double thick=seed.ceiling;thick>=THICK_MIN;thick-=1) {
                 level=floor+thick;
-                body=flood(groundAt,waterY,taken,seed,floor,level);
-                if(body!=null) break;
+                if(flood(band,seed,level,queue,body)) {closed=true;break;}
             }
-            if(body==null||body.size()<POOL_MIN_CELLS) {taken.add(seed);continue;}
-            taken.addAll(body);
+            if(!closed||body.size()<POOL_MIN_CELLS) {seed.taken=true;continue;}
+            for(var site:body) site.taken=true;
             // THE MARGIN, and it is what makes the outline the ground's and not the lattice's. The flood works on a
             // two-block lattice, so its own boundary is a two-block staircase; the cells just outside it are carried
             // too, at the same level, and whether a column in them has gas is then decided by ITS OWN ground against
             // that level. So the edge of a pool is the real contour of the real surface, block by block, and the
             // shallow margin -- the ankle-deep skirt a player crosses before the layer is over their eyes -- exists
             // at all. Without it every column in the gas was over eye height, because the staircase cut the skirt off.
-            var margin=new java.util.HashSet<Long>();
-            for(long k:body) {
+            int interior=body.size();
+            for(int i=0;i<interior;i++) {
+                long k=body.get(i).key;
                 int cx=(int)(k>>32),cz=(int)k;
                 for(int dz=-MARGIN;dz<=MARGIN;dz++) for(int dx=-MARGIN;dx<=MARGIN;dx++) {
-                    long n=key(cx+dx,cz+dz);
-                    Double g=groundAt.get(n);
-                    if(g==null||Double.isNaN(g)||taken.contains(n)) continue;
-                    margin.add(n);
+                    var n=band.get(cx+dx,cz+dz);
+                    if(n==null||Double.isNaN(n.ground)||n.taken) continue;
+                    n.taken=true;body.add(n);
                 }
             }
-            body.addAll(margin);taken.addAll(margin);
-            body.sort(null);
-            long[] cells=body.stream().mapToLong(Long::longValue).distinct().toArray();
+            body.sort(Comparator.comparingLong(site->site.key));
+            long[] cells=new long[body.size()];
             float[] tops=new float[cells.length];
             Arrays.fill(tops,(float)level);
             int minX=Integer.MAX_VALUE,maxX=Integer.MIN_VALUE,minZ=Integer.MAX_VALUE,maxZ=Integer.MIN_VALUE;
             double distance=Double.POSITIVE_INFINITY;
-            for(long k:cells) {
+            for(int i=0;i<cells.length;i++) {
+                var site=body.get(i);long k=cells[i]=site.key;
                 int bx=(int)(k>>32)*LATTICE,bz=(int)k*LATTICE;
                 minX=Math.min(minX,bx);maxX=Math.max(maxX,bx);minZ=Math.min(minZ,bz);maxZ=Math.max(maxZ,bz);
-                distance=Math.min(distance,along.get(k)[0]);
+                distance=Math.min(distance,site.distance);
             }
-            pools.add(new Pool(pools.size(),lake,(int)(seed>>32)*LATTICE,(int)seed*LATTICE,floor,level,distance,cells,tops,
+            pools.add(new Pool(pools.size(),lake,(int)(seed.key>>32)*LATTICE,(int)seed.key*LATTICE,floor,level,distance,cells,tops,
                     minX-LATTICE,maxX+LATTICE,minZ-LATTICE,maxZ+LATTICE));
         }
         return pools;
     }
 
-    /** Whether the gas at a cell would simply run into the water beside it. Carbon dioxide is very soluble, so a
-     *  lake, a pond or a river is a DRAIN: within {@link #WATER_RISE} metres of a water surface the layer is taken
-     *  into it and there is no gas at all. Read as a height above the water and not as a distance from it, so the
-     *  band it clears is a contour of the real ground -- narrow where the bank is steep, wide where the floodplain
-     *  is flat -- rather than an outline traced round a shoreline, which is what the first two attempts at this drew
-     *  and what R168 refuses. */
-    private static boolean drains(java.util.Map<Long,Double> waterY,long cell,double ground) {
-        Double water=waterY.get(cell);
-        return water!=null&&!Double.isNaN(water)&&ground<water+WATER_RISE;
-    }
-
-    /** The elevation of the water in a wet column: its surface where water stands, its bed where a channel runs dry. */
-    private double waterline(int x,int z) {
-        var s=model.column(x,z);
-        return Double.isFinite(s.water())&&s.water()>s.height()?s.water():s.height();
-    }
+    private static final int[][] ORTHOGONAL={{1,0},{-1,0},{0,1},{0,-1}};
+    private static final int[][] NEIGHBOURS={{1,0},{-1,0},{0,1},{0,-1},{1,1},{-1,1},{1,-1},{-1,-1}};
 
     /** The ground's own gradient at a lattice cell, rise over run, read six blocks each way off the band's grid. */
-    private static double slope(java.util.Map<Long,Double> groundAt,int cx,int cz) {
+    private static double slope(Band groundAt,int cx,int cz) {
         int arm=3;
         double east=reach(groundAt,cx+arm,cz),west=reach(groundAt,cx-arm,cz);
         double south=reach(groundAt,cx,cz+arm),north=reach(groundAt,cx,cz-arm);
-        Double own=groundAt.get(key(cx,cz));
-        double h=own==null||Double.isNaN(own)?0:own;
+        double h=groundAt.get(cx,cz).ground;
         if(Double.isNaN(east)) east=h;
         if(Double.isNaN(west)) west=h;
         if(Double.isNaN(south)) south=h;
@@ -540,42 +561,33 @@ public final class LimnicLakes {
         double run=2.0*arm*LATTICE;
         return Math.hypot((east-west)/run,(south-north)/run);
     }
-    private static double reach(java.util.Map<Long,Double> groundAt,int cx,int cz) {
-        Double g=groundAt.get(key(cx,cz));
-        return g==null?Double.NaN:g;
+    private static double reach(Band band,int cx,int cz) {
+        var site=band.get(cx,cz);
+        return site==null?Double.NaN:site.ground;
     }
 
-    /** One flood at one level, lowest cell first, or null when it ran to {@link #POOL_CAP} without the ground closing
-     *  round it -- which means this level is too high for the country here and the caller should try a lower one. */
-    private static ArrayList<Long> flood(java.util.Map<Long,Double> groundAt,java.util.Map<Long,Double> waterY,
-                                         java.util.Set<Long> taken,long seed,double floor,double level) {
-        record Cell(long k,double y) {}
-        var queue=new PriorityQueue<Cell>(Comparator.comparingDouble(Cell::y));
-        var pushed=new java.util.HashSet<Long>();
-        var body=new ArrayList<Long>();
-        queue.add(new Cell(seed,floor));pushed.add(seed);
+    /** Same lowest-first flood at each trial level. A visit number replaces the per-trial
+     *  set of pushed keys. A failed flood never claims any cells. */
+    private static boolean flood(Band band,Site seed,double level,PriorityQueue<Site> queue,ArrayList<Site> body) {
+        int visit=++band.visit;
+        queue.clear();body.clear();
+        queue.add(seed);seed.visit=visit;
         while(!queue.isEmpty()) {
-            if(body.size()>=POOL_CAP) return null;
-            var cell=queue.poll();
-            if(cell.y()+1>=level) return body;// the contour has closed: everything left is out of the gas
-            body.add(cell.k());
-            int cx=(int)(cell.k()>>32),cz=(int)cell.k();
-            for(int[] d:new int[][]{{1,0},{-1,0},{0,1},{0,-1}}) {
-                long n=key(cx+d[0],cz+d[1]);
-                if(!pushed.add(n)||taken.contains(n)) continue;
-                Double g=groundAt.get(n);
-                // ONLY the ground decides how far a pool reaches. The three fields above chose where it starts and
-                // how deep it stands; letting them bound its EDGE as well drew the pool as the outline of their own
-                // tapers -- a smooth polygon with straight sides that ignored the contours running under it.
-                // And never DOWNWARD out of the hollow: ground under the floor belongs to a deeper hollow with a
-                // surface of its own, which seeds its own pool. Without that a flood that found a way over the lip of
-                // a bench ran on down into the gorge below and reported a body of gas a hundred and forty metres deep.
-                if(g==null||Double.isNaN(g)||g<floor||drains(waterY,n,g)) continue;
-                queue.add(new Cell(n,g));
+            if(body.size()>=POOL_CAP) return false;
+            var site=queue.poll();
+            if(site.ground+1>=level) return true;
+            body.add(site);
+            int cx=(int)(site.key>>32),cz=(int)site.key;
+            for(int[] d:ORTHOGONAL) {
+                var n=band.get(cx+d[0],cz+d[1]);
+                if(n==null||n.visit==visit||n.taken) continue;
+                n.visit=visit;
+                // Ground below this floor belongs to another hollow. Water is a drain.
+                if(Double.isNaN(n.ground)||n.ground<seed.ground||n.drains()) continue;
+                queue.add(n);
             }
         }
-        // The flood ran out of country: the band's own edge, which is not a lip the gas is held by.
-        return null;
+        return false;
     }
 
     /** How thick the layer stands over the lowest ground near a column: the supply, thinned by how far the gas has
@@ -585,7 +597,7 @@ public final class LimnicLakes {
      *  fall line, and an arc printed in the ground is the machine-made outline R168 forbids; tapered, the layer's
      *  edge is wherever the thinning surface meets the rising ground, which is a contour of the real country and
      *  different in every direction. */
-    private double thickness(double distance,double off,double strength) {
+    private static double thickness(double distance,double off,double strength) {
         double run=Noise.clamp(1-distance/REACH,0,1);
         double side=Noise.smooth(Noise.clamp((CORRIDOR-off)/(CORRIDOR*.45),0,1));
         return (THICK_FAR+(THICK_NEAR-THICK_FAR)*run)*strength*side;

@@ -569,7 +569,6 @@ public final class IceShelves {
             frontCost=Math.max(last,1);area=accepted*(double)(step*step);
             // ---- the hinge: distance out from the land over the shelf, and the land's heading ----
             float[] out=new float[n];Arrays.fill(out,Float.POSITIVE_INFINITY);
-            var near=new PriorityQueue<double[]>(Comparator.comparingDouble(a->a[0]));
             for(int at=0;at<n;at++) {
                 if(!done[at]) continue;
                 int i=at%w,j=at/w;
@@ -577,10 +576,10 @@ public final class IceShelves {
                     int ni=i+dx,nj=j+dz;
                     if(ni<0||nj<0||ni>=w||nj>=h) continue;
                     int to=nj*w+ni;
-                    if(kind[to]==1&&out[to]>0) {out[to]=0;near.add(new double[]{0,to});}
+                    if(kind[to]==1) out[to]=0;
                 }
             }
-            chamfer(near,out,at->done[at]);
+            chamfer(w,h,step,out,done,true);
             // ---- the apron: inland from the shelf's own coast, as far as grounded ice reaches ----
             float[] in=new float[n];Arrays.fill(in,Float.POSITIVE_INFINITY);
             float[] base=new float[n];Arrays.fill(base,Float.POSITIVE_INFINITY);
@@ -643,9 +642,8 @@ public final class IceShelves {
             // Off the shelf the field is the distance OUT from it, negative, everywhere in the raster: left undefined, a read
             // leaned on the one defined node beside it and the front's noise stood single columns of ice up in the sea.
             float[] away=new float[n];Arrays.fill(away,Float.POSITIVE_INFINITY);
-            var outward=new PriorityQueue<double[]>(Comparator.comparingDouble(a->a[0]));
-            for(int at=0;at<n;at++) if(done[at]) {away[at]=0;outward.add(new double[]{0,at});}
-            chamfer(outward,away,at->!done[at]);
+            for(int at=0;at<n;at++) if(done[at]) away[at]=0;
+            chamfer(w,h,step,away,done,false);
             // A land node touching the shelf counts as a little inside it, so the sea column between the coast and the
             // plain is shelf; one further along a beach does not, or every beach past the front grew a strip of shelf.
             // (Carried further along the land, the value reached lagoons and river mouths a hundred blocks up the coast
@@ -769,22 +767,70 @@ public final class IceShelves {
             if(fa&&Float.isFinite(c)) return c-a;
             return 0;
         }
-        /** Chamfer distance over the nodes {@code over} admits, from the queued seeds. */
-        private void chamfer(PriorityQueue<double[]> queue,float[] d,java.util.function.IntPredicate over) {
-            while(!queue.isEmpty()) {
-                double[] top=queue.poll();int at=(int)top[1];
-                if(top[0]>d[at]) continue;
+        /** Chamfer distances from the zero seeds. Each relaxed edge adds one of just two
+         *  constants to a nondecreasing sequence of settled distances. Rounding to float is
+         *  monotone, so each kind of edge produces a sorted FIFO. Merge their heads for the
+         *  same minimum-first walk. Only distances survive, so equal keys need no parent tie.
+         *  The separate growth and inland passes have different costs and keep their heaps. */
+        static void chamfer(int w,int h,int step,float[] d,boolean[] shelf,boolean intoShelf) {
+            var straight=new Frontier();
+            var diagonal=new Frontier();
+            double across=step*Math.hypot(1,1);
+            int seed=0;
+            while(true) {
+                int at;
+                if(seed<d.length) {
+                    // Settle the zero-distance sources without enqueuing the whole shelf.
+                    at=seed++;
+                    if(d[at]!=0) continue;
+                } else {
+                    if(straight.empty()&&diagonal.empty()) return;
+                    long item=diagonal.empty()||(!straight.empty()&&straight.head()<=diagonal.head())
+                            ?straight.remove():diagonal.remove();
+                    at=(int)item;
+                    if(Float.intBitsToFloat((int)(item>>>32))>d[at]) continue;
+                }
                 int i=at%w,j=at/w;
+                double distance=d[at];
                 for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++) {
                     if(dx==0&&dz==0) continue;
                     int ni=i+dx,nj=j+dz;
                     if(ni<0||nj<0||ni>=w||nj>=h) continue;
                     int to=nj*w+ni;
-                    if(!over.test(to)) continue;
-                    double next=top[0]+step*Math.hypot(dx,dz);
-                    float nf=(float)next;
-                    if(nf<d[to]) {d[to]=nf;queue.add(new double[]{nf,to});}
+                    if(shelf[to]!=intoShelf||d[to]<=distance) continue;
+                    boolean axis=dx==0||dz==0;
+                    float nf=(float)(distance+(axis?step:across));
+                    if(nf<d[to]) {
+                        d[to]=nf;
+                        (axis?straight:diagonal).add(nf,to);
+                    }
                 }
+            }
+        }
+
+        /** Local to one distance field. Nonnegative finite floats sort by their raw bits.
+         *  Keep the original queued cost as a node can improve before it is popped. */
+        private static final class Frontier {
+            private long[] items=new long[128];
+            private int first,size;
+
+            boolean empty() {return size==0;}
+            long head() {return items[first];}
+            long remove() {
+                long item=items[first];
+                first=(first+1)&(items.length-1);
+                size--;
+                return item;
+            }
+            void add(float distance,int at) {
+                if(size==items.length) {
+                    long[] grown=new long[2*size];
+                    System.arraycopy(items,first,grown,0,size-first);
+                    System.arraycopy(items,0,grown,size-first,first);
+                    items=grown;first=0;
+                }
+                items[(first+size)&(items.length-1)]=((long)Float.floatToRawIntBits(distance)<<32)|at;
+                size++;
             }
         }
         /** A node's kind, sampling the model on first asking. */
