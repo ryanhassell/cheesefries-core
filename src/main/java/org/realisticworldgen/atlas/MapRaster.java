@@ -345,7 +345,18 @@ public final class MapRaster {
         double x0=p.x,z0=p.z,x1=p.x+p.width,z1=p.z+p.width;
         Vertex a=world(x0,z0,h00),b=world(x1,z0,h10),c=world(x1,z1,h11),d=world(x0,z1,h01);
         if(camera.regional) regionalCell(a,b,c,d,color,s00,s10,s11,s01);
-        else {shadedTriangle(a,b,c,color,s00,s10,s11);shadedTriangle(a,c,d,color,s00,s11,s01);}
+        else {
+            // On a globe the shared corners can be far below either cell's peak.
+            // Ink the visible triangles themselves, with the same depth as their terrain.
+            boolean shore=p.full&&style.coastlines()&&!planet(s)&&camera.layer!=Layer.CURRENTS;
+            boolean east=shore&&coast(s,full(p.gx+1,p.gz));
+            boolean south=shore&&coast(s,full(p.gx,p.gz+1));
+            boolean west=shore&&coast(s,full(p.gx-1,p.gz));
+            boolean north=shore&&coast(s,full(p.gx,p.gz-1));
+            double radius=shore&&thick(p.width)?1:.5;
+            shadedTriangle(a,b,c,color,s00,s10,s11,north,east,false,radius);
+            shadedTriangle(a,c,d,color,s00,s11,s01,false,south,west,radius);
+        }
         if(Math.abs(a.x-c.x)<1.5&&Math.abs(a.y-c.y)<1.5) dot(world(x0+p.width/2,z0+p.width/2,h),color,camera.regional?0:1);
         if(!camera.regional&&p.full&&style.relief()>0) {
             int wall=shade(color,.5);
@@ -354,6 +365,9 @@ public final class MapRaster {
             if(full(p.gx,p.gz+1)==null) wall(c,d,x1,z1,x0,z1,wall);
             if(full(p.gx-1,p.gz)==null) wall(d,a,x0,z1,x0,z0,wall);
         }
+    }
+    private static boolean coast(AtlasSample sample,Placed other) {
+        return other!=null&&!planet(other.sample)&&sample.has(AtlasSample.WATER)!=other.sample.has(AtlasSample.WATER);
     }
     /** A wall from a raised edge down to sea-level radius where known ground ends. */
     private void wall(Vertex topA,Vertex topB,double xa,double za,double xb,double zb,int color) {
@@ -384,7 +398,7 @@ public final class MapRaster {
                 boolean vertical=other==east;
                 double ex=vertical?p.x+p.width:p.x,ez=vertical?p.z:p.z+p.width,fx=p.x+p.width,fz=p.z+p.width;
                 var o=other.sample;
-                if(style.coastlines()&&!planet(s)&&s.has(AtlasSample.WATER)!=o.has(AtlasSample.WATER)&&camera.layer!=Layer.CURRENTS)
+                if(camera.regional&&style.coastlines()&&!planet(s)&&s.has(AtlasSample.WATER)!=o.has(AtlasSample.WATER)&&camera.layer!=Layer.CURRENTS)
                     edge(ex,ez,fx,fz,Math.max(reliefHeight(s),reliefHeight(o)),style.coast());
                 if(camera.layer==Layer.PLATES&&s.plate()!=o.plate()) edge(ex,ez,fx,fz,Math.max(reliefHeight(s),reliefHeight(o)),0xfff4f4f4);
                 // Divides separate land catchments. Open sea carries a basin id per sampled column, and drawing those drew a grid over the ocean.
@@ -426,12 +440,38 @@ public final class MapRaster {
         boolean thick=thick(Math.hypot(x1-x0,z1-z0));
         Vertex a=world(x0,z0,h),b=world(x1,z1,h);
         if(camera.regional) {
+            if(thick) {regionalEdge(a,b,color);return;}
             // A shared edge's pixels fall in one of the two cells it separates, both explored by construction.
             double length=Math.hypot(b.x-a.x,b.y-a.y);if(length<1.5) return;
             double dx=(b.x-a.x)*.75/length,dy=(b.y-a.y)*.75/length;
             a=new Vertex(a.x+dx,a.y+dy,a.z);b=new Vertex(b.x-dx,b.y-dy,b.z);
         }
         line(a,b,color,bias(),thick);
+    }
+    // Regional shared edges run east or south between two fully explored cells at least
+    // three texels wide. Cover [axis-1,axis+1] continuously so committing a new raster
+    // cannot snap a two-texel boundary by a whole texel. Visit each texel only once.
+    private void regionalEdge(Vertex a,Vertex b,int color) {
+        lines++;
+        boolean vertical=a.x==b.x;
+        double axis=vertical?a.x:a.y;
+        int center=(int)Math.floor(axis);
+        double fraction=axis-center;
+        int first=Math.max(0,(int)Math.floor((vertical?a.y:a.x)+.75));
+        int last=Math.min(size-1,(int)Math.floor((vertical?b.y:b.x)-.75));
+        if(first>last) return;
+        double z=a.z+bias();
+        for(int offset=-1;offset<=1;offset++) {
+            int at=center+offset;
+            double weight=offset<0?1-fraction:offset>0?fraction:1;
+            if(at<0||at>=size||weight==0) continue;
+            int index=vertical?first*size+at:at*size+first;
+            int step=vertical?size:1;
+            for(int p=first;p<=last;p++,index+=step) if(z>=depth[index]) {
+                pixels[index]=weight==1?color:mix(pixels[index],color,weight);
+                depth[index]=z;
+            }
+        }
     }
     private static int faceIndex(double x,double y,double z) {
         double ax=Math.abs(x),ay=Math.abs(y),az=Math.abs(z);
@@ -450,10 +490,17 @@ public final class MapRaster {
             Vec3 n=MapProjection.faceNormal(f);
             faces[faceIndex(n.x(),n.y(),n.z())]=shade(style.unexplored(),cubeFaceLight(n,camera));
         }
-        for(int y=0;y<size;y++) {
+        // Project the unit cube onto the two screen axes. The extrema of each
+        // row of the rotation matrix over [-1,1]^3 are its absolute row sum.
+        // Leave a guard pixel. Raised terrain and markers still use the full canvas.
+        double halfWidth=Math.abs(cs)+Math.abs(sn);
+        double halfHeight=Math.abs(cp)+Math.abs(sp)*halfWidth;
+        int left=Math.max(0,(int)(size*.5-scale*halfWidth)-1);
+        int top=Math.max(0,(int)(size*.5-scale*halfHeight)-1);
+        for(int y=top;y<size-top;y++) {
             double screenY=-(y+.5-size*.5)/scale;
             double oy=screenY*cp+4*sp,z=-screenY*sp+4*cp;
-            for(int x=0;x<size;x++) {
+            for(int x=left;x<size-left;x++) {
                 double screenX=(x+.5-size*.5)/scale;
                 double ox=screenX*cs-z*sn,oz=screenX*sn+z*cs;
                 double t=cubeHitDistance(ox,oy,oz,ray.x(),ray.y(),ray.z());
@@ -666,22 +713,43 @@ public final class MapRaster {
             if(w0>=0&&w1>=0&&w2>=0) pixel(x,y,a.z*w0+b.z*w1+c.z*w2,color);
         }
     }
-    private void shadedTriangle(Vertex a,Vertex b,Vertex c,int color,double sa,double sb,double sc) {
-        if(sa==1&&sb==1&&sc==1) {triangle(a,b,c,color);return;}
+    // A barycentric weight is proportional to distance from the opposite edge.
+    // Only test the finite segment inside the one-texel band around its line.
+    private static double band(Vertex a,Vertex b,double radius,double area) {
+        return radius*Math.hypot(b.x-a.x,b.y-a.y)/Math.abs(area);
+    }
+    private static boolean nearEdge(Vertex a,Vertex b,double x,double y,double radius) {
+        double dx=b.x-a.x,dy=b.y-a.y;
+        double t=Math.clamp(((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy),0,1);
+        double u=x-a.x-t*dx,v=y-a.y-t*dy;
+        return u*u+v*v<=radius*radius;
+    }
+    private void shadedTriangle(Vertex a,Vertex b,Vertex c,int color,double sa,double sb,double sc,
+                                boolean coastAB,boolean coastBC,boolean coastCA,double radius) {
+        boolean flat=sa==1&&sb==1&&sc==1;
+        if(flat&&!coastAB&&!coastBC&&!coastCA) {triangle(a,b,c,color);return;}
         double area=edge(a,b,c.x,c.y);if(Math.abs(area)<.00001) return;
+        double ab=coastAB?band(a,b,radius,area):-1;
+        double bc=coastBC?band(b,c,radius,area):-1;
+        double ca=coastCA?band(c,a,radius,area):-1;
         triangles++;
         int x0=Math.clamp((int)Math.floor(Math.min(a.x,Math.min(b.x,c.x))),0,size-1),x1=Math.clamp((int)Math.ceil(Math.max(a.x,Math.max(b.x,c.x))),0,size-1);
         int y0=Math.clamp((int)Math.floor(Math.min(a.y,Math.min(b.y,c.y))),0,size-1),y1=Math.clamp((int)Math.ceil(Math.max(a.y,Math.max(b.y,c.y))),0,size-1);
         for(int y=y0;y<=y1;y++) for(int x=x0;x<=x1;x++) {
             double w0=edge(b,c,x+.5,y+.5)/area,w1=edge(c,a,x+.5,y+.5)/area,w2=1-w0-w1;
-            if(w0>=0&&w1>=0&&w2>=0) pixel(x,y,a.z*w0+b.z*w1+c.z*w2,shade(color,sa*w0+sb*w1+sc*w2));
+            if(w0>=0&&w1>=0&&w2>=0) {
+                boolean shore=w2<=ab&&nearEdge(a,b,x+.5,y+.5,radius)
+                        ||w0<=bc&&nearEdge(b,c,x+.5,y+.5,radius)
+                        ||w1<=ca&&nearEdge(c,a,x+.5,y+.5,radius);
+                pixel(x,y,a.z*w0+b.z*w1+c.z*w2,shore?style.coast():flat?color:shade(color,sa*w0+sb*w1+sc*w2));
+            }
         }
     }
     private static double edge(Vertex a,Vertex b,double x,double y) {return (x-a.x)*(b.y-a.y)-(y-a.y)*(b.x-a.x);}
     private void line(Vertex a,Vertex b,int color,double bias) {line(a,b,color,bias,false);}
     /** Overlay lines are two texels wide on a high-resolution texture, which is drawn at fewer screen pixels than texels and would
-     *  otherwise drop one-texel lines. The second texel is west or north of the first: for a shared cell edge that is
-     *  inside the west or north cell, and for a line through cell centres it stays inside the same cells. */
+     *  otherwise drop one-texel lines. Regional shared edges get fractional coverage in regionalEdge. Other lines
+     *  add a texel west or north of the first, inside the same explored cells. */
     private boolean thick(double cellBlocks) {return size>=384&&pixelsAcross(cellBlocks)>=3;}
     private void line(Vertex a,Vertex b,int color,double bias,boolean thick) {
         lines++;boolean steep=Math.abs(b.y-a.y)>Math.abs(b.x-a.x);

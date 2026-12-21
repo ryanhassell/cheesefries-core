@@ -1321,13 +1321,15 @@ public final class FineErosion {
     }
     /** A reach's chain of sample points as segments, for the distance from a cell to it and the parameter along the reach of
      *  the nearest point: exactly what a walk of every segment in order gives (the first strictly nearest wins), with the
-     *  per-segment arithmetic done once rather than per cell and two shortcuts that cannot change an answer. A cell whose
+     *  per-segment arithmetic done once rather than per cell and shortcuts that cannot change an answer. A cell whose
      *  distance to the chain's bounding box is more than a metre past the caller's cut-off is refused without projecting
      *  (the chain is never nearer than its box, so the caller would have refused it); and a segment whose own box already
      *  lies further than the best distance found so far is skipped, with a margin far past the rounding either distance
      *  carries, since a segment no nearer than the best cannot replace it. */
     static final class Chain {
         final int n;final double[] ax,az,vx,vz,vv,minX,maxX,minZ,maxZ;
+        private static final int GROUP=8;
+        private final double[] bounds;
         final double boxMinX,boxMaxX,boxMinZ,boxMaxZ;
         final double[] parameter,px,pz;
         Chain(double[] px,double[] pz) {this(px,pz,null);}
@@ -1341,6 +1343,17 @@ public final class FineErosion {
                 minX[s]=Math.min(px[s],px[s+1]);maxX[s]=Math.max(px[s],px[s+1]);minZ[s]=Math.min(pz[s],pz[s+1]);maxZ[s]=Math.max(pz[s],pz[s+1]);
             }
             for(int s=0;s<=n;s++) {bx0=Math.min(bx0,px[s]);bx1=Math.max(bx1,px[s]);bz0=Math.min(bz0,pz[s]);bz1=Math.max(bz1,pz[s]);}
+            // The first group always runs. Store only the later groups, in station order.
+            bounds=n<=GROUP?null:new double[4*((n-1)/GROUP)];
+            for(int start=GROUP,b=0;start<n;start+=GROUP,b+=4) {
+                double x0=px[start],x1=x0,z0=pz[start],z1=z0;
+                int end=Math.min(n,start+GROUP);
+                for(int i=start+1;i<=end;i++) {
+                    x0=Math.min(x0,px[i]);x1=Math.max(x1,px[i]);
+                    z0=Math.min(z0,pz[i]);z1=Math.max(z1,pz[i]);
+                }
+                bounds[b]=x0;bounds[b+1]=x1;bounds[b+2]=z0;bounds[b+3]=z1;
+            }
             boxMinX=bx0;boxMaxX=bx1;boxMinZ=bz0;boxMaxZ=bz1;
         }
         /** The radius at the geometric nearest foot that gives membership in the union of all
@@ -1363,14 +1376,34 @@ public final class FineErosion {
         boolean project(double x,double z,double cutoff,double[] out) {
             double far=cutoff+1;
             if(box(x,z,boxMinX,boxMaxX,boxMinZ,boxMaxZ)>far*far) return false;
-            double best=Double.POSITIVE_INFINITY,at=0;
-            for(int s=0;s<n;s++) {
-                if(box(x,z,minX[s],maxX[s],minZ[s],maxZ[s])>best+1e-6*(1+best)) continue;
-                double ax=this.ax[s],az=this.az[s],vx=this.vx[s],vz=this.vz[s],vv=this.vv[s];
-                double t=vv>0?Noise.clamp(((x-ax)*vx+(z-az)*vz)/vv,0,1):0;
-                double dx=x-ax-vx*t,dz=z-az-vz*t,d=dx*dx+dz*dz;
-                if(d<best) {best=d;at=parameter==null?(s+t)/n:Noise.lerp(parameter[s],parameter[s+1],t);}
+            double best=Double.POSITIVE_INFINITY,limit=best,fraction=0;
+            int nearest=-1;
+            for(int start=0;start<n;start+=GROUP) {
+                // Every segment box in this group is inside this box. A NaN refuses nothing.
+                if(start>0) {
+                    int b=4*(start/GROUP-1);
+                    if(box(x,z,bounds[b],bounds[b+1],bounds[b+2],bounds[b+3])>limit) continue;
+                }
+                int end=Math.min(n,start+GROUP);
+                for(int s=start;s<end;s++) {
+                    if(box(x,z,minX[s],maxX[s],minZ[s],maxZ[s])>limit) continue;
+                    double ax=this.ax[s],az=this.az[s],vx=this.vx[s],vz=this.vz[s],vv=this.vv[s];
+                    double t=0;
+                    if(vv>0) {
+                        double dot=(x-ax)*vx+(z-az)*vz;
+                        // For a finite positive divisor the endpoints are known before division.
+                        t=vv==Double.POSITIVE_INFINITY?Noise.clamp(dot/vv,0,1):dot<=0?0:dot>=vv?1:dot/vv;
+                    }
+                    double dx=x-ax-vx*t,dz=z-az-vz*t,d=dx*dx+dz*dz;
+                    if(d<best) {
+                        best=d;limit=best+1e-6*(1+best);
+                        nearest=s;fraction=t;
+                    }
+                }
             }
+            // Only the first strictly closest segment contributes a station.
+            double at=nearest<0?0:parameter==null?(nearest+fraction)/n
+                    :Noise.lerp(parameter[nearest],parameter[nearest+1],fraction);
             out[0]=Math.sqrt(best);out[1]=at;
             return true;
         }
