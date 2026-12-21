@@ -117,7 +117,7 @@ class GlobeReliefTests {
                     // Looking straight down -Z, the front slab is at Z=1. Run the
                     // complete pre-shortcut mesh query even for a hidden anchor.
                     boolean inside=Math.abs(point.x())<=1&&Math.abs(point.y())<=1;
-                    double t=terrain.hit(origin,ray,inside?origin.z()-1:Double.POSITIVE_INFINITY);
+                    double t=terrain.hit(origin,ray,inside?origin.z()-1:Double.POSITIVE_INFINITY,false);
                     boolean visible=t>=4-1e-8;
                     if(!inside&&visible)beyond++;
                     assertArrayEquals(new double[]{SIZE*.5+point.x()*scale,SIZE*.5-point.y()*scale,
@@ -125,6 +125,40 @@ class GlobeReliefTests {
                 }
         }
         assertTrue(beyond>0);
+    }
+
+    @Test void groupedHitsMatchTheTileScanAcrossTerracesGapsAndPartialRows() {
+        int n=96;
+        byte[] land=new byte[n*n];
+        short[] h=new short[n*n];
+        for(int z=0;z<n;z++) for(int x=0;x<n;x++) {
+            int i=z*n+x;
+            land[i]=(byte)((x/8+z/12)%5==0?0:6);
+            h[i]=(short)(SEA+95+36*((x/7+z/9)%6));
+        }
+        var chart=new GlobeChart(SIDE,SEA,true,n,land,h,List.of());
+        int hits=0,misses=0;
+        for(double amount:new double[]{1,2}) {
+            var mesh=GlobeRelief.of(chart,amount);
+            for(double yaw:new double[]{0,.66,Math.PI/4,Math.PI-1e-8}) {
+                double pitch=yaw==0?0:yaw>.9?1.54:-.33;
+                Vec3 ray=MapCamera.unrotate(new Vec3(0,0,-1),yaw,pitch);
+                for(double x:new double[]{-1.17,-1,-.999999999,-.5,0,.5,1,1.09,1.17})
+                    for(int y=-10;y<=10;y+=2) {
+                        Vec3 origin=MapCamera.unrotate(new Vec3(x,y*.125,4),yaw,pitch);
+                        double full=mesh.hit(origin,ray,Double.POSITIVE_INFINITY,false);
+                        if(Double.isFinite(full)) hits++; else misses++;
+                        assertEquals(Double.doubleToRawLongBits(full),
+                                     Double.doubleToRawLongBits(mesh.hit(origin,ray,Double.POSITIVE_INFINITY)));
+                        for(double limit:new double[]{3,Math.nextUp(full)}) {
+                            double expected=mesh.hit(origin,ray,limit,false);
+                            assertEquals(Double.doubleToRawLongBits(expected),
+                                         Double.doubleToRawLongBits(mesh.hit(origin,ray,limit)));
+                        }
+                    }
+            }
+        }
+        assertTrue(hits>0&&misses>0);
     }
 
     @Test void turningAcrossARidgeDoesNotOpenHolesInTheCube() {

@@ -29,6 +29,9 @@ final class GlobeRelief {
     private final Vec3[] points;
     private final byte[] tones,levels;
     private final Tile[] tiles;
+    // Only the first tile in a run has a bound. Drawing keeps the original tile array.
+    private final Run[] runs;
+    private record Run(int end,Vec3 center,double radius) {}
     // One bit for each affected quad in an 8 by 8 tile.
     private record Tile(int face,int start,int width,int height,long cells,Vec3 center,double radius) {}
 
@@ -42,7 +45,7 @@ final class GlobeRelief {
     private GlobeRelief(GlobeChart chart,double amount) {
         this.chart=chart;this.amount=amount;
         if(amount==0||!hasHighGround()) {
-            points=new Vec3[0];tones=levels=new byte[0];tiles=new Tile[0];
+            points=new Vec3[0];tones=levels=new byte[0];tiles=new Tile[0];runs=new Run[0];
             return;
         }
         points=new Vec3[6*STRIDE*STRIDE];
@@ -87,6 +90,23 @@ final class GlobeRelief {
             }
         }
         tiles=patches.toArray(Tile[]::new);
+        runs=new Run[tiles.length];
+        // Bound by half a face row rounded up, including gaps. The second
+        // run can cover eight full tiles plus the one-quad edge tile.
+        for(int first=0,end;first<tiles.length;first=end) {
+            Tile a=tiles[first];
+            end=first+1;
+            while(end<tiles.length&&tiles[end].start/STRIDE==a.start/STRIDE
+                    &&tiles[end].start-a.start+tiles[end].width<=(N+1)/2) end++;
+            if(end==first+1) continue;
+            Vec3 center=a.center.add(tiles[end-1].center).scale(.5);
+            double radius=0;
+            for(int i=first;i<end;i++) {
+                Vec3 d=tiles[i].center.subtract(center);
+                radius=Math.max(radius,Math.sqrt(d.dot(d))+tiles[i].radius);
+            }
+            runs[first]=new Run(end,center,radius+1e-8);
+        }
     }
 
     // The cross product of the diagonals gives one area-weighted normal
@@ -159,15 +179,39 @@ final class GlobeRelief {
     /** Frontmost chart surface on a unit camera ray, starting with the
      * underlying cube distance (or infinity for a ray outside its outline). */
     double hit(Vec3 origin,Vec3 direction,double nearest) {
-        for(Tile tile:tiles) {
-            Vec3 delta=tile.center.subtract(origin);
-            double along=delta.dot(direction);
-            if(along-tile.radius>nearest||delta.dot(delta)-along*along>tile.radius*tile.radius) continue;
-            for(long cells=tile.cells;cells!=0;cells&=cells-1) {
-                int cell=Long.numberOfTrailingZeros(cells);
-                int a=tile.start+cell/TILE*STRIDE+cell%TILE;
-                nearest=hit(origin,direction,points[a],points[a+1],points[a+STRIDE+1],nearest);
-                nearest=hit(origin,direction,points[a],points[a+STRIDE+1],points[a+STRIDE],nearest);
+        if(tiles.length==0) return nearest;
+        // Limit the extra bounding test to ordinary unit camera rays near the
+        // globe, where roundoff in the squared distances fits the run padding.
+        return hit(origin,direction,nearest,origin.dot(origin)<=64&&Math.abs(direction.dot(direction)-1)<1e-12);
+    }
+
+    private static boolean misses(Vec3 origin,Vec3 direction,double nearest,Vec3 center,double radius) {
+        double x=center.x()-origin.x(),y=center.y()-origin.y(),z=center.z()-origin.z();
+        double along=x*direction.x()+y*direction.y()+z*direction.z();
+        return along-radius>nearest||x*x+y*y+z*z-along*along>radius*radius;
+    }
+
+    double hit(Vec3 origin,Vec3 direction,double nearest,boolean grouped) {
+        for(int i=0;i<tiles.length;) {
+            int end=tiles.length;
+            if(grouped) {
+                Run run=runs[i];
+                if(run!=null&&misses(origin,direction,nearest,run.center,run.radius)) {
+                    i=run.end;
+                    continue;
+                }
+                end=run==null?i+1:run.end;
+            }
+            // No interior tile starts another run. Keep nearest updates in tile order.
+            for(;i<end;i++) {
+                Tile tile=tiles[i];
+                if(misses(origin,direction,nearest,tile.center,tile.radius)) continue;
+                for(long cells=tile.cells;cells!=0;cells&=cells-1) {
+                    int cell=Long.numberOfTrailingZeros(cells);
+                    int a=tile.start+cell/TILE*STRIDE+cell%TILE;
+                    nearest=hit(origin,direction,points[a],points[a+1],points[a+STRIDE+1],nearest);
+                    nearest=hit(origin,direction,points[a],points[a+STRIDE+1],points[a+STRIDE],nearest);
+                }
             }
         }
         return nearest;
