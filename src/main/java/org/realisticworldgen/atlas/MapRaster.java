@@ -703,12 +703,21 @@ public final class MapRaster {
             }
         }
     }
+    // An orthographic triangle interpolates depth as a convex combination. If even
+    // its nearest vertex is behind the stored surface, skip the barycentric tests.
+    // Include roundoff in the bound so tied edges still reach pixel's >= depth test.
+    private static double nearestDepth(Vertex a,Vertex b,Vertex c) {
+        double guard=1e-12*(1+Math.abs(a.z)+Math.abs(b.z)+Math.abs(c.z));
+        return Math.max(a.z,Math.max(b.z,c.z))+guard;
+    }
     private void triangle(Vertex a,Vertex b,Vertex c,int color) {
         double area=edge(a,b,c.x,c.y);if(Math.abs(area)<.00001) return;
         triangles++;
         int x0=Math.clamp((int)Math.floor(Math.min(a.x,Math.min(b.x,c.x))),0,size-1),x1=Math.clamp((int)Math.ceil(Math.max(a.x,Math.max(b.x,c.x))),0,size-1);
         int y0=Math.clamp((int)Math.floor(Math.min(a.y,Math.min(b.y,c.y))),0,size-1),y1=Math.clamp((int)Math.ceil(Math.max(a.y,Math.max(b.y,c.y))),0,size-1);
+        double nearest=nearestDepth(a,b,c);
         for(int y=y0;y<=y1;y++) for(int x=x0;x<=x1;x++) {
+            if(depth[y*size+x]>nearest) continue;
             double w0=edge(b,c,x+.5,y+.5)/area,w1=edge(c,a,x+.5,y+.5)/area,w2=1-w0-w1;
             if(w0>=0&&w1>=0&&w2>=0) pixel(x,y,a.z*w0+b.z*w1+c.z*w2,color);
         }
@@ -735,7 +744,9 @@ public final class MapRaster {
         triangles++;
         int x0=Math.clamp((int)Math.floor(Math.min(a.x,Math.min(b.x,c.x))),0,size-1),x1=Math.clamp((int)Math.ceil(Math.max(a.x,Math.max(b.x,c.x))),0,size-1);
         int y0=Math.clamp((int)Math.floor(Math.min(a.y,Math.min(b.y,c.y))),0,size-1),y1=Math.clamp((int)Math.ceil(Math.max(a.y,Math.max(b.y,c.y))),0,size-1);
+        double nearest=nearestDepth(a,b,c);
         for(int y=y0;y<=y1;y++) for(int x=x0;x<=x1;x++) {
+            if(depth[y*size+x]>nearest) continue;
             double w0=edge(b,c,x+.5,y+.5)/area,w1=edge(c,a,x+.5,y+.5)/area,w2=1-w0-w1;
             if(w0>=0&&w1>=0&&w2>=0) {
                 boolean shore=w2<=ab&&nearEdge(a,b,x+.5,y+.5,radius)

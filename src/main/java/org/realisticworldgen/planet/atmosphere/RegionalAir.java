@@ -33,9 +33,10 @@ final class RegionalAir {
             }
             double day = Math.clamp(rowClimate + SeasonalTemperature.CELSIUS_PER_MODEL_UNIT * terrain.tModel(i),
                     -64, 63.5);
-            // Moist air moves with the pressure system, rather than a separate
-            // diagonal wave cutting the same stripes across every weather map.
-            double sector = Math.clamp(.16 * finite(d.steerZ[i], 0) - .025 * finite(d.pPrime[i], 0), -1, 1);
+            // The moist flank follows poleward flow in either hemisphere. Use the same
+            // equatorial taper as RegionalTemperature, keeping the pressure term independent.
+            double poleward = Math.clamp(terrain.latC(i) * 3, -1, 1) * finite(d.steerZ[i], 0);
+            double sector = Math.clamp(.16 * poleward - .025 * finite(d.pPrime[i], 0), -1, 1);
             double front = unit(d.frontal[i]);
             double low = Math.clamp(-finite(d.pPrime[i], 0) / 14, -1, 1);
 

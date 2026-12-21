@@ -15,11 +15,52 @@ final class RegionalStorms {
         return 12000 + (long) (12000 * (draw + .63 * organized * (1 - draw)));
     }
 
+    private static final double THUNDER_SPEED = 5.6, SUPERCELL_SPEED = 3.6;
+
     static double propagation(ConvectiveCell.Kind kind, double x, double z) {
         if (kind != ConvectiveCell.Kind.SUPERCELL && kind != ConvectiveCell.Kind.THUNDER) return 1;
+        return speedScale(x, z, kind == ConvectiveCell.Kind.SUPERCELL ? SUPERCELL_SPEED : THUNDER_SPEED);
+    }
+
+    private static double speedScale(double x, double z, double limit) {
         double speed = StrictMath.hypot(x, z);
-        double limit = kind == ConvectiveCell.Kind.SUPERCELL ? 3.6 : 5.6;
         return speed <= limit ? 1 : limit / speed;
+    }
+
+    private static double power(AtmosDiagnostics d, int i) {
+        return Math.min(50, .46 * StrictMath.sqrt(2 * Math.max(0, d.cape[i])))
+                * AtmosMath.smooth((d.rh[i] - .45) / .32);
+    }
+
+    private static double updraft(double w, double power, double growth, double fade, int dt) {
+        return w + (power * growth * fade - w) * (1 - StrictMath.exp(-dt / 500.0));
+    }
+
+    private static boolean canRotate(AtmosDiagnostics d, int i, double age) {
+        return age < .6 && d.cape[i] > 1600
+                && StrictMath.hypot(d.steerX[i] - d.windX[i], d.steerZ[i] - d.windZ[i]) > 12;
+    }
+
+    // Steering only limits the target. A core can still carry the faster momentum of its
+    // shower phase, including across a reload. Ease down along its heading as the updraft
+    // builds in the departure column. Only evolve() at the destination can promote it.
+    private static double momentumScale(ConvectiveCell c, AtmosDiagnostics d, int i, int span) {
+        boolean shower = c.kind == ConvectiveCell.Kind.SHOWER;
+        if (!shower && c.kind != ConvectiveCell.Kind.THUNDER) return propagation(c.kind, c.vx, c.vz);
+        double age = (double) (c.age + span) / c.life;
+        boolean rotating = canRotate(d, i, age);
+        if (!shower && !rotating) return propagation(c.kind, c.vx, c.vz);
+        double power = power(d, i);
+        double w = updraft(c.w, power, AtmosMath.smooth(age / .2), AtmosMath.smooth((1 - age) / .4), span);
+        double limit = THUNDER_SPEED;
+        if (shower && w < 10) {
+            if (power <= 10 || w <= 4 || w < c.w) return 1;
+            double excess = Math.max(0, StrictMath.hypot(d.steerX[i], d.steerZ[i]) - THUNDER_SPEED);
+            limit += excess * AtmosMath.smooth((10 - w) / 6);
+        } else if (rotating && (power > 18 || w > 18)) {
+            limit -= (THUNDER_SPEED - SUPERCELL_SPEED) * AtmosMath.smooth((w - 10) / 8);
+        }
+        return speedScale(c.vx, c.vz, limit);
     }
 
     void advance(AtmosStatics terrain, long seed, StepInput input, AtmosState next,
@@ -56,6 +97,9 @@ final class RegionalStorms {
             double follow = propagation(c.kind, d.steerX[i], d.steerZ[i]);
             c.vx += blend * (follow * d.steerX[i] - c.vx);
             c.vz += blend * (follow * d.steerZ[i] - c.vz);
+            double momentum = momentumScale(c, d, i, input.span());
+            c.vx *= momentum;
+            c.vz *= momentum;
             double travel = input.span() * input.motionScale() / 20;
             double[] p = topo.wrap(c.x + c.vx * travel, c.z + c.vz * travel);
             c.x = p[0];
@@ -154,12 +198,10 @@ final class RegionalStorms {
         double fade = AtmosMath.smooth((1 - age) / .4);
         c.stage = age < .2 ? ConvectiveCell.Stage.TOWERING
                 : age < .6 ? ConvectiveCell.Stage.MATURE : ConvectiveCell.Stage.DISSIPATING;
-        double shear = StrictMath.hypot(d.steerX[i] - d.windX[i], d.steerZ[i] - d.windZ[i]);
-        double power = Math.min(50, .46 * StrictMath.sqrt(2 * Math.max(0, d.cape[i])))
-                * AtmosMath.smooth((d.rh[i] - .45) / .32);
+        double power = power(d, i);
         if (c.kind == ConvectiveCell.Kind.COMMANDED) power = Math.max(15, power);
         boolean dry = hold != null && hold.ringStrength() > 0;
-        c.w += (power * growth * fade - c.w) * (1 - StrictMath.exp(-dt / 500.0));
+        c.w = updraft(c.w, power, growth, fade, dt);
         if (hold != null) {
             c.w = Math.max(c.w, hold.w());
             if (hold.hailMm() > 0) c.w = Math.max(c.w, Perturbations.solveHailUpdraft(hold.hailMm(), s.ts[i], d.rh[i]));
@@ -169,7 +211,7 @@ final class RegionalStorms {
             c.kind = ConvectiveCell.Kind.THUNDER;
             d.cells.upgrades++;
         }
-        if (c.kind == ConvectiveCell.Kind.THUNDER && c.w > 18 && shear > 12 && d.cape[i] > 1600 && age < .6) {
+        if (c.kind == ConvectiveCell.Kind.THUNDER && c.w > 18 && canRotate(d, i, age)) {
             c.kind = ConvectiveCell.Kind.SUPERCELL;
             d.cells.upgrades++;
         }

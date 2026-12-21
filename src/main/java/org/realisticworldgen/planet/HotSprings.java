@@ -161,6 +161,29 @@ public final class HotSprings {
 
     /** A biome worker outside every possible cluster need not wait for global placement. */
     public static HotSprings of(PlanetModel model) {return model.springQueries();}
+    /** Conservative rejection before an inventory read. While placement is pending, the
+     *  source mask includes entire vent cells and volcanic flanks plus maximum group reach.
+     *  Once placed, use the same group mask that nearest checks before selecting any owner. */
+    public boolean mayClaimChunk(int minX,int minZ) {
+        Layout ready=layout;
+        if(ready!=null) return intersectsChunk(model.grid,ready.groupCells,minX,minZ);
+        Sources pending=sources;
+        return pending==null||intersectsChunk(model.grid,pending.possible,minX,minZ);
+    }
+
+    static boolean intersectsChunk(PlanetGrid grid,BitSet mask,int minX,int minZ) {
+        // On the bounded plane each clamped cell axis is monotone. Include every row
+        // and column even for small cells and chunks crossing a cell boundary.
+        if(grid.config.topology()!=PlanetConfig.Topology.BOUNDED) return true;
+        if(mask.isEmpty()) return false;
+        int lo=grid.cellAt(minX,minZ),hi=grid.cellAt(minX+15.,minZ+15.);
+        if(lo==hi) return mask.get(lo);
+        int width=grid.x(hi)-grid.x(lo);
+        for(int start=lo;start<=hi;start+=grid.n)
+            for(int i=start;i<=start+width;i++) if(mask.get(i)) return true;
+        return false;
+    }
+
     public List<Group> groups() {return model.hotSprings().layout.groups;}
     public String census() {return model.hotSprings().layout.census;}
 
