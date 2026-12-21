@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
+import org.realisticworldgen.planet.riverform.ReachIndex;
 
 /** R222. Geyser basins: the Upper Geyser Basin and Norris, fields of erupting geysers and boiling pools on a flat floor of
  *  grey-white silica sinter beside a river.
@@ -311,6 +312,18 @@ public final class GeyserBasins {
         return n<1e-9?new double[]{1,0}:new double[]{wx/n,wz/n};
     }
 
+    /** A candidate needs a reported channel distance in (2.5, WATER_REACH]. Without
+     *  a legacy or overlay entry the owner scan reports infinity. A headwater rill
+     *  can replace that report only inside its bed (ratio below one), also ineligible. */
+    static boolean mayHaveChannel(PlanetGrid grid,ReachIndex index,int cell) {
+        // The lattice is inset by half a step. Keep two blocks of inset so flooring
+        // the column and mapping it through any face cannot change the owner cell.
+        if(grid.config.cellWidth()<4*LATTICE) return true;
+        int face=grid.face(cell),x=grid.x(cell),z=grid.z(cell);
+        return index.legacy(face,x,z).size()>0
+                ||index.overlay(face,x,z).size()>0;
+    }
+
     /** One district's candidate sites: a lattice over its hottest cells, kept on dry, gently sloping ground above the shore
      *  and within reach of a channel, scored by heat and by how flat and how well watered the floor is. Sorts
      *  the district's own cells, hottest first, as it goes. */
@@ -323,6 +336,7 @@ public final class GeyserBasins {
         var candidates=new ArrayList<double[]>();// x, z, score, cell, heat, district, source, moisture
         for(int m=0;m<Math.min(CELLS_PER_DISTRICT,members.size());m++) {
             int cell=members.get(m);double[] v=venting.get(cell);
+            if(!mayHaveChannel(grid,model.channels.index(),cell)) continue;
             for(int j=0;j<LATTICE;j++) for(int i=0;i<LATTICE;i++) {
                 double[] b=grid.block(grid.face(cell),grid.x(cell)-.5+(i+.5)/LATTICE,grid.z(cell)-.5+(j+.5)/LATTICE);
                 double bx=Math.floor(b[0])+.5,bz=Math.floor(b[1])+.5;

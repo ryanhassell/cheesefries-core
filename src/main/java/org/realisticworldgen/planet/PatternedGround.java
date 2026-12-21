@@ -238,36 +238,41 @@ public final class PatternedGround {
 
     /** A field where flat, unbroken, dry ground lies at the candidate, or the reason (an Integer) there is none.
      *
-     *  Nine columns are read and nothing else before the rings: the drawn point and eight {@link #SEARCH} blocks out, which
-     *  is enough to say whether the ground is flat at the scale the network is drawn on. */
+     *  Check the drawn point first. Only a usable centre needs the eight columns {@link #SEARCH} blocks out
+     *  that determine whether the ground is flat at the scale the network is drawn on. */
     private Object validate(int districtId,int cell,double x,double z,double radius,long seed,List<Field> placed) {
         var grid=model.grid;int sea=model.config.seaLevel();double cw=model.config.cellWidth();
         var at=grid.facePoint(x,z);int face=at.face();
         double gx=(at.u()+1)*grid.n*.5-.5,gz=(at.v()+1)*grid.n*.5-.5,margin=(radius*REACH+2*SEARCH+24)/cw+2;
         if(gx-margin<0||gz-margin<0||gx+margin>grid.n-1||gz+margin>grid.n-1) return 0;
         for(var o:placed) if(o.face()==face&&Math.hypot(o.x()-x,o.z()-z)<(o.radius()+radius)*REACH+GAP) return 4;
-        double[] px=new double[9],pz=new double[9];var samples=new PlanetModel.Sample[9];
+        double[] px=new double[9],pz=new double[9];
         for(int k=0;k<9;k++) {
             double r=k==0?0:SEARCH,angle=k==0?0:(k-1)*Math.PI/4;
             px[k]=Math.floor(x+r*Math.cos(angle))+.5;pz[k]=Math.floor(z+r*Math.sin(angle))+.5;
             if(grid.facePoint(px[k],pz[k]).face()!=face) return 0;
-            samples[k]=model.column((int)Math.floor(px[k]),(int)Math.floor(pz[k]));
         }
-        var centre=samples[0];
+        // Preserve the face rejection above even when the centre is wet.
+        var centre=model.column((int)Math.floor(px[0]),(int)Math.floor(pz[0]));
         if(!dry(centre)||centre.channelDistance()<2.5) return 1;
-        double low=Double.MAX_VALUE,high=-Double.MAX_VALUE;
-        for(var s:samples) {low=Math.min(low,s.height());high=Math.max(high,s.height());}
+        double low=centre.height(),high=low;
+        for(int k=1;k<9;k++) {
+            double h=model.column((int)Math.floor(px[k]),(int)Math.floor(pz[k])).height();
+            low=Math.min(low,h);high=Math.max(high,h);
+        }
         // Flat at the scale the network is drawn on: nine columns spread over 44 blocks standing within one hillslope's rise.
         if(high-low>SEARCH*.9) return 2;
         for(double share:new double[]{.5,.9}) {
-            int points=8,good=0;
+            int points=8,good=0,needed=(int)Math.ceil(points*.6);
             for(int a=0;a<points;a++) {
                 double angle=2*Math.PI*(a+.5*share)/points,qx=x+radius*share*Math.cos(angle),qz=z+radius*share*Math.sin(angle);
                 if(grid.facePoint(qx,qz).face()!=face) return 0;
+                // A decided ring still checks face boundaries, but needs no more terrain.
+                if(ringDecided(good,points-a,needed)) continue;
                 var r=model.column((int)Math.floor(qx),(int)Math.floor(qz));
                 if(!Double.isFinite(r.water())&&r.height()>sea+ABOVE_SEA&&r.channelDistance()>1.5) good++;
             }
-            if(good<points*.6) return 3;
+            if(good<needed) return 3;
         }
         long h=Noise.mix(seed^0xB01DL);
         double p=potential(model,cell);
@@ -278,6 +283,10 @@ public final class PatternedGround {
         return new Field(placed.size(),districtId,face,Math.floor(x)+.5,Math.floor(z)+.5,radius,wetness,stoniness,coarseness,
                 bearing,centre.moisture(),seed);
     }
+    static boolean ringDecided(int good,int remaining,int needed) {
+        return good>=needed||good+remaining<needed;
+    }
+
     /** Spacing of the cross a field's centre is judged flat over, in blocks. */
     static final int SEARCH=22;
     private static long key(int bx,int bz) {return (long)bx<<32^(bz&0xFFFFFFFFL);}

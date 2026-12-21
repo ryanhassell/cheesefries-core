@@ -31,7 +31,8 @@ import java.util.function.Consumer;
  * truth plus the offset, so the player never sees the step. Surface values of the point packet are full strength within
  * {@link #SURFACE_FULL} blocks of where they were sampled and neutral from {@link #SURFACE_NEUTRAL}.
  *
- * <p>The offset decays by at most half of the scalar's per-tick bound ({@link #STEP_BOUND}) per tick. The values read through
+ * <p>The offset decays by at most half of the scalar's per-tick bound ({@link #STEP_BOUND}) per tick. On a dry
+ * endpoint the remaining freezing fraction is also limited by the outgoing rain's trace ramp. The values read through
  * {@code sampleAt} and the storm cells do not use the offset: a frame that changes the pair freezes the replaced pair at that
  * tick (with the lateness it had) and shows {@code new(t) + (1 - u) * D}, {@code D = old - new} at the change and {@code u} a
  * linear ramp over {@code R = clamp(max |D_f| / bound_f, 40, 200)} ticks, chosen once per change. The old pair's slope is never
@@ -553,10 +554,10 @@ public final class AtmosphereTimeline {
         }
         lastGame = g;
         double wt = est;
-        double decay = StrictMath.exp(-dg / TAU);
+        double decay = dg == 0 ? 1 : ONE_TICK_DECAY;
         for (int i = 0; i < N; i++) {
-            offCam[i] = decayed(i, offCam[i], decay);
-            offFeet[i] = decayed(i, offFeet[i], decay);
+            offCam[i] = decayed(i, afterGap(i, offCam[i], dg), decay);
+            offFeet[i] = decayed(i, afterGap(i, offFeet[i], dg), decay);
         }
 
         if (surface instanceof BlendSurface bs) surface = bs.settled(g);
@@ -565,7 +566,8 @@ public final class AtmosphereTimeline {
         if (!layers.isEmpty() && g - fadeStart >= fadeLen) layers.clear();
         Held newest = held.get(held.size() - 1);
         boolean late = wt - newest.frame.tick > WeatherSampler.DEAD_RECKON_TICKS;
-        if (!holding && (reanchorHold || late)) {
+        boolean entering = !holding && (reanchorHold || late);
+        if (entering) {
             holding = true;
             layers.clear();
             blendStartGame = Double.NEGATIVE_INFINITY;
@@ -599,6 +601,17 @@ public final class AtmosphereTimeline {
         // another packet would freeze the new view for an extra publishing interval.
         boolean resume = holding && !late && newest.frame.tick > heldSel.b.tick
                 && (!reanchorHold || newest.frame.tick >= reanchorBracket);
+        // A sleep clock or its first usable window can arrive after a stall. The
+        // jump blend starts from the outgoing view, not the new pair's offsets.
+        // Age that view through the missed game ticks only, never the skipped night.
+        if (dg > 1 && shownValid && (entering || resume) && heldSel.b.tick > expiredThrough) {
+            if (!entering) {
+                truth(camProbe, heldSel, g, vecA);
+                truth(feetProbe, heldSel, g, vecB);
+            }
+            ageHeld(shownCam, vecA, offCam, dg);
+            ageHeld(shownFeet, vecB, offFeet, dg);
+        }
         if (resume) {
             holding = heldValid = reanchorHold = false;
             heldHa = heldHb = null;
@@ -635,6 +648,10 @@ public final class AtmosphereTimeline {
             }
             shownCam[i] = limit(i, c);
             shownFeet[i] = limit(i, f);
+        }
+        if (blend >= 1) {
+            fadeDryPhase(vecA, shownCam, offCam);
+            fadeDryPhase(vecB, shownFeet, offFeet);
         }
         shownValid = true;
         if (sel.b.tick <= expiredThrough) {
@@ -865,6 +882,18 @@ public final class AtmosphereTimeline {
         if (s.b.tick <= expiredThrough) scale(out, 0, 1);
     }
 
+    private static void fadeDryPhase(float[] truth, float[] shown, float[] offset) {
+        // A late front can leave a full signed freezing fraction even for a weak
+        // shower. With no incoming liquid, fade it with the outgoing intensity
+        // down to the last rain step. Invert the sampler's intensity curve since
+        // the displayed rate can decay much faster. Retire the offset too so it
+        // cannot promote or suppress a different shower after a dry interval.
+        if (truth[14] != 0 || offset[11] == 0) return;
+        double intensity = Math.max(0, shown[0] - RAIN_BOUND);
+        double rate = -WeatherSampler.P0 * StrictMath.log1p(-intensity);
+        shown[11] = offset[11] = Math.min(shown[11], (float) WeatherSampler.smoothRain(rate));
+    }
+
     private static void clearPrecipitation(float[] v) {
         // AtmosphereNow.Player order, matching the precipitation fields in scale().
         v[0] = v[1] = v[2] = v[11] = v[14] = v[15] = v[16] = 0;
@@ -1044,6 +1073,27 @@ public final class AtmosphereTimeline {
         double c = remaining(g);
         if (c <= 0) return;
         applyLayers(s, c, x, y, z, groundY);
+    }
+
+    private static final double ONE_TICK_DECAY = StrictMath.exp(-1 / TAU);
+
+    private static void ageHeld(float[] shown, float[] truth, float[] offset, double elapsed) {
+        for (int i = 0; i < N; i++) {
+            offset[i] = afterGap(i, shown[i] - truth[i], elapsed);
+            shown[i] = limit(i, truth[i] + offset[i]);
+        }
+    }
+
+    /** Apply the skipped ticks before the current one. Large corrections lose a fixed amount
+     * per tick until the exponential tail fits under the cap. Never loop over elapsed time. */
+    private static float afterGap(int i, float off, double elapsed) {
+        if (elapsed <= 1 || off == 0) return off;
+        double ticks = elapsed - 1;
+        double magnitude = Math.abs(off), cap = .5 * STEP_BOUND[i];
+        double threshold = cap / (1 - ONE_TICK_DECAY);
+        double capped = Math.clamp(Math.ceil((magnitude - threshold) / cap), 0, ticks);
+        double next = (magnitude - capped * cap) * StrictMath.exp(-(ticks - capped) / TAU);
+        return (float) Math.copySign(next, off);
     }
 
     /** The correction offset after one tick: {@code off * decay}, but never faster than half the scalar's bound per tick. */

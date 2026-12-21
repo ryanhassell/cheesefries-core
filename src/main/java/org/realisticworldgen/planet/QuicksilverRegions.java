@@ -253,7 +253,9 @@ public final class QuicksilverRegions {
         picked.add(new Pick(s,x,z,promoted));
     }
 
-    private static long key(int x,int z){return (long)x<<32^(z&0xffffffffL);}
+    // A packed Long hashes to x ^ z, clustering whole diagonals in the immutable map.
+    // Noise.mix permutes all 64 bits without merging bins. The keys are local to this index.
+    private static long key(int x,int z){return Noise.mix((long)x<<32^(z&0xffffffffL));}
     static double smoothstep(double a,double b,double x) {
         double t=Math.clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);
     }
@@ -278,25 +280,47 @@ public final class QuicksilverRegions {
     }
     // A worker can outlive the save. Key its memo by identity without retaining this index, whose Ground captures the planet.
     private final Object memoKey=new Object();
-    /** The horizontal memberships of the regions near one column, kept per thread: a biome query asks for every y of a column in turn. */
-    private static final class Memo {Object owner;int bx,bz;final double[] h=new double[8];}
+    /** Keep one section's 4 by 4 quart columns per worker. Section filling can
+     *  visit all sixteen before coming back to the same column at another y. */
+    private static final class Memo {
+        Object owner;
+        long bin;
+        int[] ids; // Only primitive ids, never the regions or their planet.
+        static final int LIMIT=8;
+        int valid;
+        final long[] columns=new long[16];
+        final double[] h=new double[16*LIMIT];
+    }
     private static final ThreadLocal<Memo> MEMO=ThreadLocal.withInitial(Memo::new);
     /** Membership in [0,1]: the strongest region's ragged outline times the depth band under the ground. */
     public double membership(int bx,int y,int bz) {
         double best=0;
-        var near=near(bx,bz);
-        if(near.isEmpty())return 0;
+        // Biome fill revisits the same bin for many columns and sections. Reuse its
+        // immutable id array (including a miss) without building a list per quart.
         var memo=MEMO.get();
-        boolean cached=near.size()<=memo.h.length;
-        if(cached&&(memo.owner!=memoKey||memo.bx!=bx||memo.bz!=bz)) {
-            for(int i=0;i<near.size();i++)memo.h[i]=near.get(i).horizontal(bx+.5,bz+.5);
-            memo.owner=memoKey;memo.bx=bx;memo.bz=bz;
+        long bin=key(Math.floorDiv(bx,BIN),Math.floorDiv(bz,BIN));
+        if(memo.owner!=memoKey||memo.bin!=bin) {
+            memo.ids=bins.get(bin);
+            memo.owner=memoKey;
+            memo.bin=bin;
+            memo.valid=0;
+        }
+        int[] ids=memo.ids;
+        if(ids==null)return 0;
+        boolean cached=ids.length<=Memo.LIMIT;
+        int slot=((bx>>2)&3)|(((bz>>2)&3)<<2), offset=slot*Memo.LIMIT;
+        // Non-biome callers can sample several blocks in one quart. Match the full column.
+        long column=(long)bx<<32^(bz&0xffffffffL);
+        if(cached&&((memo.valid&(1<<slot))==0||memo.columns[slot]!=column)) {
+            for(int i=0;i<ids.length;i++)memo.h[offset+i]=regions.get(ids[i]).horizontal(bx+.5,bz+.5);
+            memo.columns[slot]=column;
+            memo.valid|=1<<slot;
         }
         // The ground is read at the quart's corner column, the one the biome source has already sampled, so a quart is one band
         // (as in vanilla, where a biome is chosen per 4x4x4) and a biome query costs no extra terrain column.
         int gx=Math.floorDiv(bx,4)*4,gz=Math.floorDiv(bz,4)*4;
-        for(int i=0;i<near.size();i++) {
-            double h=cached?memo.h[i]:near.get(i).horizontal(bx+.5,bz+.5);if(h<=best)continue;
+        for(int i=0;i<ids.length;i++) {
+            double h=cached?memo.h[offset+i]:regions.get(ids[i]).horizontal(bx+.5,bz+.5);if(h<=best)continue;
             double depth=ground.height(gx,gz)-y;
             double m=h*vertical(depth,y);
             if(m>best)best=m;
