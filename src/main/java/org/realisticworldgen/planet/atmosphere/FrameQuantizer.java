@@ -161,9 +161,12 @@ public final class FrameQuantizer {
         g[o + 3] = (byte) logCode(d.precip[i], RATE_X0, t);
         g[o + 4] = (byte) cover(d.rainFrac[i], t);
         g[o + 5] = (byte) flags(d, i, t);
+        if (!d.freezing[i] && AtmosColumn.sleet(s.ta[i], s.ts[i]))
+            g[o + 5] |= 1 << WeatherFrame.FLAG_SLEET;
         g[o + 6] = (byte) scaled(d.windX[i], WIND_STEP, -128, 127, t);
         g[o + 7] = (byte) scaled(d.windZ[i], WIND_STEP, -128, 127, t);
         int dayCode = scaled(d.tDay[i], TDAY_STEP, -128, 127, t);
+        if (Float.isFinite(d.tDay[i])) g[o + 5] |= (byte) (upperCode(s.ta[i], dayCode) << 5);
         g[o + 8] = (byte) tsCode(s.ts[i], dayCode, t);
         g[o + 9] = (byte) cover(d.rh[i], t);
         g[o + 10] = (byte) scaled(d.cape[i], CAPE_STEP, 0, 255, t);
@@ -192,7 +195,20 @@ public final class FrameQuantizer {
         return dayCode * TDAY_STEP + tsCode * TSURF_DEV_STEP;
     }
 
-    /** The flag byte: bit 0 freezing rain, bit 1 fog, bit 2 ring cooling, bit 3 drizzle share of at least one half. */
+    // Bits 5..7 in the existing flag byte. Zero is an older frame or missing Ta.
+    // Seven bins relative to the decoded day, centred on the typical 17 C drop
+    // between layers. End bins also cover unusually warm and cold upper air.
+    static int upperCode(double ta, int dayCode) {
+        if (!Double.isFinite(ta)) return 0;
+        return 4 + Math.clamp(Math.round((ta - dayCode * TDAY_STEP + 17) / 2.5), -3, 3);
+    }
+
+    static double upperValue(int flags, int dayCode) {
+        int code = (flags & 0xff) >>> 5;
+        return code == 0 ? Double.NaN : dayCode * TDAY_STEP - 17 + (code - 4) * 2.5;
+    }
+
+    /** Bits 0..3. The caller adds sleet in bit 4 and the upper-air code in bits 5..7. */
     private static int flags(AtmosDiagnostics d, int i, Tally t) {
         int f = 0;
         if (d.freezing[i]) f |= 1 << WeatherFrame.FLAG_FREEZING;

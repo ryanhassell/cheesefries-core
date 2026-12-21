@@ -96,7 +96,7 @@ final class RegionalSky {
                 + .16 * ramp(next.h[i], .02, .8) + .09 * instability * ramp(d.el[i], 120, 420));
         d.fog[i] = fog;
         // Match the ledger's warm layer above subzero surface air, including for a passing convective core.
-        d.freezing[i] = next.ts[i] < 0 && next.ta[i] + 13 > 1;
+        d.freezing[i] = AtmosColumn.freezing(next.ta[i], next.ts[i]);
     }
 
     /** Draw cloud first, then a limited fraction of vapour. Report actual float storage loss, never requested depth. */

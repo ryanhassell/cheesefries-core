@@ -26,6 +26,8 @@ public final class WeatherSample {
     public float rainIntensity, snowIntensity;
     /** Freezing-rain share 0..1 (warm layer aloft over freezing ground), hail diameter mm, virga intensity 0..1. */
     public float freezingRain, hailMm, virga;
+    /** Refrozen ice pellet intensity, included in snowIntensity. */
+    public float sleet;
     /** Drizzle share of the rate (0..1) and the marine-air fraction (0..1; a proxy until the frame carries A, see the sampler). */
     public float drizzle, marineAir;
     /** Cloud covers 0..1: low, mid, high and the convective towers overhead. */

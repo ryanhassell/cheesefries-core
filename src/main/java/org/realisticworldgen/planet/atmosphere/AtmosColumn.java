@@ -771,18 +771,28 @@ public final class AtmosColumn {
         return AtmosMath.smooth((tcol + 2) / 4);
     }
 
-    /**
-     * The warm-nose freezing-rain flag {@code fz = (Ta + 13 > 1) ∧ (Tcol < 0)} (2.6): a warm layer aloft over freezing
-     * ground. {@code taBilinear} is the upper air at the point, {@code Ta + 13} the warm layer's temperature. False for NaN.
-     */
-    public static boolean freezing(double taBilinear, double tcol) {
-        return taBilinear + 13 > 1 && tcol < 0;
+    // Infer the depth of the surface cold layer from the two available
+    // temperatures. For a linear inversion the negative area scales as
+    // cold^2 / (cold + warm). A stronger melt layer needs more cooling
+    // before drops refreeze. These are model thresholds, not a sounding.
+    public static boolean sleet(double ta, double ground) {
+        double warm = ta + 13;
+        if (warm <= 1 || ground >= 0) return false;
+        double cold = -ground;
+        return cold * cold >= (2.2 + .23 * warm) * (cold + warm);
     }
 
-    /** The liquid fraction at deposit time: 1 under freezing rain, else {@link #rainFraction} (2.6). */
-    public static double liquidFraction(double taBilinear, double tcol) {
-        return freezing(taBilinear, tcol) ? 1.0 : rainFraction(tcol);
+    /** Melted drops in a shallow subfreezing layer stay liquid until contact. */
+    public static boolean freezing(double taBilinear, double tcol) {
+        return taBilinear + 13 > 1 && tcol < 0 && !sleet(taBilinear, tcol);
     }
+
+    /** Ice pellets count against the solid water budget, never twice. */
+    public static double liquidFraction(double taBilinear, double tcol) {
+        if (taBilinear + 13 > 1 && tcol < 0) return sleet(taBilinear, tcol) ? 0 : 1;
+        return rainFraction(tcol);
+    }
+
 
     // ---- climate of a step ------------------------------------------------------------------------------------------
 

@@ -25,7 +25,7 @@ final class RegionalAir {
             int x = grid.x(i), z = grid.z(i);
             double land = unit(terrain.landFrac(i)), water = 1 - land;
             double moisture = unit(terrain.moisture(i));
-            if (x == 0) {
+            if (x == 0 || terrain.latC(i) != terrain.latC(i - 1)) {
                 double lat = terrain.latC(i);
                 double seasonal = SeasonalTemperature.swing(lat, SeasonalTemperature.FULL_SWING_MODEL_UNITS);
                 rowClimate = AtmosClimatology.TEMP_OFFSET_C + SeasonalTemperature.CELSIUS_PER_MODEL_UNIT *
@@ -48,7 +48,7 @@ final class RegionalAir {
             if (iz < 0) iz = i;
             double dt = travel / Math.max(1, travel * (Math.abs(u) + Math.abs(v)));
             double wx = dt * Math.abs(u), wz = dt * Math.abs(v);
-            double ts = carry(old.ts, i, ix, iz, wx, wz, day);
+            double ts = carryTemperature(old.ts, i, ix, iz, wx, wz, day, terrain, summer, winter);
             double q = Math.clamp(carry(old.q, i, ix, iz, wx, wz, 0), 0, 150);
             double marine = unit(carry(old.air, i, ix, iz, wx, wz, water));
             double wet = unit(terrain.waterFrac(i));
@@ -63,26 +63,30 @@ final class RegionalAir {
             dt = steer / Math.max(1, steer * (Math.abs(sx) + Math.abs(sz)));
             wx = dt * Math.abs(sx);
             wz = dt * Math.abs(sz);
-            double ta = carry(old.ta, i, ix, iz, wx, wz, day - 16);
+            double ta = carryTemperature(old.ta, i, ix, iz, wx, wz, day - 16, terrain, summer, winter);
             double c = Math.clamp(carry(old.c, i, ix, iz, wx, wz, 0), 0, 24);
             double h = Math.clamp(carry(old.h, i, ix, iz, wx, wz, 0), 0, 16);
 
             // Land responds within an afternoon. The sea remembers several days of heat.
-            double sea = finite(old.sst[i], day + 1.5);
-            sea = Math.clamp(sea + ocean * (day + 1.5 + .4 * daily - sea), -1.8, 45);
+            double soil = unit(finite(old.soil[i], 0) / 150);
             double shade = (c + h * .4) / (1.5 + c + h * .4);
+            double anomaly = RegionalTemperature.anomaly(terrain.latC(i), v, low, front, land, shade, soil, summer);
+            // Blocking highs and persistent troughs survive individual fronts.
+            double regime = d.blocking[i] * (1.0 + 4.45 * land);
+            anomaly += regime * (1 - .55 * front);
+            double sea = finite(old.sst[i], day + 1.5);
+            sea = Math.clamp(sea + ocean * (day + 1.5 + .4 * daily + anomaly - sea), -1.8, 45);
             double cycle = daily * (.8 + land * (5.6 - 1.8 * marine)) * (1 - .65 * shade);
             double marineHeat = water * .55 * Math.clamp(sea - 1.5 - day, -4, 4);
-            double target = day + cycle + marineHeat + 1.6 * sector - 2.2 * front - low;
+            double target = day + cycle + marineHeat + anomaly;
             ts = day + Math.clamp(ts + surface * (target - ts) - day, -24, 24);
-            ta += upper * (day - 16 + .8 * sector - 4.5 * front - 2.4 * low - ta);
+            ta += upper * (day - 16 + .75 * regime + 2.6 * RegionalTemperature.poleward(terrain.latC(i), sz) - 3.8 * front - 2.4 * low - ta);
             ta = Math.clamp(ta, day - 34, day + 2);
 
             // Exchange with the regional moisture reservoir. Cooling, upslope flow and low
             // pressure lift the moist layer. The surface bucket is read only, in ledger mm.
             double slope = Math.clamp((u * terrain.gradSx(i) + v * terrain.gradSz(i)) * 3, -.8, .8);
             double lift = unit(front + .35 * low + slope);
-            double soil = unit(finite(old.soil[i], 0) / 150);
             double humidity = .25 + .51 * moisture + .10 * marine + .12 * wet + .09 * soil
                     + .06 * sector + .10 * low + .32 * front + .12 * slope - .018 * (ts - day);
             double cap = AtmosMath.qs(ts);
@@ -120,6 +124,23 @@ final class RegionalAir {
             d.lcl[i] = (float) CloudGeometry.lclBlocks(ts, rh);
             d.el[i] = (float) CloudGeometry.equilibriumLevel(cape / 180, day);
         }
+    }
+
+    // A Z donor more than one row away crossed the wrapped poles. Rebase just its
+    // season: the weather anomaly and differences in terrain temperature still travel.
+    // Both layers have the same seasonal swing, since upper air has a fixed -16 C offset.
+    private static double carryTemperature(float[] field, int i, int x, int z, double wx, double wz,
+                                           double fallback, AtmosStatics terrain, double summer, double winter) {
+        double value = carry(field, i, x, z, wx, wz, fallback);
+        if (Math.abs(z - i) <= terrain.grid().n() || wz == 0 || !Float.isFinite(field[z])) return value;
+        double lat = terrain.latC(z);
+        double from = lat >= 0 ? summer : winter;
+        double to = terrain.latC(i) >= 0 ? summer : winter;
+        double scale = SeasonalTemperature.CELSIUS_PER_MODEL_UNIT;
+        double base = AtmosClimatology.TEMP_OFFSET_C + scale * SeasonalTemperature.baseline(terrain.tModel(z), lat);
+        double swing = scale * SeasonalTemperature.swing(lat, SeasonalTemperature.FULL_SWING_MODEL_UNITS);
+        double shift = Math.clamp(base + swing * to, -64, 63.5) - Math.clamp(base + swing * from, -64, 63.5);
+        return value + wz * shift;
     }
 
     private static double carry(float[] field, int i, int x, int z, double wx, double wz, double fallback) {

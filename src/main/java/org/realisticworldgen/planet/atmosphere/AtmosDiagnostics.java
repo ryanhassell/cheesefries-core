@@ -66,7 +66,7 @@ public final class AtmosDiagnostics {
     public final float[] steerX, steerZ;
 
     /** The frontal diagnostic {@code F = |∇θs|·max(0, −div V_low)} of 2.7 per atmos cell (stepper, T19). */
-    public final float[] frontal;
+    public final float[] frontal, blocking;
 
     /**
      * Step totals of the cloud heights (revision 2, T19), over the column layer stacks and the convective cells:
@@ -127,6 +127,7 @@ public final class AtmosDiagnostics {
         this.steerX = new float[n];
         this.steerZ = new float[n];
         this.frontal = new float[n];
+        this.blocking = new float[n];
     }
 
     /** The ids that have a core rate, in ascending order (for tests and the soak). */

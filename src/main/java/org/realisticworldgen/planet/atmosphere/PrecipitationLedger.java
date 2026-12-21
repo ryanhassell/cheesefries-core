@@ -33,7 +33,7 @@ import java.util.function.BooleanSupplier;
  *
  * <p><b>Phase.</b> Per model cell from the bilinear (tent) {@code Ts}, {@code Ta} and {@code h̄} at its centre and its own
  * surface height (at least sea level at both scales): {@code Tcol = Ts + Γ·(h̄ − h_m)}, {@code fr = smooth((Tcol + 2)/4)}; freezing rain
- * {@code (Ta + 13 > 1) ∧ (Tcol < 0)} falls as liquid (2.6).
+ * rain stays liquid unless it refreezes into ice pellets before landing.
  *
  * <p><b>Controller scaling (2.9, 2.10).</b> Everything above is the raw deposit {@code raw_m}. The ledger receives
  * {@code delivered_m = K_m·raw_m} with {@code K_m = exp(tent-weighted lnK)} at the model cell's centre, the same bilinear
@@ -372,8 +372,8 @@ public final class PrecipitationLedger {
             double taB = tentMean(state.ta, tc, tw, nt);
             double hB = tentMeanHeight(tc, tw, nt);
             double tCol = tsB + LAPSE_C_PER_BLOCK * (hB - modelHeight[m]);
-            boolean fz = taB + FZ_OFFSET > FZ_WARM && tCol < 0;
-            double fr = fz ? 1.0 : AtmosMath.smooth((tCol + 2.0) / 4.0);
+            boolean fz = AtmosColumn.freezing(taB, tCol);
+            double fr = AtmosColumn.liquidFraction(taB, tCol);
             if (fz) freezing++;
             double k = ClimateController.k(tentLnK(state.lnK, tc, tw, nt));
             double rawLiquid = r * fr;

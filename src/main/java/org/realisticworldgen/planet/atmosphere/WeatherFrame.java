@@ -50,7 +50,7 @@ public final class WeatherFrame {
     }
 
     /** Flag bits of the flag byte (4.3). */
-    public static final int FLAG_FREEZING = 0, FLAG_FOG = 1, FLAG_RING_COOLING = 2, FLAG_DRIZZLE = 3;
+    public static final int FLAG_FREEZING = 0, FLAG_FOG = 1, FLAG_RING_COOLING = 2, FLAG_DRIZZLE = 3, FLAG_SLEET = 4;
 
     final long step, tick, sourceId;
     final int originX, originZ, cellsX, cellsZ;

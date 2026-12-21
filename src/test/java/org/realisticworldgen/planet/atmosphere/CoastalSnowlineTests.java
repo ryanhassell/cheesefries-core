@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class CoastalSnowlineTests {
     @Test void boundedCoastalSlopesFollowTheAirTemperature() { check(false, 4.5, false); }
     @Test void wrappedPeaksAndShorelinesAgreeAcrossTheSeam() { check(true, 9, false); }
-    @Test void warmLayerAloftStillDeliversLiquidOnFreezingSlopes() { check(true, 1.5, true); }
+    @Test void warmLayerAloftCanDeliverLiquidOrRefrozenPellets() { check(true, 1.5, true); }
 
     private static void check(boolean wrapped, double seaC, boolean warmNose) {
         var model = StepperRuns.model(wrapped);
@@ -63,7 +63,8 @@ class CoastalSnowlineTests {
             var start = SurfaceSnowBudget.initial(847, 1, m, policy, 0);
             var pack = SurfaceSnowBudget.advance(policy, start, 1200,
                     full.cell(m).precipitation(), full.columnCelsius(m)).state();
-            if (expected > 2 || (warmNose && expected < 0))
+            if (warmNose && AtmosColumn.sleet(-8, expected)) assertTrue(pack.storedSweMm() > 0);
+            if (expected > 2 || (warmNose && expected < 0 && !AtmosColumn.sleet(-8, expected)))
                 assertEquals(0, pack.storedSweMm(), 1e-8);
             if (expected < -2 && !warmNose && SurfaceSnowVisualLedger.layersFor(pack) > 0) snowy++;
         }

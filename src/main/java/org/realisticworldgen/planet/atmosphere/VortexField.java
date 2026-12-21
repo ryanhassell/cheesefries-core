@@ -334,7 +334,7 @@ final class VortexField {
         return (VortexPhase.mix32(idLow ^ 0x9E3779B9) >>> 16) * (TWO_PI / 65_536.0);
     }
 
-    private static double eyeClearAt(VortexView v, double r) {
+    static double eyeClearAt(VortexView v, double r) {
         double eyeR = v.eyeRadius;
         if (!(eyeR > 0)) return 0;
         return HollandProfile.eyeClear(v.vmax) * (1 - AtmosMath.smooth((r - 0.8 * eyeR) / (0.3 * eyeR)));
@@ -419,14 +419,8 @@ final class VortexField {
         double grow = AtmosMath.smooth((v.vmax - 8.0) / 30.0);
         a.rain += s * rateWall * grow * p;
 
-        // cloud: a central dense overcast to 3 rmw, the cirrus shield out to 6 rmw, the eye cleared
-        double c = 1 - AtmosMath.smooth((r - 3.0 * rmw) / (3.0 * rmw));
-        a.cover = Math.max(a.cover, c * p * (1 - 0.95 * eyeAt));
-        a.high = Math.max(a.high, c * p);
-        a.mid = Math.max(a.mid, 0.9 * c * p);
-        a.low = Math.max(a.low, AtmosMath.clamp(0.5 * c + 0.6 * s, 0, 1) * p);
         a.eye = Math.max(a.eye, eyeAt * p);
-        a.optical += 5.0 * c * p * (1 - 0.95 * eyeAt);
+        TropicalClouds.add(v, dx, dz, r, s, eyeAt, a);
     }
 
     // ----------------------------------------------------------------------------------------------- virtual cells

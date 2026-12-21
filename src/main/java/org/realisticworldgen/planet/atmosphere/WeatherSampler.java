@@ -47,7 +47,8 @@ import java.util.Map;
  *       clamped edge cell on a bounded map and wrap on a torus; a point outside a window reads the window's nearest edge
  *       cell. Object contributions are analytic: {@link CellShape} for rain and towers, {@link GustRing} for rings.</li>
  *   <li><b>Column height.</b> {@code airC = Ts − Γ·min(y − h̄, zTrop)} (isothermal above the tropopause, revision 2),
- *       {@code Γ = 0.09 °C per block}; {@code y} is never clamped to the build range. {@code surfaceC} comes from
+ *       {@code Γ = 0.09 °C per block}. The thermal reference is at least sea level in each contributing column.
+ *       {@code y} is never clamped to the build range. {@code surfaceC} comes from
  *       {@code SurfaceMicroclimate.solve} through {@link AtmosphereInputs}.</li>
  *   <li><b>Sub-grid texture.</b> Two-octave value noise carried by the wind in two bounded-age copies (the pattern of
  *       {@code Pressure.synopticAt}, period {@link #TEXTURE_PERIOD} ticks, each copy weighted {@code sin²(π·age/period)}
@@ -190,7 +191,8 @@ public final class WeatherSampler {
     // ---- the per-point grid fields, in gather order ------------------------------------------------------------
     static final int F_CL = 0, F_CH = 1, F_CW = 2, F_PR = 3, F_RF = 4, F_FZ = 5, F_FOG = 6, F_RC = 7, F_DZ = 8,
             F_WX = 9, F_WZ = 10, F_TS = 11, F_RH = 12, F_CAPE = 13, F_PP = 14, F_HM = 15, F_LCL = 16, F_EL = 17,
-            F_CM = 18, F_CU = 19, F_TDAY = 20, F_LIQUID = 21, F_WARM = 22, F_WARM_DZ = 23, NF = 24;
+            F_CM = 18, F_CU = 19, F_TDAY = 20, F_LIQUID = 21, F_WARM = 22, F_WARM_DZ = 23, F_PELLETS = 24, F_SLEET = 25,
+            F_AIR_Y = 26, NF = 27;
 
     // The point packet carries local moisture and open-water share, but not the ledger's
     // regional tent average. Approximate its downscale against neutral ground, with the
@@ -206,11 +208,24 @@ public final class WeatherSampler {
 
     /** Decoded log bytes (cloud water, rate), so a gather never calls {@code pow}. */
     private static final float[] WATER_TABLE = new float[256], RATE_TABLE = new float[256];
+    // Refreezing threshold by upper temperature, from just inside a warm nose
+    // to the top of the frame's temperature range. Reuse the ledger's law.
+    private static final double MIN_NOSE = -11.75;
+    private static final double[] PELLET_C = new double[79];
 
     static {
         for (int i = 0; i < 256; i++) {
             WATER_TABLE[i] = FrameQuantizer.logValue(i, FrameQuantizer.WATER_X0);
             RATE_TABLE[i] = FrameQuantizer.logValue(i, FrameQuantizer.RATE_X0);
+        }
+        for (int i = 0; i < PELLET_C.length; i++) {
+            double cold = -100, warm = 0;
+            for (int j = 0; j < 16; j++) {
+                double mid = (cold + warm) * .5;
+                if (AtmosColumn.sleet(MIN_NOSE + i, mid)) cold = mid;
+                else warm = mid;
+            }
+            PELLET_C[i] = cold;
         }
     }
 
@@ -313,7 +328,7 @@ public final class WeatherSampler {
     /**
      * Fills {@code out} (a new sample when null) with the weather at block {@code (x, y, z)} and {@code tick}.
      * {@code groundY} is the caller's ground height at {@code (x, z)}; NaN means "the frame's mean surface". It refines
-     * valley fog, base clamping and {@code inCloud} only. {@code y} may be any height, including above the build top.
+     * precipitation phase at landing, valley fog, base clamping and {@code inCloud}. {@code y} may be any height.
      * {@code b} may be null (then {@code a} is used for both); with {@code a} null the sample is the neutral calm, clear
      * sea-level day. {@code surface} may be null.
      */
@@ -573,7 +588,7 @@ public final class WeatherSampler {
         s.tendencyHpaPerMin = 0;
         s.windX = s.windZ = s.gust = 0;
         s.rainMmPerTick = s.snowMmPerTick = s.rainIntensity = s.snowIntensity = 0;
-        s.freezingRain = s.hailMm = s.virga = s.drizzle = s.marineAir = 0;
+        s.sleet = s.freezingRain = s.hailMm = s.virga = s.drizzle = s.marineAir = 0;
         s.cloudLow = s.cloudMid = s.cloudHigh = s.cloudConvective = 0;
         float sea = (float) CloudGeometry.SEA_Y;
         s.cloudBaseY = s.cloudTopY = sea;
@@ -712,7 +727,9 @@ public final class WeatherSampler {
         out.w = r.wQ() * FrameQuantizer.UPDRAFT_STEP;
         out.core = RATE_TABLE[r.coreQ()];
         out.flash = r.flashQ() * FrameQuantizer.FLASH_STEP;
-        out.hail = r.hailQ() * FrameQuantizer.HAIL_STEP;
+        // Updrafts can outlive their water. Gate each source before interpolation so rain from
+        // another frame, another cell or the background cannot deliver a dry cell's hail.
+        out.hail = out.core > 0 ? r.hailQ() * FrameQuantizer.HAIL_STEP : 0;
         out.base = r.baseY();
         out.top = r.topY();
         out.el = r.elY();
@@ -1387,6 +1404,7 @@ public final class WeatherSampler {
 
         /** Grid column and row of the last {@link #locate}, the first of the four B-spline taps less one. */
         private int gix, giz;
+        private double fracX, fracZ;
 
         /**
          * Sets {@link #gix}, {@link #giz} and the basis weights {@link #bx}, {@link #bz} of block {@code (x, z)} in frame
@@ -1407,8 +1425,10 @@ public final class WeatherSampler {
             }
             gix = (int) Math.floor(gx);
             giz = (int) Math.floor(gz);
-            basis(gx - gix, bx);
-            basis(gz - giz, bz);
+            fracX = gx - gix;
+            fracZ = gz - giz;
+            basis(fracX, bx);
+            basis(fracZ, bz);
             return !(f.cellsX <= 0 || f.cellsZ <= 0 || f.grid.length < f.cellsX * f.cellsZ * WeatherFrame.CELL_BYTES);
         }
 
@@ -1459,6 +1479,10 @@ public final class WeatherSampler {
                     acc[F_PR] += rate;
                     double liquid = rate * ((g[o + 4] & 0xFF) * FrameQuantizer.COVER_STEP);
                     acc[F_LIQUID] += liquid;
+                    if ((flags & (1 << WeatherFrame.FLAG_SLEET)) != 0) {
+                        acc[F_PELLETS] += rate - liquid;
+                        acc[F_SLEET] += wgt * (1 - (g[o + 4] & 0xFF) * FrameQuantizer.COVER_STEP);
+                    }
                     if ((flags & (1 << WeatherFrame.FLAG_FREEZING)) == 0) {
                         acc[F_WARM] += liquid;
                         acc[F_WARM_DZ] += liquid * ((flags >> WeatherFrame.FLAG_DRIZZLE) & 1);
@@ -1476,7 +1500,10 @@ public final class WeatherSampler {
                     acc[F_RH] += wgt * (g[o + 9] & 0xFF) * FrameQuantizer.COVER_STEP;
                     acc[F_CAPE] += wgt * (g[o + 10] & 0xFF) * FrameQuantizer.CAPE_STEP;
                     acc[F_PP] += wgt * g[o + 11] * FrameQuantizer.PPRIME_STEP;
-                    acc[F_HM] += wgt * (short) (((g[o + 12] & 0xFF) << 8) | (g[o + 13] & 0xFF));
+                    int height = (short) (((g[o + 12] & 0xFF) << 8) | (g[o + 13] & 0xFF));
+                    acc[F_HM] += wgt * height;
+                    // Clamp before interpolation: a deep seabed must not cancel an adjacent hillside.
+                    acc[F_AIR_Y] += wgt * Math.max(CloudGeometry.SEA_Y, height);
                     acc[F_LCL] += wgt * (g[o + 14] & 0xFF) * FrameQuantizer.LCL_STEP;
                     acc[F_EL] += wgt * (g[o + 15] & 0xFF) * FrameQuantizer.EL_STEP;
                     acc[F_CM] += wgt * (g[o + 16] & 0xFF) * FrameQuantizer.COVER_STEP;
@@ -1578,6 +1605,33 @@ public final class WeatherSampler {
         /** The summed gust-ring wind and the strongest ring cooling at the point. */
         double ringWx, ringWz, ringCool;
 
+        // Same four thermal donors as PrecipitationLedger. The spline spreads
+        // neighbouring mountain and valley temperatures across the snowline.
+        // Only read them on a wet slope. Missing codes retain the old split.
+        private double known, upperSum, groundSum;
+
+        private void thermalColumn(WeatherFrame frame, double share, double ground) {
+            if (share <= 0 || !c.locate(frame, x, z)) return;
+            boolean wrap = frame.topology == PlanetConfig.Topology.WRAPPED;
+            byte[] g = frame.grid;
+            for (int j = 0; j < 2; j++) {
+                int iz = localAxis(c.giz + j, frame.originZ, frame.cellsZ, frame.globalCellsZ, wrap);
+                double row = share * (j == 0 ? 1 - c.fracZ : c.fracZ);
+                for (int i = 0; i < 2; i++) {
+                    int ix = localAxis(c.gix + i, frame.originX, frame.cellsX, frame.globalCellsX, wrap);
+                    int o = (iz * frame.cellsX + ix) * WeatherFrame.CELL_BYTES;
+                    double upper = FrameQuantizer.upperValue(g[o + 5], g[o + 18]);
+                    if (Double.isNaN(upper)) continue;
+                    double w = row * (i == 0 ? 1 - c.fracX : c.fracX);
+                    int h = (short) (((g[o + 12] & 255) << 8) | (g[o + 13] & 255));
+                    double temp = FrameQuantizer.tsValue(g[o + 8], g[o + 18]);
+                    groundSum += w * AtmosColumn.columnTemperature(temp, Math.max(h, CloudGeometry.SEA_Y), ground);
+                    upperSum += w * upper;
+                    known += w;
+                }
+            }
+        }
+
         /** Ticks the newer frame's grid gather is advected upwind (0 normally). */
         final double extrapolate;
 
@@ -1664,6 +1718,7 @@ public final class WeatherSampler {
                         cloudW = Math.max(cloudW, 0.4 * va.cover);
                         lowRaw *= 1 - 0.95 * va.eye;
                         midRaw *= 1 - 0.7 * va.eye;
+                        highRaw *= 1 - 0.92 * va.eye;
                     } else {
                         va = null;
                     }
@@ -1750,7 +1805,7 @@ public final class WeatherSampler {
                     double sh = CellShape.weight(aa.x(), aa.z(), l.r, l.lobe);
                     cellRain += l.core * sh;
                     virgaRate += l.core * sh * virgaShare / Math.max(1e-6, 1 - virgaShare);
-                    hail = Math.max(hail, l.hail * sh);
+                    hail = Math.max(hail, l.hail * sh * (va == null ? 1 : 1 - va.eye));
                     if (parts != null && sh > 0) {
                         int k = parts.slot(ci, l.id);
                         if (k >= 0) parts.rain[k] = l.core * sh;
@@ -1824,8 +1879,11 @@ public final class WeatherSampler {
             // ---- temperatures
             double ts = f[F_TS] - ringCool;
             double zTrop = CloudGeometry.tropopause(tDay);
-            double airC = ts - GAMMA * Math.min(y - hm, zTrop);
-            double groundAir = ts + GAMMA * (hm - ground);
+            double boundary = AtmosMath.clamp(lerp(c.pa[F_AIR_Y], c.pb[F_AIR_Y], alpha),
+                    CloudGeometry.SEA_Y, CloudGeometry.TOP_Y);
+            double airC = ts - GAMMA * Math.min(y - boundary, zTrop);
+            double lapse = Double.isFinite(groundIn) ? GAMMA * (boundary - Math.max(CloudGeometry.SEA_Y, ground)) : 0;
+            double groundAir = ts + lapse;
 
             // ---- precipitation
             // The moving cores and vortex rates are evaluated here, so they still use the
@@ -1849,8 +1907,6 @@ public final class WeatherSampler {
                 total = rain + snow;
                 drizzleRate = AtmosMath.clamp(drizzleRate - f[F_WARM_DZ] * loss * outsideEye, 0, total);
             }
-            double rainI = 1 - StrictMath.exp(-rain / P0);
-            double snowI = 1 - StrictMath.exp(-snow / P0);
             double stratVirga = 0.25 * (1 - rh) * (1 - rh);
             virgaRate += stratRate * stratVirga / Math.max(1e-6, 1 - stratVirga);
             double drizzle = total > 0 ? drizzleRate / total : 0;
@@ -1864,6 +1920,65 @@ public final class WeatherSampler {
                 double localRain = (cellRain * outsideEye + (va == null ? 0 : va.rain)) * rainFrac;
                 freezing = Math.min(freezing, (coldGrid + localRain * freezing) / rain);
             }
+
+            double outside = va == null ? 1 : 1 - va.eye;
+            double local = cellRain * outside + (va == null ? 0 : va.rain);
+            double pellets = outside * f[F_PELLETS] + local * f[F_SLEET];
+            double gridLiquid = f[F_LIQUID] - gridLoss;
+            if (total > 0 && Math.abs(lapse) > 1e-6) {
+                // At mean terrain the delivered split is authoritative. Ease into the ledger's
+                // +/-2 C transition as local relief becomes significant. Do this after the
+                // eye and dry-land losses so changing altitude cannot change delivered water.
+                double weight = AtmosMath.smooth(Math.abs(lapse) / 2);
+                double liquid = AtmosColumn.rainFraction(groundAir);
+                // A warm regional surface has neither ice flag, even when a higher
+                // slope is in a shallow cold layer. RegionalAir relaxes Ta toward
+                // day - 16. Where that profile still supports melted drops, keep
+                // incoming liquid without inventing a freezing-rain hazard.
+                if (lapse < 0 && groundAir < 2 && tDay > 2) {
+                    double warm = AtmosMath.smooth((tDay - 2) / 4);
+                    liquid = lerp(liquid, 1, warm * (1 - refrozenShare(tDay - 16, groundAir)));
+                }
+                // Older packets identify inversions but omit upper-air temperature. Preserve
+                // their liquid on a cold slope unless even RegionalAir's warmest upper layer
+                // refreezes it. Existing pellets melt only on the warm side of the snowline.
+                double refreeze = freezing > 0 && lapse < 0 ? refrozenShare(tDay + 2, groundAir) : 0;
+                double melt = lapse > 0 ? AtmosMath.smooth(groundAir / 2) : 0;
+                double gridIce = Math.max(0, f[F_LIQUID] - f[F_WARM]);
+                double localIce = rainFrac * f[F_FZ];
+                gridLiquid = terrainLiquid(gridP - gridLoss, gridLiquid, gridIce, f[F_PELLETS],
+                        weight, liquid, refreeze, melt, lapse);
+                rainFrac = terrainLiquid(1, rainFrac, localIce, f[F_SLEET], weight, liquid, refreeze, melt, lapse);
+                rain = AtmosMath.clamp(outside * gridLiquid + local * rainFrac, 0, total);
+                snow = total - rain;
+                double frozen = outside * gridIce + local * localIce;
+                double converted = refreeze * weight * frozen;
+                pellets = pellets * (1 - weight * melt) + converted;
+                freezing = rain > 0 ? Math.min(freezing, (frozen - converted) / rain) * (1 - weight * melt) : 0;
+
+                double surfaceY = Math.max(ground, CloudGeometry.SEA_Y);
+                thermalColumn(a, 1 - alpha, surfaceY);
+                thermalColumn(b, alpha, surfaceY);
+                if (known > 0) {
+                    // Smooth the ledger's -12 C melt threshold across a quantization
+                    // step. Ice pellets belong to the solid budget exactly once.
+                    double ta = upperSum / known, column = groundSum / known;
+                    double nose = AtmosMath.smooth((ta + 12) / 2.5 + .5) * AtmosMath.smooth(1 - column);
+                    double solidIce = nose * refrozenShare(ta, column);
+                    double liquidIce = nose - solidIce;
+                    double share = (1 - nose) * AtmosColumn.rainFraction(column) + liquidIce;
+                    double blend = Math.min(1, known) * weight;
+                    double glaze = lerp(freezing * rain, total * liquidIce * AtmosMath.smooth(-column), blend);
+                    gridLiquid = lerp(gridLiquid, (gridP - gridLoss) * share, blend);
+                    rainFrac = lerp(rainFrac, share, blend);
+                    rain = lerp(rain, total * share, blend);
+                    snow = total - rain;
+                    pellets = lerp(pellets, total * solidIce, blend);
+                    freezing = rain > 0 ? glaze / rain : 0;
+                }
+            }
+            double rainI = 1 - StrictMath.exp(-rain / P0);
+            double snowI = 1 - StrictMath.exp(-snow / P0);
 
             // ---- covers with texture
             double cloudLow = AtmosMath.clamp(lowRaw * texMul, 0, 1);
@@ -1982,6 +2097,7 @@ public final class WeatherSampler {
             s.rainIntensity = out(rainI, 0, 0, 1);
             s.snowIntensity = out(snowI, 0, 0, 1);
             s.freezingRain = out(freezing * smoothRain(rain), 0, 0, 1);
+            s.sleet = snow > 0 ? out(snowI * pellets / snow, 0, 0, snowI) : 0;
             s.hailMm = out(hail, 0, 0, 200);
             s.virga = out(1 - StrictMath.exp(-virgaRate / P0), 0, 0, 1);
             s.drizzle = out(drizzle, 0, 0, 1);
@@ -2031,7 +2147,7 @@ public final class WeatherSampler {
                 parts.texMul = texMul;
                 parts.gridRate = gridP - gridLoss;
                 parts.cellRate = cellRain;
-                parts.gridLiquid = f[F_LIQUID] - gridLoss;
+                parts.gridLiquid = gridLiquid;
                 parts.cellLiquid = cellRain * rainFrac;
                 parts.rainFrac = total > 0 ? rain / total : rainFrac;
                 parts.convective = convective;
@@ -2259,6 +2375,22 @@ public final class WeatherSampler {
     /** "Cover above 0.5" (4.1) as a narrow ramp from 0.45 to 0.55. */
     static double coverIn(double cover) {
         return AtmosMath.smooth((cover - 0.45) / 0.1);
+    }
+
+    /** Blend over two degrees so a moving front cannot flip a whole shower in one tick. */
+    private static double refrozenShare(double upper, double ground) {
+        double x = AtmosMath.clamp(upper - MIN_NOSE, 0, PELLET_C.length - 1);
+        int i = Math.min((int) x, PELLET_C.length - 2);
+        double threshold = lerp(PELLET_C[i], PELLET_C[i + 1], x - i);
+        return AtmosMath.smooth((threshold - ground + 1) / 2);
+    }
+
+    /** Keep ordinary rain and snow separate from liquid and solid inversion products. */
+    private static double terrainLiquid(double total, double rain, double glaze, double pellets, double weight,
+                                        double liquid, double refreeze, double melt, double lapse) {
+        double ordinary = Math.max(0, total - glaze - pellets) * liquid;
+        double target = ordinary + (1 - refreeze) * glaze + melt * pellets;
+        return lerp(rain, lapse < 0 ? Math.min(rain, target) : Math.max(rain, target), weight);
     }
 
     /** Freezing rain needs rain: a share that ramps in with the first trace of rain. */

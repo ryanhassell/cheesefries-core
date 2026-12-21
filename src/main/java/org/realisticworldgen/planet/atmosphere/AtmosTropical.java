@@ -78,7 +78,7 @@ public final class AtmosTropical {
     public static final double STEER_SHARE = 0.6, SUM_CAP_MPS = 140.0;
     /** Cyclone ids and draws: hash salts. */
     static final long ID_SALT = 0x6E3A5C91D2F40B78L, DRAW_SALT = 0x1F94B7C3A60D825EL, SPONT_SALT = 0x93D2E1A47B5C0F66L,
-            SIZE_SALT = 0x4A7B1D93E5C2F801L, ARMS_SALT = 0xC1E49A27B38D605FL, PHASE_SALT = 0x2B8F6D04A1E97C35L,
+            SIZE_SALT = 0x4A7B1D93E5C2F801L,
             SPREAD_SALT = 0xD7603BA9F4128E5CL;
 
     /** What a step of the tropical stepping did (counts and water, for the soak, the readout and the tests). */
@@ -370,7 +370,7 @@ public final class AtmosTropical {
         vz[i] = z;
     }
 
-    private static int senseOf(TropicalCyclone c, AtmosTopology topo) {
+    static int senseOf(TropicalCyclone c, AtmosTopology topo) {
         int s = HollandProfile.sense(topo.north(c.x, c.z));
         return c.anticyclonic ? -s : s;
     }
@@ -413,6 +413,7 @@ public final class AtmosTropical {
         }
         if (genesis) genesis(ctx);
         st.cyclones.sort(Comparator.comparingLong(c -> c.id));
+        TropicalClouds.project(st, ctx.topo, ctx.diag);
     }
 
     /** Bilinear nodes of a block position (the stencil of {@link AtmosSystems#steering}): clamped at a bounded edge. */
@@ -977,8 +978,9 @@ public final class AtmosTropical {
         c.z = z;
         c.vmax = BIRTH_VMAX;
         c.sizeFactor = 0.8 + 0.5 * AtmosMath.unit(id, SIZE_SALT, 0, 0);
-        c.arms = 2 + (int) (3.0 * AtmosMath.unit(id, ARMS_SALT, 0, 0));
-        c.bandPhase = VortexPhase.TWO_PI * AtmosMath.unit(id, PHASE_SALT, 0, 0);
+        // Share the packet's low-id spiral with the sky, virtual towers and local rain.
+        c.arms = VortexField.arms((int) id);
+        c.bandPhase = VortexField.bandPhase0((int) id);
         c.rmw = HollandProfile.rmwFor(c.vmax, c.sizeFactor);
         c.b = HollandProfile.shapeB(c.vmax, shapeSpread(id));
         c.stage = TropicalCyclone.Stage.DISTURBANCE;

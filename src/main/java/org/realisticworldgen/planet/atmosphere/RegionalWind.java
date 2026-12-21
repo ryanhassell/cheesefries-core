@@ -47,6 +47,14 @@ final class RegionalWind {
         int cells = Math.clamp((int) Math.round(side / 17200.0), 2, Math.max(2, n / 15));
         int lows = Math.max(2, (int) Math.round(cells * .67));
         int eddies = Math.max(3, (int) Math.round(cells * 1.41));
+        // Two overlapping, slow pressure patterns allow a ridge to stall
+        // across several sun cycles and break up as upstream conditions change.
+        double epochTime = tick * speed / (1.65 * Year.TICKS_A_DAY);
+        long epoch = (long) Math.floor(epochTime);
+        long key = seed ^ 0x6865617477617665L;
+        double transition = AtmosMath.smooth(epochTime - epoch);
+        int belts = Math.max(2, cells / 2);
+        double anchor = travel(tick, side, .045, speed);
         double base = mean(seed ^ MASS, cells);
         double shear = mean(seed ^ SHEAR, lows);
         double low = mean(seed ^ LOW, lows);
@@ -68,6 +76,10 @@ final class RegionalWind {
             for (int i = row; i < row + n; i++) {
                 double u = (i - row + .5) / n;
                 double x0 = u - motion;
+                double prev = field(key + epoch, u - anchor, v, belts);
+                double next = field(key + epoch + 1, u - anchor, v, belts);
+                double blocking = prev + (next - prev) * transition;
+                d.blocking[i] = (float) blocking;
                 // Correlated displacements shear the boundary into strands and arcs.
                 // Independent translations change the shape as well as its position.
                 double bx = Math.clamp(field(seed ^ LOW, u - drift, v + meridian, lows) - low, -1, 1);
@@ -105,14 +117,17 @@ final class RegionalWind {
                 double active = AtmosMath.smooth(activity / .83);
                 double front = lift * active * (.87 + .06 * wet + .04 * marine + .03 * winter);
                 d.frontal[i] = (float) Math.clamp(front, 0, 1);
-                d.pPrime[i] = (float) (-4 * trough - 5 * bz + 4 * bx - 4 * front - 4 * falloff
+                d.pPrime[i] = (float) (4 * blocking - 4 * trough - 5 * bz + 4 * bx - 4 * front - 4 * falloff
                         - land * (1.2 * sun + warmth - winter));
 
                 // Wind converges on the trough. Flow aloft follows the unblocked
                 // current while surface flow slows over land and turns along ridges.
                 double east = jet + 2.5 * cz - 2.2 * across + 2 * front;
                 double south = 4 * bx - 2.5 * cx + 3.2 * across * turn;
-                d.steerX[i] = (float) east;
+                // An upper jet crosses the warm edge of the frontal zone. The
+                // sheltered surface flow below still responds to land drag.
+                double jetStreak = (3 + 5 * active) * (.38 + .62 * lift) * (.55 + .45 * Math.abs(turn));
+                d.steerX[i] = (float) (east + jetStreak);
                 d.steerZ[i] = (float) south;
                 double drag = .86 - land * (.22 + .09 * wet) + .06 * marine;
                 double x = (east - 2.4 * across) * drag;

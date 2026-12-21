@@ -36,21 +36,28 @@ public record AtmosphereNow(boolean ready, long sourceId, long generation, long 
     public record Player(float rain, float snow, float hailMm, float windX, float windZ, float skyDarkness,
                          float cloudLow, float cloudMid, float cloudHigh, float cloudConvective, float lightningPotential,
                          float freezingRain, float fogDensity, float sunOcclusion, float rainMm, float snowMm,
+                         float virga, float sleet) {
+        /** Compatible constructor for existing render and probe callers. */
+        public Player(float rain, float snow, float hailMm, float windX, float windZ, float skyDarkness,
+                         float cloudLow, float cloudMid, float cloudHigh, float cloudConvective, float lightningPotential,
+                         float freezingRain, float fogDensity, float sunOcclusion, float rainMm, float snowMm,
                          float virga) {
+            this(rain, snow, hailMm, windX, windZ, skyDarkness, cloudLow, cloudMid, cloudHigh, cloudConvective, lightningPotential, freezingRain, fogDensity, sunOcclusion, rainMm, snowMm, virga, 0);
+        }
         /** Number of scalars of {@link #toVector}. */
-        public static final int SIZE = 17;
+        public static final int SIZE = 18;
         public static final Player CALM = new Player(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
         /** The scalars in declaration order. */
         public float[] toVector() {
             return new float[] {rain, snow, hailMm, windX, windZ, skyDarkness, cloudLow, cloudMid, cloudHigh,
-                    cloudConvective, lightningPotential, freezingRain, fogDensity, sunOcclusion, rainMm, snowMm, virga};
+                    cloudConvective, lightningPotential, freezingRain, fogDensity, sunOcclusion, rainMm, snowMm, virga, sleet};
         }
 
         /** The inverse of {@link #toVector}. */
         public static Player of(float[] v) {
             return new Player(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13],
-                    v[14], v[15], v[16]);
+                    v[14], v[15], v[16], v.length > 17 ? Math.clamp(v[17], 0, Math.max(0, v[1])) : 0);
         }
 
         /** Wind speed, blocks per tick. */

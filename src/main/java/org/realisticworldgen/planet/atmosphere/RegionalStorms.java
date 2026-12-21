@@ -8,6 +8,20 @@ final class RegionalStorms {
     // Owned by one single-writer RegionalAtmosphere. No static reachability into a discarded planet.
     private HazardGrid buffers;
 
+    // 20 ticks/s. Reserve the longer part of the range for unstable air
+    // without restarting a cell's age if it intensifies during its life.
+    static long naturalLife(double cape, double draw) {
+        double organized = AtmosMath.smooth((cape - 500) / 1100);
+        return 12000 + (long) (12000 * (draw + .63 * organized * (1 - draw)));
+    }
+
+    static double propagation(ConvectiveCell.Kind kind, double x, double z) {
+        if (kind != ConvectiveCell.Kind.SUPERCELL && kind != ConvectiveCell.Kind.THUNDER) return 1;
+        double speed = StrictMath.hypot(x, z);
+        double limit = kind == ConvectiveCell.Kind.SUPERCELL ? 3.6 : 5.6;
+        return speed <= limit ? 1 : limit / speed;
+    }
+
     void advance(AtmosStatics terrain, long seed, StepInput input, AtmosState next,
                  AtmosDiagnostics d, List<PrecipStamp> stamps) {
         AtmosTopology topo = terrain.topology();
@@ -36,8 +50,12 @@ final class RegionalStorms {
             ConvectiveCell c = it.next();
             int i = nearest(topo, c.x, c.z);
             double blend = 1 - StrictMath.exp(-input.span() / 850.0);
-            c.vx += blend * (d.steerX[i] - c.vx);
-            c.vz += blend * (d.steerZ[i] - c.vz);
+            // Organized cores regenerate on their inflow flank. Carry the
+            // centre more slowly than the cirrus and outflow aloft. Store
+            // actual velocity so packet extrapolation and the map agree.
+            double follow = propagation(c.kind, d.steerX[i], d.steerZ[i]);
+            c.vx += blend * (follow * d.steerX[i] - c.vx);
+            c.vz += blend * (follow * d.steerZ[i] - c.vz);
             double travel = input.span() * input.motionScale() / 20;
             double[] p = topo.wrap(c.x + c.vx * travel, c.z + c.vz * travel);
             c.x = p[0];
@@ -85,7 +103,8 @@ final class RegionalStorms {
             c.vz = d.steerZ[i];
             c.id = id;
             c.birthStep = input.step();
-            c.life = 10000 + (long) (12500 * AtmosMath.unit(seed, AtmosMath.LIFE, id, i));
+            double longevity = AtmosMath.unit(seed, AtmosMath.LIFE, id, i);
+            c.life = naturalLife(d.cape[i], longevity);
             c.rTarget = 650 + 1050 * AtmosMath.smooth(d.cape[i] / 2800);
             c.lobePhase = 2 * Math.PI * AtmosMath.unit(seed, AtmosMath.LOBE, id, i);
             c.kind = next.ts[i] < 0 ? ConvectiveCell.Kind.SNOW_SQUALL : ConvectiveCell.Kind.SHOWER;

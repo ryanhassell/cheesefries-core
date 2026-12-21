@@ -69,7 +69,7 @@ public final class AtmosphereTimeline {
      * (wind in blocks per tick: 0.1 m/s). The correction offset never decays faster than half of it.
      */
     static final double[] STEP_BOUND = {0.004, 0.004, 0.02, 0.005, 0.005, 0.0015, 0.0015, 0.0015, 0.0015, 0.0015, 0.004, 0.004, 0.0015,
-            0.0015, 0.004, 0.004, 0.004};
+            0.0015, 0.004, 0.004, 0.004, 0.004};
     /** The bounds the cross-fade length is chosen against: rain, wind (m/s), a cloud cover, air temperature (C), a cell (blocks). */
     static final double RAIN_BOUND = 0.004, WIND_BOUND = 0.1, CLOUD_BOUND = 0.0015, AIR_BOUND = 0.0025, CELL_BOUND = 1.3;
     /**
@@ -913,7 +913,7 @@ public final class AtmosphereTimeline {
 
     private static void clearPrecipitation(float[] v) {
         // AtmosphereNow.Player order, matching the precipitation fields in scale().
-        v[0] = v[1] = v[2] = v[11] = v[14] = v[15] = v[16] = 0;
+        v[0] = v[1] = v[2] = v[11] = v[14] = v[15] = v[16] = v[17] = 0;
     }
 
     /** The fraction of the fade still to run at game time {@code g}, linear (the lowest peak rate for a given length). */
@@ -1125,6 +1125,7 @@ public final class AtmosphereTimeline {
     private void clampSample(WeatherSample s) {
         s.rainIntensity = Math.clamp(s.rainIntensity, 0f, 1f);
         s.snowIntensity = Math.clamp(s.snowIntensity, 0f, 1f);
+        s.sleet = Math.clamp(s.sleet, 0f, Math.max(0, s.snowIntensity));
         s.freezingRain = Math.clamp(s.freezingRain, 0f, 1f);
         s.virga = Math.clamp(s.virga, 0f, 1f);
         s.marineAir = Math.clamp(s.marineAir, 0f, 1f);
@@ -1184,6 +1185,7 @@ public final class AtmosphereTimeline {
         d.snowMmPerTick += (f.snowMmPerTick - n.snowMmPerTick) * t;
         d.rainIntensity += (f.rainIntensity - n.rainIntensity) * t;
         d.snowIntensity += (f.snowIntensity - n.snowIntensity) * t;
+        d.sleet += (f.sleet - n.sleet) * t;
         d.freezingRain += (f.freezingRain - n.freezingRain) * t;
         d.hailMm += (f.hailMm - n.hailMm) * t;
         d.virga += (f.virga - n.virga) * t;
@@ -1385,6 +1387,7 @@ public final class AtmosphereTimeline {
         out[14] = tmp.rainMmPerTick;
         out[15] = tmp.snowMmPerTick;
         out[16] = tmp.virga;
+        out[17] = tmp.sleet;
     }
 
     /** Scales the precipitation fields by {@code precip} and the darkening fields by {@code dark}. */
@@ -1404,6 +1407,7 @@ public final class AtmosphereTimeline {
         s.snowMmPerTick *= p;
         if (s.rainMmPerTick == 0 && s.snowMmPerTick == 0) s.drizzle = 0;
         s.hailMm *= p;
+        s.sleet *= p;
         s.freezingRain *= p;
         s.virga *= p;
         s.skyDarkness *= d;

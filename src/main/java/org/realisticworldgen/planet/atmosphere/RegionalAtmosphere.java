@@ -108,6 +108,8 @@ public final class RegionalAtmosphere {
                 // Command tendencies can change either temperature after the sky pass.
                 // Match the warm-nose rule used by the ledger, even for a passing core.
                 if (d.perturbations != null) d.freezing[i] = AtmosColumn.freezing(next.ta[i], next.ts[i]);
+                // A moving cell may reach a formerly dry grid point between frames.
+                d.rainFrac[i] = (float) AtmosColumn.liquidFraction(next.ta[i], next.ts[i]);
                 total += rain[i];
                 fine += drizzle[i];
                 rain[i] -= drizzle[i];
