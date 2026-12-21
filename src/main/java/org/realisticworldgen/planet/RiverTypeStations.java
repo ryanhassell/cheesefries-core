@@ -80,7 +80,7 @@ public final class RiverTypeStations {
     /** WP1-E: the peat input is on. A package-private switch so a test can flip it and see wave 0's count come back. */
     static boolean PEAT_INPUT = true;
 
-    /** Shortlist the two most numerous site sets once per full walk. Preserve list order,
+    /** Shortlist the three site sets once per full walk. Preserve list order,
      * world-block coordinates and the original face and radial tests, even on a torus.
      * Generated radii are below 256 blocks including the geyser margin, so each site
      * touches at most two 512-block strips. Nothing is retained on the model. */
@@ -91,6 +91,15 @@ public final class RiverTypeStations {
         static final class Band {
             private final List<GeyserBasins.Field> geysers = new ArrayList<>();
             private final List<PeatBogs.Bog> bogs = new ArrayList<>();
+
+            private final List<SulfurFlats.Field> sulfur = new ArrayList<>();
+
+            double heat(int face, double x, double z) {
+                double heat = 0;
+                for (var f : sulfur) if (f.face() == face && Math.hypot(x - f.x(), z - f.z()) <= f.radius())
+                    heat = Math.max(heat, f.heat());
+                return heat;
+            }
 
             boolean basin(int face, double x, double z) {
                 for (var f : geysers) if (f.face() == face
@@ -108,7 +117,16 @@ public final class RiverTypeStations {
         private static int strip(double x) { return (int) Math.floor(x / 512); }
 
         StationFields(List<GeyserBasins.Field> geysers, List<PeatBogs.Bog> bogs) {
+            this(geysers, bogs, List.of());
+        }
+
+        StationFields(List<GeyserBasins.Field> geysers, List<PeatBogs.Bog> bogs, List<SulfurFlats.Field> sulfur) {
             // Pad the shortlist by a block so rounding at a strip edge cannot discard a hit.
+            for (var f : sulfur) {
+                double r = f.radius() + 1;
+                for (int i = strip(f.x() - r); i <= strip(f.x() + r); i++)
+                    bands.computeIfAbsent(i, k -> new Band()).sulfur.add(f);
+            }
             for (var f : geysers) {
                 double r = f.radius() + GEYSER_MARGIN + 1;
                 for (int i = strip(f.x() - r); i <= strip(f.x() + r); i++)
@@ -199,7 +217,8 @@ public final class RiverTypeStations {
         // finished columns, which the braid plan (walkWithoutHeat) is inside the construction of. The stand-in is the one wave 0
         // measured: the station stands inside a bog's radius on the same face.
         java.util.List<PeatBogs.Bog> peatBogs = heatFields && PEAT_INPUT ? model.peatBogs().bogs() : java.util.List.of();
-        StationFields sites = geyser.isEmpty() && peatBogs.isEmpty() ? null : new StationFields(geyser, peatBogs);
+        StationFields sites = geyser.isEmpty() && peatBogs.isEmpty() && sulfur.isEmpty()
+                ? null : new StationFields(geyser, peatBogs, sulfur);
         Set<Integer> deltaMouths = new HashSet<>();
         // Deltas also records drowned mouths to route their channels through the coast.
         // A starved mouth builds no plain. Keep the slope and supply tests in RiverTypeLaw.
@@ -210,6 +229,9 @@ public final class RiverTypeStations {
         List<Double> gap = new ArrayList<>(), deposit = new ArrayList<>(), depositBeside = new ArrayList<>();
         int gapStride = Math.max(1, n / 20000);
         long stationsTotal = 0, tufaSites = 0;
+        // One builder per walk, never shared with another model or a nested walk.
+        // build() snapshots the primitives in a fresh immutable Inputs for each station.
+        var input = RiverTypeLaw.Inputs.builder().bar(bar).shiftRR(RiverPlanform.ANCHOR_SHIFT_LOG10);
         int[] activeLakes = new int[model.lakes.lakes().size()];
         for (int s = 0; s < rp.stemCount(); s++) {
             int[] cells = rp.reachCells(s);
@@ -255,18 +277,35 @@ public final class RiverTypeStations {
             double hardSum = 0, aridSum = 0, lenSum = 0;
             double[] ownLen = forCensus ? RiverTypeRuns.stationLengths(arc) : null;
             int[] nearbyLakes = lakeCounts(arc, lakeAt, activeLakes);
+            double arid = 0;
+            int slot = -1;
+            boolean volcanic = false;
             for (int i = 0; i < total; i++) {
                 int c = cellOf[i];
                 double tt = t[i];
                 int j = rp.index(c);
+                // Stations of a reach are consecutive. Refresh every reach-wide input together,
+                // including the first station of each stem and the first after a shared node.
+                if (i == 0 || c != cellOf[i - 1]) {
+                    slot = floors == null ? -1 : floors.slotOf(c);
+                    volcanic = model.volcanoes != null && model.volcanoes.reaches(c);
+                    double moisture = rivers.moisture(c), temperature = model.temperature(c);
+                    arid = aridOf(moisture);
+                    var prov = model.geology.province(c);
+                    double carb = Math.max(prov == Geology.Province.CARBONATE ? 1 : 0, model.geology.dolomitisation(c));
+                    boolean trough = Glaciation.accumulation(temperature, moisture, Glaciation.MAXIMUM_COOLING) >= TROUGH_ACCUMULATION;
+                    input.D(rivers.depthLimit(c)).phi(model.saturation(c)).coarse(rivers.grain(c)).hard(rivers.hardness(c)).carb(carb)
+                            .relief(rivers.relief(c)).moisture(moisture).temperature(temperature).arid(arid)
+                            .braid(rivers.braid(c)).anast(rivers.anastomosis(c)).label(rp.label(c))
+                            .unitReach(RiverMath.unit(seed, c, 0, 0x6D3E)).unitAn(RiverMath.unit(seed, c, 7, SALT_AN))
+                            .u(RiverMath.unit(seed, c, 11, 0x7E1)).u2(RiverMath.unit(seed, c, 12, 0x7E2))
+                            .frozen(Freezing.freezesMovingWater(temperature)).trough(trough).hasTread(slot >= 0 && floors.tread(slot) > 0);
+                }
                 double halfWidth = rivers.width(c, tt, 0);
                 double Wi = FULL_WIDTH ? 2 * halfWidth : halfWidth;
                 double rho;
                 ValleyFloorLaw.Stop stopL = null, stopR = null;
-                boolean hasTread = false;
-                int slot = floors == null ? -1 : floors.slotOf(c);
                 if (slot >= 0) {
-                    hasTread = floors.tread(slot) > 0;
                     rho = floors.rho(slot, kOf[i], Wi);
                     if (forCensus) {
                         stopL = floors.stop(slot, kOf[i], ValleyFloors.LEFT);
@@ -278,16 +317,11 @@ public final class RiverTypeStations {
                 }
                 double spacing = i == 0 ? arc[1] - arc[0] : i == total - 1 ? arc[i] - arc[i - 1] : (arc[i + 1] - arc[i - 1]) / 2;
                 double S = StationMath.windowSlope(arc, water, i, StationMath.windowBlocks(spacing, Wi));
-                double moisture = rivers.moisture(c), temperature = model.temperature(c);
-                double arid = aridOf(moisture);
-                var prov = model.geology.province(c);
-                double carb = Math.max(prov == Geology.Province.CARBONATE ? 1 : 0, model.geology.dolomitisation(c));
                 double acc = dr.accumulation(c);
                 double springUp = springStart[j] + tt * rp.reachLength(c);
                 // Fields and census picks use world blocks. Face-local distances start at a
                 // different origin and are only appropriate for uncarvedLocal below.
                 int face = grid.face(c);
-                boolean volcanic = model.volcanoes != null && model.volcanoes.reaches(c);
                 double x = 0, z = 0;
                 if (heatFields || volcanic || forCensus) {
                     var pt = rivers.point(c, tt);
@@ -295,7 +329,6 @@ public final class RiverTypeStations {
                     x = block[0];
                     z = block[1];
                 }
-                double heat = 0;
                 // RT-23: the two inputs that were NEUTRAL until the rare valley forms. LAVA: the station stands in a Volcanoes lava lobe or lava field
                 // (the flow the channel cuts through, T26). TROUGH: a PROXY, because Glaciation stores no per-cell trough mask: the reach lies where the
                 // ice of the coldest climate the planet went through accumulated (Glaciation.accumulation at MAXIMUM_COOLING, the recipe R391 reads),
@@ -305,14 +338,9 @@ public final class RiverTypeStations {
                     var place = model.volcanoes.place(x, z);
                     lava = place != null && (place.part() == Volcanoes.Part.LOBE || place.part() == Volcanoes.Part.FIELD);
                 }
-                boolean trough = Glaciation.accumulation(temperature, moisture, Glaciation.MAXIMUM_COOLING) >= TROUGH_ACCUMULATION;
                 double floorWidth = slot >= 0 ? rho * Wi : Double.NaN;
-                for (var f : sulfur) {
-                    if (f.face() != face) continue;
-                    double d = Math.hypot(x - f.x(), z - f.z());
-                    if (d <= f.radius()) heat = Math.max(heat, f.heat());
-                }
                 var band = sites == null ? null : sites.at(x);
+                double heat = band == null ? 0 : band.heat(face, x, z);
                 boolean basin = band != null && band.basin(face, x, z);
                 double peat = band != null && band.peat(face, x, z) ? 1 : 0;
                 int falls1 = 0, lakes3 = nearbyLakes == null ? 0 : nearbyLakes[i];
@@ -326,17 +354,12 @@ public final class RiverTypeStations {
                 boolean mouth = rivers.estuary(c) > 0 || (marine && j == rp.index(cells[m - 1]) && kOf[i] >= 12);
                 double discharge = rivers.discharge(c, tt, acc);
                 boolean swallet = karst != null && (karst.at(c, kOf[i]) || (kOf[i] == 16 && posOf[i] + 1 < m && karst.at(cells[posOf[i] + 1], 0))); // RT-11a: a committed swallet (node 0 of a later reach is this reach's node 16)
-                var in = RiverTypeLaw.Inputs.builder().slope(S).acc(discharge).swallet(swallet).bar(bar).W(Wi)
-                        .D(rivers.depthLimit(c)).phi(model.saturation(c)).coarse(rivers.grain(c)).hard(rivers.hardness(c)).carb(carb)
-                        .relief(rivers.relief(c)).rho(rho).moisture(moisture).temperature(temperature).arid(arid).springUp(springUp)
+                var in = input.slope(S).acc(discharge).swallet(swallet).W(Wi).rho(rho).springUp(springUp)
                         .heat(heat).geyserBasin(basin).falls1km(falls1).lakes3km(lakes3).glacialFallBetween(glacialBetween)
-                        .hangingFall(hanging).terrace(rivers.terrace(c, tt)).hasTread(hasTread)
+                        .hangingFall(hanging).terrace(rivers.terrace(c, tt))
                         .mouth(mouth).delta(mouth && deltaMouths.contains(c))
-                        .canyon(rivers.canyon(c, tt)).slot(rivers.slot(c, tt)).braid(rivers.braid(c)).anast(rivers.anastomosis(c))
-                        .label(rp.label(c)).shiftRR(RiverPlanform.ANCHOR_SHIFT_LOG10)
-                        .unitReach(RiverMath.unit(seed, c, 0, 0x6D3E)).unitAn(RiverMath.unit(seed, c, 7, SALT_AN))
-                        .u(RiverMath.unit(seed, c, 11, 0x7E1)).u2(RiverMath.unit(seed, c, 12, 0x7E2))
-                        .peat(peat).frozen(Freezing.freezesMovingWater(temperature)).lava(lava).trough(trough).floorWidth(floorWidth).build();
+                        .canyon(rivers.canyon(c, tt)).slot(rivers.slot(c, tt))
+                        .peat(peat).lava(lava).floorWidth(floorWidth).build();
                 st[i] = in;
                 if (!forCensus) continue;
                 reachIdx[i] = j;
