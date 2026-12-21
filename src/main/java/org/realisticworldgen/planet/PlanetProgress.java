@@ -260,7 +260,7 @@ public final class PlanetProgress implements Consumer<String> {
         var t=temperature;var m=moisture;
         double warmth=t!=null&&cell<t.length&&Float.isFinite(t[cell])?t[cell]:0;
         double wet=m!=null&&cell<m.length&&Float.isFinite(m[cell])?m[cell]:.5;
-        boolean climateKnown=stages().get(Stage.CLIMATE.ordinal()).state()==State.DONE;
+        boolean climateKnown=finished.get(Stage.CLIMATE.ordinal())!=0;
         var rivers=this.rivers;var lakes=this.lakes;
         Ground kind;
         if(water) kind=warmth<-.55?Ground.FROZEN_OCEAN:sea-ground>28?Ground.DEEP_OCEAN:Ground.OCEAN;
@@ -294,13 +294,34 @@ public final class PlanetProgress implements Consumer<String> {
     /** Cheap client-side rejection for a selected area containing only ocean. The server performs the authoritative search. */
     public boolean spawnRegionHasLand(double centerX,double centerZ,int radius) {
         var g=grid;var h=height;if(g==null||h==null) return false;
-        double radius2=(double)radius*radius;
-        for(int i=0;i<g.count;i++) {
-            if(h[i]<=sea+4) continue;
-            double[] at=g.block(g.face(i),g.x(i),g.z(i));
-            double dx=Math.abs(at[0]-centerX),dz=Math.abs(at[1]-centerZ);
-            if(topology==PlanetConfig.Topology.WRAPPED) {dx=Math.min(dx,side-dx);dz=Math.min(dz,side-dz);}
-            if(dx*dx+dz*dz<=radius2) return true;
+        double r=Math.abs((double)radius),radius2=r*r,cw=g.config.cellWidth();
+        boolean wrapped=topology==PlanetConfig.Topology.WRAPPED;
+        if(wrapped) {
+            centerX=Math.IEEEremainder(centerX,side);
+            centerZ=Math.IEEEremainder(centerZ,side);
+        }
+        // Only cells in the pick's bounding square can pass the exact circle test.
+        // Keep the published height field live and visit each wrapped cell at most once.
+        for(int face=0;face<g.config.faces();face++) {
+            double ox=topology==PlanetConfig.Topology.CUBE?CubeAtlas.originX(side,face):-side*.5;
+            double oz=topology==PlanetConfig.Topology.CUBE?CubeAtlas.originZ(side,face):-side*.5;
+            int x0=(int)Math.floor((centerX-r-ox)/cw),x1=(int)Math.floor((centerX+r-ox)/cw);
+            int z0=(int)Math.floor((centerZ-r-oz)/cw),z1=(int)Math.floor((centerZ+r-oz)/cw);
+            if(wrapped) {
+                x1=Math.min(x1,x0+g.n-1);
+                z1=Math.min(z1,z0+g.n-1);
+            } else {
+                x0=Math.max(0,x0);x1=Math.min(g.n-1,x1);
+                z0=Math.max(0,z0);z1=Math.min(g.n-1,z1);
+            }
+            for(int z=z0;z<=z1;z++) for(int x=x0;x<=x1;x++) {
+                int i=g.index(face,x,z);
+                if(h[i]<=sea+4) continue;
+                double[] at=g.block(face,g.x(i),g.z(i));
+                double dx=Math.abs(at[0]-centerX),dz=Math.abs(at[1]-centerZ);
+                if(wrapped) {dx=Math.min(dx,side-dx);dz=Math.min(dz,side-dz);}
+                if(dx*dx+dz*dz<=radius2) return true;
+            }
         }
         return false;
     }

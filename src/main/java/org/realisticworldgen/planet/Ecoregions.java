@@ -325,7 +325,9 @@ public final class Ecoregions {
         double lx=latitude(face,u+step,v)-latitude(face,u-step,v),lz=latitude(face,u,v+step)-latitude(face,u,v-step);
         double gradient=Math.hypot(lx,lz);
         if(gradient<1e-9) return 0;
-        double sign=latitude(face,u,v)>=0?1:-1;
+        // Wrap only the hemisphere. Differencing wrapped latitudes above would
+        // reverse the slope's aspect where the stencil straddles a polar seam.
+        double sign=planet.climateLatitude(face,u,v)>=0?1:-1;
         // dot(downslope, equatorward): downslope is -grad(h) and equatorward is -sign*grad(lat), so the two
         // minus signs cancel and what is left is the sign of the hemisphere.
         double facing=sign*(hx*lx+hz*lz)/(slope*gradient);

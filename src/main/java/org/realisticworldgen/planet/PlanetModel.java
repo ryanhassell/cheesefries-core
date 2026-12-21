@@ -2577,9 +2577,16 @@ public final class PlanetModel {
     public double regionalTemperature(int face,double u,double v) {
         double t=fieldNoise(seed+17,face,u,v,2.8)*.9;
         if(!config.latitude()) return t;
-        double latitude=config.topology()==PlanetConfig.Topology.CUBE
-                ? Math.asin(CubeProjection.direction(face,u,v).y())/(Math.PI/2) : v;
-        return .9-1.9*Math.abs(latitude)+t*.25;
+        return .9-1.9*Math.abs(climateLatitude(face,u,v))+t*.25;
+    }
+    /** Physical latitude for temperature and hemisphere. A column across a wrapped seam
+     *  repeats the same climate even when a caller keeps continuous face coordinates. */
+    double climateLatitude(int face,double u,double v) {
+        if(config.topology()==PlanetConfig.Topology.CUBE)
+            return Math.asin(CubeProjection.direction(face,u,v).y())/(Math.PI/2);
+        if(config.topology()==PlanetConfig.Topology.WRAPPED && (v < -1 || v >= 1))
+            return v-2*Math.floor((v+1)/2);
+        return v;
     }
     public double landFraction() {
         int land=0;for(float h:height) if(h>config.seaLevel()) land++;
