@@ -20,10 +20,6 @@ final class RegionalAir {
         double daily = cosine(Math.floorMod(sunTick, Year.TICKS_A_DAY) / (double) Year.TICKS_A_DAY - .32);
         double year = Math.floorMod(tick, Year.TICKS) / (double) Year.TICKS;
         double summer = cosine(year - Year.SUMMER), winter = cosine(year - Year.WINTER);
-        // A weak travelling warm sector breaks up uniform clear air. Whole wavelengths close on a torus.
-        double phase = Math.floorMod(tick, 48000) / 48000.0 + ((seed * 0x9e3779b97f4a7c15L) >>> 11) * 0x1.0p-53;
-        double waveNumber = (double) Math.max(1, grid.n() / 24) / grid.n();
-
         double rowClimate = 0;
         for (int i = 0; i < grid.count(); i++) {
             int x = grid.x(i), z = grid.z(i);
@@ -37,7 +33,9 @@ final class RegionalAir {
             }
             double day = Math.clamp(rowClimate + SeasonalTemperature.CELSIUS_PER_MODEL_UNIT * terrain.tModel(i),
                     -64, 63.5);
-            double sector = cosine(waveNumber * (x + z) - phase - .25);
+            // Moist air moves with the pressure system, rather than a separate
+            // diagonal wave cutting the same stripes across every weather map.
+            double sector = Math.clamp(.16 * finite(d.steerZ[i], 0) - .025 * finite(d.pPrime[i], 0), -1, 1);
             double front = unit(d.frontal[i]);
             double low = Math.clamp(-finite(d.pPrime[i], 0) / 14, -1, 1);
 

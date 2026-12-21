@@ -89,7 +89,10 @@ final class RegionalSky {
         d.lowType[i] = type;
         d.cloudLow[i] = (float) low;
         d.cloudMid[i] = (float) Math.min(.97, .12 * humid * patch + .42 * deck * forcing + .57 * strength);
-        d.cloudHigh[i] = (float) Math.min(.88, .18 * patch * humid + .20 * front + .29 * strength
+        // A broad ice shield leads the narrower rain-producing core. Keep
+        // the shield visible across small breaks in the low deck.
+        double shield = ramp(-d.pPrime[i], .5, 9) * (.62 + .38 * humid);
+        d.cloudHigh[i] = (float) Math.min(.88, .10 * patch * humid + .14 * front + .24 * strength + .49 * shield
                 + .16 * ramp(next.h[i], .02, .8) + .09 * instability * ramp(d.el[i], 120, 420));
         d.fog[i] = fog;
         // Match the ledger's warm layer above subzero surface air, including for a passing convective core.
@@ -114,7 +117,7 @@ final class RegionalSky {
         return t * t * (3 - 2 * t);
     }
 
-    private static double texture(long seed, double x, double z, int period) {
+    static double texture(long seed, double x, double z, int period) {
         long a = (long) Math.floor(x), b = (long) Math.floor(z);
         double u = ramp(x - a, 0, 1), v = ramp(z - b, 0, 1);
         if (period > 0) {
@@ -128,7 +131,7 @@ final class RegionalSky {
         return top * (1 - v) + bottom * v;
     }
 
-    private static double noise(long seed, long x, long z) {
+    static double noise(long seed, long x, long z) {
         long h = seed ^ (x * 0x9e3779b97f4a7c15L + z * 0xd1b54a32d192ed03L);
         h = (h ^ (h >>> 30)) * 0xbf58476d1ce4e5b9L;
         h = (h ^ (h >>> 27)) * 0x94d049bb133111ebL;

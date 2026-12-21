@@ -152,4 +152,35 @@ class RegionalWindTests {
         System.out.printf("Front sample count %d, positive %.3f%%, >=0.5 %.3f%%, peak %.4f%n",
                 total, 100.0 * active / total, 100.0 * strong / total, peak);
     }
+
+    @Test void pressureOverOpenWaterDoesNotRepeatInBelts() throws Exception {
+        // Check the dominant east-west mode relative to *all* pressure
+        // variance. A repeated trough placed half the power in one frequency.
+        int n=128;
+        var t=terrain(n,131072,true,false,0,.7f,0);
+        for(long tick:new long[]{0,20500,144000}) {
+            var d=sample(t,tick,1);
+            double total=0, peak=0;
+            for(int z=0;z<n;z++) {
+                double mean=0;
+                for(int x=0;x<n;x++) mean+=d.pPrime[z*n+x]/n;
+                for(int x=0;x<n;x++) total+=Math.pow(d.pPrime[z*n+x]-mean,2);
+            }
+            // A single hemispheric high or low is desirable. Check repeated waves only.
+            for(int k=2;k<n/2;k++) {
+                double mode=0;
+                for(int z=0;z<n;z++) {
+                    double a=0,b=0;
+                    for(int x=0;x<n;x++) {
+                        double phase=2*Math.PI*k*x/n;
+                        a+=Math.cos(phase)*d.pPrime[z*n+x];
+                        b+=Math.sin(phase)*d.pPrime[z*n+x];
+                    }
+                    mode+=2*(a*a+b*b)/n;
+                }
+                peak=Math.max(peak,mode);
+            }
+            assertTrue(total>n*n && peak < .36*total, "Dominant wave fraction "+peak/total);
+        }
+    }
 }

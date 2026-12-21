@@ -24,6 +24,12 @@ public final class WeatherFrame {
     /** Bytes of one atmos cell in the grid (4.3, revision 2). */
     public static final int CELL_BYTES = 19;
 
+    // An overview can read every column. Decode the 256 possible rate bytes once.
+    private static final float[] RATES = new float[256];
+    static {
+        for (int i = 0; i < RATES.length; i++) RATES[i] = FrameQuantizer.logValue(i, FrameQuantizer.RATE_X0);
+    }
+
     /** Gap, in blocks, a window keeps around its box for the cell and system lists (4.3: cells within 26 km, systems within 60 km). */
     static final double CELL_MARGIN_BLOCKS = 26_000.0;
     static final double SYSTEM_MARGIN_BLOCKS = 60_000.0;
@@ -266,7 +272,7 @@ public final class WeatherFrame {
         return switch (f) {
             case CLOUD_LOW, CLOUD_HIGH, CLOUD_MID, RAIN_FRAC, RH -> (float) ((grid[o] & 0xFF) * FrameQuantizer.COVER_STEP);
             case CLOUD_WATER -> FrameQuantizer.logValue(grid[o] & 0xFF, FrameQuantizer.WATER_X0);
-            case PRECIP -> FrameQuantizer.logValue(grid[o] & 0xFF, FrameQuantizer.RATE_X0);
+            case PRECIP -> RATES[grid[o] & 0xFF];
             case FLAGS, LOW_TYPE -> (grid[o] & 0xFF);
             case WIND_X, WIND_Z -> (float) (grid[o] * FrameQuantizer.WIND_STEP);
             case T_SURF -> (float) FrameQuantizer.tsValue(grid[o], grid[cell * CELL_BYTES + Field.T_DAY.offset]);
