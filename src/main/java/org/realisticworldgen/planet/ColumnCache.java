@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.LongAdder;
 /** The bounded, lock-free cache of sampled columns that every reader of one planet shares: density, biomes,
  *  surface, carvers, decoration, spawn search and the atlas.
  *
- *  Direct-mapped and keyed by the exact block column (its canonical copy on a wrapped map), so an entry is either the column asked for or it is
+ *  Two entries per set, keyed by the exact block column (its canonical copy on a wrapped map), so an entry is either the column asked for or it is
  *  ignored — eviction can cost a re-sample, never a different answer. Entries are immutable and written
  *  whole, so a reader racing a writer on another thread sees an old entry or a new one and checks its key
  *  either way; there is no lock to contend on and nothing to tear.
@@ -65,8 +65,11 @@ public final class ColumnCache {
     private Entry lookup(int x,int z,PlanetModel model) {
         // Use the same copy for the key and the fill, whichever side of the seam was read first.
         x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
-        long key=((long)x<<32)^(z&0xffffffffL);int slot=(int)Noise.mix(key)&mask;
+        long key=((long)x<<32)^(z&0xffffffffL);int slot=(int)Noise.mix(key)&(mask-1);
         Entry old=slots.get(slot);
+        // Keep the most recent fill first. Repeated neighbours often share a set during
+        // the biome, density and surface passes. Hits never move entries or take a lock.
+        if(old!=null&&old.key!=key) old=slots.get(slot+1);
         if(old!=null&&old.key==key) {
             if(STATS) hits.increment();
             return old;
@@ -77,7 +80,11 @@ public final class ColumnCache {
     private Entry fill(int slot,long key,int x,int z,PlanetModel model) {
         long[] owner=new long[1];
         Entry made=new Entry(key,model.sample(x,z,owner),owner[0]);
-        slots.set(slot,made);return made;
+        // Publish only after sampling succeeds. A racing fill can displace a backup,
+        // but both slots always contain whole, independently key-checked entries.
+        Entry displaced=slots.getAndSet(slot,made);
+        if(displaced!=null&&displaced.key!=key) slots.lazySet(slot+1,displaced);
+        return made;
     }
     public int size() {return mask+1;}
     public static boolean statsEnabled() {return STATS;}
