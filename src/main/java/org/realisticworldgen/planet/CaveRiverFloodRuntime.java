@@ -95,6 +95,9 @@ public final class CaveRiverFloodRuntime {
     // Evicted storage remains available for exact catch-up, outside the per-observation loop.
     private final Map<Long,CaveRiverFloodState.ReachState> dormant=new LinkedHashMap<>();
     private Map<Integer,CaveRiverFloodJournal.Journal> journals;
+    // A restored or evicted reach can finish discovery just after the next observation
+    // prunes its delayed rain. Keep one prior immutable observation for catch-up.
+    private Map<Integer,CaveRiverFloodJournal.Journal> handoff=Map.of();
     private boolean sampled,reportedGap;
     private long observationTick,nextNonce=1;
     private boolean closed;
@@ -168,7 +171,10 @@ public final class CaveRiverFloodRuntime {
             if(prior!=null)continue;
             var state=dormant.get(reach.id());
             if(state!=null)validate(reach,state);
-            var journal=journals.getOrDefault(reach.source().headCell(),CaveRiverFloodJournal.Journal.empty());
+            int head=reach.source().headCell();
+            var journal=journals.getOrDefault(head,CaveRiverFloodJournal.Journal.empty());
+            if(state!=null&&state.lastAdvancedTick()==observationTick-CaveRiverFloodJournal.SAMPLE_TICKS)
+                journal=handoff.getOrDefault(head,journal);
             if(state==null||!historyCovered(journal,reach.evidence().routing(),state.lastAdvancedTick(),observationTick)) {
                 nextStates.put(reach.id(),CaveRiverFloodState.emptyAt(observationTick));
                 nextWarming.add(reach.id());
@@ -188,6 +194,26 @@ public final class CaveRiverFloodRuntime {
             }
         }
         var nextSnapshot=snapshot(nextPrepared,nextStates,nextWarming,observationTick,false);
+        // A longer-lag reach may also need part of the old record on its next step.
+        // Only extend a currently sampled head. A missing sample must remain unknown.
+        if(!handoff.isEmpty()&&!preparation.reaches().isEmpty()) {
+            Map<Integer,CaveRiverFloodJournal.Journal> extended=null;
+            for(var reach:preparation.reaches()) {
+                var saved=dormant.get(reach.id());
+                if(saved==null||saved.lastAdvancedTick()!=observationTick-CaveRiverFloodJournal.SAMPLE_TICKS
+                        ||nextWarming.contains(reach.id())||!nextPrepared.containsKey(reach.id()))continue;
+                int head=reach.source().headCell();
+                var prior=handoff.get(head);
+                var current=(extended==null?journals:extended).get(head);
+                if(prior==null||current==null||prior.coveredUntil()!=observationTick)continue;
+                long from=Math.max(0,observationTick-reach.evidence().routing().lagTicks());
+                if(from>=current.firstTick()||prior.firstTick()>=current.firstTick())continue;
+                if(extended==null)extended=new LinkedHashMap<>(journals);
+                extended.put(head,CaveRiverFloodJournal.observe(CaveRiverFloodJournal.retainFrom(prior,from),
+                        observationTick,current.runs().getLast().rainLevel()));
+            }
+            if(extended!=null)journals=Map.copyOf(extended);
+        }
         for(long id:removed)if(states.containsKey(id)&&!warming.contains(id))dormant.put(id,states.get(id));
         nextPrepared.keySet().forEach(dormant::remove);
         prepared.clear();prepared.putAll(nextPrepared);states.clear();states.putAll(nextStates);
@@ -245,6 +271,7 @@ public final class CaveRiverFloodRuntime {
         nextJournals.replaceAll((head,journal)->CaveRiverFloodJournal.retainFrom(journal,
                 Math.max(0,sampleTick-maxLag.get(head))));
         var nextSnapshot=snapshot(prepared,nextStates,nextWarming,sampleTick,false);
+        handoff=!gap&&!dormant.isEmpty()?journals:Map.of();
         journals=Map.copyOf(nextJournals);
         states.clear();states.putAll(nextStates);warming.clear();warming.addAll(nextWarming);
         observationTick=sampleTick;sampled=true;published.set(nextSnapshot);
@@ -277,7 +304,7 @@ public final class CaveRiverFloodRuntime {
     /** Server thread: invalidates pending jobs and clears every model-derived reference. */
     public synchronized void close() {
         if(closed)return;closed=true;pendingChunks.clear();preparedChunks.clear();prepared.clear();states.clear();warming.clear();
-        dormant.clear();journals=Map.of();
+        dormant.clear();journals=Map.of();handoff=Map.of();
         published.set(new Snapshot(world,generation,observationTick,true,Map.of()));
     }
 

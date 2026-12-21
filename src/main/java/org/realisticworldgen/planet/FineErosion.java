@@ -1004,7 +1004,7 @@ public final class FineErosion {
 
     /** One traced reach as the tile reads it: its seventeen sample points in the tile's face-local blocks, its belts, and
      *  the chain between the points (see Chain). */
-    private record Reach(int from,int home,double[] px,double[] pz,double[] belts,Chain chain,double reach,double widest,
+    private record Reach(int from,int home,double[] px,double[] pz,PinWidths widths,Chain chain,double reach,double widest,
                          java.util.function.DoubleBinaryOperator channelAt,boolean starts,boolean ends,
                          int i0,int i1,int j0,int j1,double headLength,double endLength) {}
     /** Every traced reach near the tile holds the cells across its channel and its floodplain belt at a block over its water:
@@ -1032,22 +1032,25 @@ public final class FineErosion {
             // RT-25a: a reach whose bends the small-meander cache serves is pinned at 16 x m stations (at least every channel width),
             // so the apexes, inflections and every 4th L1 node of its bends hold; the belts stay at the 17 stations of the tables.
             int pc=rivers.pinCount(from);
-            double[] px=new double[pc+1],pz=new double[pc+1],parameters=new double[pc+1],belts=new double[17];
+            double[] px=new double[pc+1],pz=new double[pc+1],parameters=new double[pc+1];
+            var widths=new PinWidths(rivers,from);
             for(int s=0;s<=pc;s++) {
                 double t=rivers.pinParameter(from,s);parameters[s]=t;var p=rivers.point(from,t);
                 double[] b=blocks(home,p.x(),p.z(),face);double bx=b[0],bz=b[1];
                 if(wrapped) {bx=unwrapNear(bx,(lo+hi)*.5);bz=unwrapNear(bz,(loZ+hiZ)*.5);}
                 px[s]=bx;pz[s]=bz;
                 minX=Math.min(minX,bx);maxX=Math.max(maxX,bx);minZ=Math.min(minZ,bz);maxZ=Math.max(maxZ,bz);
-                widest=Math.max(widest,belt(from,t));
+                // Reuse only exact sixteenths. Migrated bends can have arbitrary stations.
+                double station=t*16;int index=(int)station;
+                widest=Math.max(widest,station==index&&index>=0&&index<=16?widths.belts[index]:belt(rivers,from,t));
             }
-            for(int s=0;s<=16;s++) {belts[s]=belt(from,s/16.);widest=Math.max(widest,belts[s]);}
+            for(double belt:widths.belts) widest=Math.max(widest,belt);
             reach=widest+FILL_REACH;
             if(Double.isNaN(minX)||Double.isNaN(minZ)) continue;// round a cube's corner, out of this face's plane
             int i0=Math.max(0,(int)Math.floor((minX-reach-x0)/CELL)),i1=Math.min(N-1,(int)Math.ceil((maxX+reach-x0)/CELL));
             int j0=Math.max(0,(int)Math.floor((minZ-reach-z0)/CELL)),j1=Math.min(N-1,(int)Math.ceil((maxZ+reach-z0)/CELL));
-            java.util.function.DoubleBinaryOperator channelAt=rivers.migrated(from)?(t,d)->channel(from,t):null;
-            reaches.add(new Reach(from,home,px,pz,belts,new Chain(px,pz,parameters),reach,widest,channelAt,rivers.headStart(from),rivers.openEnd(from),i0,i1,j0,j1,
+            java.util.function.DoubleBinaryOperator channelAt=rivers.migrated(from)?(t,d)->widths.channel(t):null;
+            reaches.add(new Reach(from,home,px,pz,widths,new Chain(px,pz,parameters),reach,widest,channelAt,rivers.headStart(from),rivers.openEnd(from),i0,i1,j0,j1,
                     Math.hypot(px[1]-px[0],pz[1]-pz[0]),Math.hypot(px[pc]-px[pc-1],pz[pc]-pz[pc-1])));
         }
         if(reaches.isEmpty()) return;
@@ -1147,7 +1150,7 @@ public final class FineErosion {
     private void pinCell(int face,Reach r,int i,int j,double x0,double z0,double[] near,double[] pin,double[] floor,double[] ceiling,
                          double[] floorAt,double[] ceilingAt,float[] critical,float[] gorge,double[] uncarved) {
         var rivers=model.rivers;double cw=model.config.cellWidth();
-        int from=r.from();double reach=r.reach(),widest=r.widest();double[] belts=r.belts();
+        int from=r.from();double reach=r.reach(),widest=r.widest();double[] belts=r.widths().belts;
         double lx=x0+i*CELL,lz=z0+j*CELL;
         // The chain of the reach's sample points first: out past the belt it is as good as the reach itself for a
         // floor and a ceiling that change by metres over tens of metres; the exact projection only near the belt,
@@ -1161,13 +1164,16 @@ public final class FineErosion {
             long projection=rivers.project(from,at2[0],at2[1]);
             t=rivers.fallParameter(from,projection);d=Math.sqrt(RiverNetwork.distanceSquared(projection))*cw;
         } else {t=near[1];d=near[0];}
+        double past=pastEnd(t,r,lx,lz);
+        if(past>CELL) return;
         double at=Noise.clamp(t,0,1)*16;int low=Math.min(15,(int)at);
         double belt=Noise.lerp(belts[low],belts[low+1],at-low);
+        if(r.channelAt()==null&&d>belt+FILL_REACH) return;
         // A farther but wider section may contain this column even when the nearest section does
         // not. Use the tile's already-built chain and the physical channel radii only; asking the
         // optional sampled envelope here would demand lazy braid plans from inside an erosion tile.
         // Apply the same continuous radius to the safety bounds, not just the binary channel pin.
-        double channel=r.chain().sectionRadius(lx,lz,d,channel(from,t),widest,r.channelAt());
+        double channel=r.chain().sectionRadius(lx,lz,d,r.widths().channel(t),widest,r.channelAt());
         double support=r.channelAt()==null?belt:Math.max(belt,channel);
         if(d>support+FILL_REACH) return;
         double held=rivers.grade(from,t)+1;
@@ -1175,9 +1181,7 @@ public final class FineErosion {
         // Past a head, or past an end that runs into nothing traced, the held ground ends square across the reach
         // within a cell: measured round the end point it was a disc, and every head a capsule of floodplain ringed
         // by bedrock (R411's surface map at SMALL X-6528 Z-640).
-        double past=pastEnd(t,r,lx,lz);
         if(past>0) {
-            if(past>CELL) return;
             d=Math.max(d,support+past*FILL_REACH/CELL);
         }
         // The channel is held wherever it runs; the floodplain beyond it only where the ground stands within a few
@@ -1232,17 +1236,18 @@ public final class FineErosion {
             int home=grid.face(from);
             if(home!=face&&!cube) continue;
             int pc=rivers.pinCount(from);
-            double[] px=new double[pc+1],pz=new double[pc+1],parameters=new double[pc+1],belts=new double[17];
-            java.util.function.DoubleBinaryOperator channelAt=rivers.migrated(from)?(t,d)->channel(from,t):null;
+            double[] px=new double[pc+1],pz=new double[pc+1],parameters=new double[pc+1];
+            var widths=new PinWidths(rivers,from);
+            java.util.function.DoubleBinaryOperator channelAt=rivers.migrated(from)?(t,d)->widths.channel(t):null;
             double widestChannel=0;
             for(int s=0;s<=pc;s++) {
                 parameters[s]=rivers.pinParameter(from,s);
                 var p=rivers.point(from,parameters[s]);double[] b=blocks(home,p.x(),p.z(),face);double bx=b[0],bz=b[1];
                 if(wrapped) {bx=unwrapNear(bx,(lo+hi)*.5);bz=unwrapNear(bz,(loZ+hiZ)*.5);}
                 px[s]=bx;pz[s]=bz;
-                if(channelAt!=null)widestChannel=Math.max(widestChannel,channel(from,parameters[s]));
+                if(channelAt!=null)widestChannel=Math.max(widestChannel,widths.channel(parameters[s]));
             }
-            for(int s=0;s<=16;s++) belts[s]=belt(from,s/16.);
+            double[] belts=widths.belts;
             var chain=new Chain(px,pz,parameters);
             // VF-3: the hillside rises from the floor's far edge F, not from the belt, where the tables hold the reach.
             int slot=model.valleyFloors==null?-1:model.valleyFloors.slotOf(from);
@@ -1254,7 +1259,7 @@ public final class FineErosion {
                 if(chain.project(lx,lz,OUTSIDE,near)&&near[0]<=OUTSIDE) {
                     double d=near[0],t=near[1];
                     double at=Noise.clamp(t,0,1)*16;int low=Math.min(15,(int)at);
-                    double width=model.valleyFloors!=null?channel(from,t):Noise.lerp(belts[low],belts[low+1],at-low);
+                    double width=model.valleyFloors!=null?widths.channel(t):Noise.lerp(belts[low],belts[low+1],at-low);
                     if(model.valleyFloors!=null)width=chain.sectionRadius(lx,lz,d,width,widestChannel,channelAt);
                     candidate=rivers.grade(from,t)+1+critical[k]*Math.max(0,d-width);
                 }
@@ -1404,20 +1409,37 @@ public final class FineErosion {
         double release=activeFloor?Noise.smooth(Noise.clamp((d-channel)/CELL,0,1)):0;
         return held+FLOOD_RISE*release+FALL_WALL*distance;
     }
-    /** The half-width of a reach's own channel, and at least the cells it runs through. */
-    private double channel(int from,double t) {
-        var rivers=model.rivers;
+    /** Keep the exact endpoint widths already computed for the belt table. Many projections
+     *  clamp to a tip. Interior projections still evaluate the full hydraulic law. */
+    static final class PinWidths {
+        final double[] belts=new double[17];
+        private final RiverNetwork rivers;
+        private final int from;
+        private final double first,last;
+        PinWidths(RiverNetwork rivers,int from) {
+            this.rivers=rivers;this.from=from;
+            double a=effective(rivers,from,0),b=effective(rivers,from,1);
+            first=Math.max(a,.72*CELL);last=Math.max(b,.72*CELL);
+            belts[0]=beltForWidth(rivers,from,a);belts[16]=beltForWidth(rivers,from,b);
+            for(int s=1;s<16;s++) belts[s]=belt(rivers,from,s/16.);
+        }
+        double channel(double t) {
+            if(t==0)return first;
+            if(t==1)return last;
+            return Math.max(effective(rivers,from,t),.72*CELL);
+        }
+    }
+    private static double effective(RiverNetwork rivers,int from,double t) {
         double main=rivers.channelWidth(from,t,0),width=rivers.effectiveWidth(from,main);
         if(rivers.migrated(from))width=Math.max(width,main);
-        return Math.max(width,.72*CELL);
+        return width;
     }
     /** How far either side of its centreline a reach holds the ground at its floodplain: its channel, and the belt a river
      *  that carries enough to wander has laid its floodplain across. */
-    private double belt(int from,double t) {return belt(model.rivers,from,t);}
-    /** RT-1: the same belt for a reader that holds only the network (the river-type census). One definition, two readers. */
     static double belt(RiverNetwork rivers,int from,double t) {
-        double main=rivers.channelWidth(from,t,0),width=rivers.effectiveWidth(from,main);
-        if(rivers.migrated(from))width=Math.max(width,main);
+        return beltForWidth(rivers,from,effective(rivers,from,t));
+    }
+    private static double beltForWidth(RiverNetwork rivers,int from,double width) {
         double flood=Noise.clamp(rivers.floodiness(from),0,1);
         // At least the cells the channel runs through, however narrow it is: a small stream is held along its line and the
         // erosion cuts its vee from there, with no floor it has not laid.

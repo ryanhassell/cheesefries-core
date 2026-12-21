@@ -1874,7 +1874,7 @@ public final class PlanetModel {
      *  geyser basins, the hot springs): enough to keep every core busy, few enough that the tiles one batch reads are still
      *  cached when its placing reads the same ground again. */
     static final int BATCH=32;
-    private final java.util.concurrent.atomic.AtomicBoolean warming=new java.util.concurrent.atomic.AtomicBoolean();
+    private java.util.concurrent.CompletableFuture<Void> warmed;
     /** World creation, part two: every landform the biome source, the generator and the decoration build lazily, built at
      *  once on their own threads rather than one after another as the first chunks ask for them.
      *
@@ -1890,8 +1890,10 @@ public final class PlanetModel {
      *  another (hot springs to terraces and geyser basins, ice and salt caves to crystal caves, bio bays to blue holes,
      *  sulfur flats to soda lakes, slot canyons to yardangs, the cave landforms to the cave rivers) run one way only.
      *  Idempotent: the first call starts the work, later ones return the same future. */
-    public java.util.concurrent.CompletableFuture<Void> warmUp() {
-        if(!warming.compareAndSet(false,true)) return warmed;
+    public synchronized java.util.concurrent.CompletableFuture<Void> warmUp() {
+        // Hold the monitor only through submission. All callers observe the same pending
+        // work, including callers that arrive while the first thread creates the pool.
+        if(warmed!=null) return warmed;
         var counter=new java.util.concurrent.atomic.AtomicInteger();
         int threads=Math.max(2,Runtime.getRuntime().availableProcessors());
         var pool=java.util.concurrent.Executors.newFixedThreadPool(threads,r->{
@@ -1928,7 +1930,6 @@ public final class PlanetModel {
         });
         return warmed;
     }
-    private volatile java.util.concurrent.CompletableFuture<Void> warmed=java.util.concurrent.CompletableFuture.completedFuture(null);
     /** Where the model reports what its lazy parts cost to build: the server's log (PlanetChunkGenerator sets it), silent
      *  elsewhere. A build under a quarter of a second is not reported. */
     public static volatile java.util.function.Consumer<String> diagnostics=line->{};

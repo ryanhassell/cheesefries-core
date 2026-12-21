@@ -489,6 +489,7 @@ public final class Orogens {
         int[] off=new int[count];Arrays.fill(off,-1);int reaches=0;
         for(int i=0;i<count;i++) if(traced[i]&&drainage.downstream[i]>=0) off[i]=reaches++*(CURVE+1);
         float[] x=new float[reaches*(CURVE+1)],y=new float[x.length],z=new float[x.length];
+        float[] limits=new float[reaches];
         boolean cube=config.topology()==PlanetConfig.Topology.CUBE;double r=config.side()/2.,cw=config.cellWidth();int n=grid.n;
         for(int i=0;i<count;i++) if(off[i]>=0) {
             int to=drainage.downstream[i];
@@ -506,8 +507,9 @@ public final class Orogens {
                 if(cube) {Vec3 d=CubeProjection.direction(grid.face(i),2*(gx+.5)/n-1,2*(gz+.5)/n-1);x[k]=(float)(d.x()*r);y[k]=(float)(d.y()*r);z[k]=(float)(d.z()*r);}
                 else {x[k]=(float)((gx+.5)*cw);z[k]=(float)((gz+.5)*cw);}
             }
+            limits[off[i]/(CURVE+1)]=cutLimitSquared(x,y,z,off[i],cw);
         }
-        curveX=x;curveY=y;curveZ=z;curve=off;
+        curveX=x;curveY=y;curveZ=z;curveLimitSquared=limits;curve=off;
         downstream=drainage.downstream;accumulation=drainage.accumulation;head=heads;channel=traced;
     }
     /** Where a channel head begins, in grid coordinates (RiverNetwork's {@link RiverNetwork.Terrain#headStart}): of the
@@ -550,7 +552,22 @@ public final class Orogens {
     /** Heads of traced channels, and each reach's curve in metres (in space on a cube), from {@code curve[cell]}. */
     private boolean[] head;
     private int[] curve;
-    private float[] curveX,curveY,curveZ;
+    private float[] curveX,curveY,curveZ,curveLimitSquared;
+    private static final double VALLEY_REACH=1.05;
+
+    /** A ball about the middle sample containing all nodes also contains every straight segment.
+     * Expand by the entire cutting distance. One extra metre covers the float subtraction in
+     * valleyLine (under .25 m in three axes even at the maximum planet size). Round outward. */
+    static float cutLimitSquared(float[] x,float[] y,float[] z,int base,double cellWidth) {
+        int mid=base+CURVE/2;
+        double radius2=0;
+        for(int j=base;j<=base+CURVE;j++) {
+            double dx=(double)x[j]-x[mid],dy=(double)y[j]-y[mid],dz=(double)z[j]-z[mid];
+            radius2=Math.max(radius2,dx*dx+dy*dy+dz*dz);
+        }
+        double limit=Math.sqrt(radius2)+VALLEY_REACH*cellWidth+1;
+        return Math.nextUp((float)(limit*limit));
+    }
     /** The deepest a valley may be cut below the horn field at its line, metres, and the slope of its walls. */
     static final double VALLEY_DEPTH=420,VALLEY_WALL=.8;
     /** Rounding of the valley's floor, metres: the width of the V's bottom, where the channel wanders. */
@@ -605,11 +622,8 @@ public final class Orogens {
     private double[] valleyLine(int face,double u,double v,double px,double py,double pz,boolean cube,int period,double mean,double field,double horns) {
         int n=grid.n;double cw=config.cellWidth(),metres=config.side()/2.,km2=cw*cw/1e6;
         int cx=(int)Math.round((u+1)*.5*n-.5),cz=(int)Math.round((v+1)*.5*n-.5);
-        double best=0,proximity=10,slopeX=0,slopeY=0,slopeZ=0,slopeMass=0,weights=0,reach=1.05*cw;
-        // The walls' slope wanders along and across a valley, so its sides run out in spurs and fall back in bays: at
-        // one slope two neighbouring valleys met in a blade of two planes, which VERY_LARGE's aerial showed as a fin.
-        double wallSlope=VALLEY_WALL*(.65+.7*Noise.smooth(Noise.clamp(.5+.9*RegionalTerrain.field(seed+1051,config,face,u,v,640)
-                +.5*RegionalTerrain.field(seed+1057,config,face,u,v,230),0,1)));
+        double best=0,proximity=10,slopeX=0,slopeY=0,slopeZ=0,slopeMass=0,weights=0,reach=VALLEY_REACH*cw;
+        double wallSlope=0;
         // The deepest cut whose walls are open before the fade begins, at the gentlest slope, so the fade never
         // steepens one.
         double depth=Math.min(VALLEY_DEPTH,VALLEY_WALL*.65*.7*reach);
@@ -624,6 +638,10 @@ public final class Orogens {
             // The whole curve moved by whole planet widths to lie nearest the column, on a torus.
             double shiftX=0,shiftZ=0;
             if(period>0) {shiftX=period*Math.rint((curveX[base]-px)/period);shiftZ=period*Math.rint((curveZ[base]-pz)/period);}
+            // Use the very same translated curve as the projection, including across the torus seam.
+            int mid=base+CURVE/2;
+            double mx=curveX[mid]-shiftX-px,my=curveY[mid]-py,mz=curveZ[mid]-shiftZ-pz;
+            if(mx*mx+my*my+mz*mz>curveLimitSquared[base/(CURVE+1)]) continue;
             // Nearest point on the traced curve's eight segments, with the curve parameter there and, past the head's
             // end, how far beyond it along the first segment. R404: the distance is the exact minimum, but the point,
             // its parameter and the overshoot are blended over the segments by a soft minimum of their distances
@@ -662,6 +680,10 @@ public final class Orogens {
             if(head[c]) limit=HEAD_CUT+(limit-HEAD_CUT)*Noise.smooth(Noise.clamp(free,0,1));
             double excess=Math.min(horns*Math.max(0,field-floor),limit);
             if(excess<=0) continue;
+            // The slope wanders across the valley to break up planar walls. It is positive and
+            // shared by all reaches here, so evaluate the two fields only for an actual cut.
+            if(wallSlope==0) wallSlope=VALLEY_WALL*(.65+.7*Noise.smooth(Noise.clamp(.5+.9*RegionalTerrain.field(seed+1051,config,face,u,v,640)
+                    +.5*RegionalTerrain.field(seed+1057,config,face,u,v,230),0,1)));
             // The V: full depth on the line, open walls away from it, rounded at the bottom, and faded out before the
             // scan edge.
             double rounded=Math.sqrt(measured*measured+VALLEY_FLOOR*VALLEY_FLOOR)-VALLEY_FLOOR;
