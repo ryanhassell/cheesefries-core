@@ -1442,7 +1442,9 @@ public final class WeatherSampler {
                     acc[F_FZ] += wgt * ((flags >> WeatherFrame.FLAG_FREEZING) & 1);
                     acc[F_FOG] += wgt * ((flags >> WeatherFrame.FLAG_FOG) & 1);
                     acc[F_RC] += wgt * ((flags >> WeatherFrame.FLAG_RING_COOLING) & 1);
-                    acc[F_DZ] += wgt * ((flags >> WeatherFrame.FLAG_DRIZZLE) & 1);
+                    // The flag describes the delivered rate. A dry neighbour (including
+                    // a rate rounded to zero on the wire) cannot change the drop type.
+                    acc[F_DZ] += rate * ((flags >> WeatherFrame.FLAG_DRIZZLE) & 1);
                     acc[F_WX] += wgt * g[o + 6] * FrameQuantizer.WIND_STEP;
                     acc[F_WZ] += wgt * g[o + 7] * FrameQuantizer.WIND_STEP;
                     acc[F_TS] += wgt * FrameQuantizer.tsValue(g[o + 8], g[o + 18]);
@@ -1615,7 +1617,8 @@ public final class WeatherSampler {
             double el = AtmosMath.clamp(f[F_EL], 0, CloudGeometry.TROP_MAX);
             double gridP = Math.max(0, f[F_PR]);
             double rainFrac = AtmosMath.clamp(f[F_RF], 0, 1);
-            double dzFrac = AtmosMath.clamp(f[F_DZ], 0, 1);
+            double drizzleRate = AtmosMath.clamp(f[F_DZ], 0, gridP);
+            double stratRate = gridP - drizzleRate;
             double cuShare = AtmosMath.clamp(f[F_CU], 0, 1);
             double fogShare = AtmosMath.clamp(f[F_FOG], 0, 1);
             double cloudW = Math.max(0, f[F_CW]);
@@ -1807,14 +1810,15 @@ public final class WeatherSampler {
             if (va != null) {
                 total = total * (1 - va.eye) + va.rain;
                 rain = rain * (1 - va.eye) + va.rain * rainFrac;
+                drizzleRate *= 1 - va.eye;
             }
             rain = AtmosMath.clamp(rain, 0, total);
             double snow = total - rain;
             double rainI = 1 - StrictMath.exp(-rain / P0);
             double snowI = 1 - StrictMath.exp(-snow / P0);
             double stratVirga = 0.25 * (1 - rh) * (1 - rh);
-            virgaRate += gridP * (1 - dzFrac) * stratVirga / Math.max(1e-6, 1 - stratVirga);
-            double drizzle = total > 0 ? dzFrac * gridP / total : 0;
+            virgaRate += stratRate * stratVirga / Math.max(1e-6, 1 - stratVirga);
+            double drizzle = total > 0 ? drizzleRate / total : 0;
 
             // ---- covers with texture
             double cloudLow = AtmosMath.clamp(lowRaw * texMul, 0, 1);
@@ -1823,7 +1827,6 @@ public final class WeatherSampler {
 
             // ---- the 2.6.1 stack: nominal heights for every deck at once (covers only switch decks on and off)
             double lclEff = CloudGeometry.lclEffective(lcl, gridP);
-            double stratRate = gridP * (1 - dzFrac);
             CloudGeometry.Layers L = c.layers;
             CloudGeometry.layers(hm, lcl, lclEff, cloudW, highWater, bu, 1, 1, 1, 1, stratRate, tDay, fogShare, rh,
                     ground, water >= 0.5, L);

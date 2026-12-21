@@ -953,6 +953,9 @@ public final class AtmosphereTimeline {
         double previous = 0;
         // In the sampler, reciprocal visibility is linear in rain, snow, fog and inCloud.
         double extinction = 1.0 / s.visibilityBlocks;
+        // Correct the amount of drizzle alongside the other rates. Blending shares
+        // directly would turn the last drops into ordinary rain on a fade to clear.
+        double drizzle = drizzleRate(s);
         for (Layer l : layers) {
             float c = (float) (coef * l.base);
             if (c <= 1e-6f) continue;
@@ -967,13 +970,20 @@ public final class AtmosphereTimeline {
             addDecks(mixF, c - previous);
             previous = c;
             extinction += c * (1.0 / mixF.visibilityBlocks - 1.0 / mixN.visibilityBlocks);
+            drizzle += c * (drizzleRate(mixF) - drizzleRate(mixN));
             addDiff(s, mixF, mixN, c);
         }
         if (previous > 0) {
             addDecks(s, 1 - previous);
             s.visibilityBlocks = (float) (1.0 / AtmosMath.clamp(extinction, 1.0 / WeatherSampler.CLEAR_VISIBILITY, 1));
             clampSample(s);
+            double total = s.rainMmPerTick + s.snowMmPerTick;
+            s.drizzle = total > 0 ? (float) Math.clamp(drizzle / total, 0, 1) : 0;
         }
+    }
+
+    private static double drizzleRate(WeatherSample s) {
+        return (s.rainMmPerTick + s.snowMmPerTick) * (double) s.drizzle;
     }
 
     /** Eases {@code s} (the new pair's read) with the frozen differences of the pairs it replaced: {@code g} is the game time of the read. */
@@ -998,7 +1008,6 @@ public final class AtmosphereTimeline {
         s.snowIntensity = Math.clamp(s.snowIntensity, 0f, 1f);
         s.freezingRain = Math.clamp(s.freezingRain, 0f, 1f);
         s.virga = Math.clamp(s.virga, 0f, 1f);
-        s.drizzle = Math.clamp(s.drizzle, 0f, 1f);
         s.marineAir = Math.clamp(s.marineAir, 0f, 1f);
         s.cloudLow = Math.clamp(s.cloudLow, 0f, 1f);
         s.cloudMid = Math.clamp(s.cloudMid, 0f, 1f);
@@ -1059,7 +1068,6 @@ public final class AtmosphereTimeline {
         d.freezingRain += (f.freezingRain - n.freezingRain) * t;
         d.hailMm += (f.hailMm - n.hailMm) * t;
         d.virga += (f.virga - n.virga) * t;
-        d.drizzle += (f.drizzle - n.drizzle) * t;
         d.marineAir += (f.marineAir - n.marineAir) * t;
         d.cloudLow += (f.cloudLow - n.cloudLow) * t;
         d.cloudMid += (f.cloudMid - n.cloudMid) * t;
@@ -1240,6 +1248,7 @@ public final class AtmosphereTimeline {
         s.snowIntensity *= p;
         s.rainMmPerTick *= p;
         s.snowMmPerTick *= p;
+        if (s.rainMmPerTick == 0 && s.snowMmPerTick == 0) s.drizzle = 0;
         s.hailMm *= p;
         s.freezingRain *= p;
         s.virga *= p;

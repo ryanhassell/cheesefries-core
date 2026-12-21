@@ -103,6 +103,14 @@ public final class Deposit {
     /** A draw that belongs to a 2 x 2 x 2 group of blocks: ore comes in clusters of a few blocks, never single grains. */
     private static double cluster(long seed,int x,int y,int z) {return hash(seed,x>>1,y>>1,z>>1);}
 
+    // Skip barren groups cheaply during river sampling. Only part() proves ore.
+    boolean diamondCluster(int x,int y,int z) {return cluster(seed^0xD1A40DL,x-ox,y,z-oz)<2*c;}
+
+    double veinOffset(int k) {
+        long sk=seed+k*0x9E3779B97F4A7C15L;
+        return (k-((int)p0-1)*.5)*p1+(Noise.unit(sk^0x33L)-.5)*p1*.5;
+    }
+
     /** What the body is at a block, or {@link Deposits.Part#NONE}. */
     public Deposits.Part part(int bx,int by,int bz) {
         if(bx<minX||bx>maxX||bz<minZ||bz>maxZ||by<minY||by>maxY) return Deposits.Part.NONE;
@@ -199,7 +207,7 @@ public final class Deposit {
         r*=1+.13*Noise.value(seed,Math.cos(ang)*1.7+by*.011,Math.sin(ang)*1.7,by*.017+3.1);
         if(d2>r*r) return Deposits.Part.NONE;
         if(dy<p2) return Deposits.Part.CAP;
-        if(c>0&&dy>p2+3&&cluster(seed^0xD1A40DL,bx,by,bz)<2*c&&hash(seed^0x5EEDL,bx,by,bz)<.5) return Deposits.Part.ORE;
+        if(c>0&&dy>p2+3&&diamondCluster(bx+ox,by,bz+oz)&&hash(seed^0x5EEDL,bx,by,bz)<.5) return Deposits.Part.ORE;
         if(Noise.value(seed^0x7E1100L,bx/5.5,by/5.5,bz/5.5)>.42) return Deposits.Part.HALO;      // mantle xenolith
         return Deposits.Part.GANGUE;
     }
@@ -321,7 +329,7 @@ public final class Deposit {
             double h=Noise.unit(sk),h2=Noise.unit(sk^0x77L);
             double len=a*(.5+.5*h);if(Math.abs(u)>len) continue;
             double depth=b*(.55+.45*h2);if(dy>depth) continue;
-            double off=(k-(n-1)*.5)*p1+(Noise.unit(sk^0x33L)-.5)*p1*.5;
+            double off=veinOffset(k);
             double vv=v-off-p2*dy+1.7*Noise.value(sk,u/17,by/19.0,0);
             double w=c*(.55+.9*(.5+.5*Noise.value(sk^0x5L,u/11,by/13.0,0)));
             if(Math.abs(vv)>w*.5) continue;

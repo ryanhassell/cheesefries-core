@@ -5,6 +5,7 @@ import org.realisticworldgen.planet.WeatherEventClassifier;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -975,11 +976,22 @@ public final class AtmosCells {
         int n = env.count;
         double areaKm2 = grid.areaKm2();
         double spanFactor = ctx.span / (double) AtmosState.STEP_TICKS;
-        double[] boost = ringBoost(ctx);
-        double frontLevel = percentile(env.front, FRONT_PERCENTILE);
-
-        List<double[]> cands = new ArrayList<>();
+        // The draw is keyed by step and cell. Even a completely covered cell can receive at most
+        // 1 + RING_BOOST_GAIN. Keep the original multiplication order, including at the strict cut.
+        BitSet possible = new BitSet(n);
         for (int i = 0; i < n; i++) {
+            double base = birthPropensity(env.cape[i], env.w[i], env.wh[i], env.wcin[i], env.rh[i], 0,
+                    ctx.params.lambda0());
+            if (base > 0 && AtmosMath.unit(ctx.seed, AtmosMath.CELL, ctx.step, i)
+                    < base * (1.0 + RING_BOOST_GAIN) * areaKm2 * spanFactor) possible.set(i);
+        }
+        if (possible.isEmpty()) {
+            ctx.state.sortById();
+            return;
+        }
+        double[] boost = ringBoost(ctx, possible);
+        List<double[]> cands = new ArrayList<>();
+        for (int i = possible.nextSetBit(0); i >= 0; i = possible.nextSetBit(i + 1)) {
             double lam = birthPropensity(env.cape[i], env.w[i], env.wh[i], env.wcin[i], env.rh[i], boost[i],
                     ctx.params.lambda0());
             if (!(lam > 0)) continue;
@@ -988,6 +1000,7 @@ public final class AtmosCells {
             }
         }
         ctx.report.candidates += cands.size();
+        double frontLevel = cands.isEmpty() ? 0 : percentile(env.front, FRONT_PERCENTILE);
         cands.sort((a, b) -> {
             int byLam = Double.compare(b[0], a[0]);
             return byLam != 0 ? byLam : Double.compare(a[1], b[1]);
@@ -1087,8 +1100,9 @@ public final class AtmosCells {
     /**
      * The organisation term of item 1 per atmos cell: the fraction of the cell's area within 300 blocks of a live gust
      * ring (the annulus {@code |d − ro| ≤ 300} round each ring centre), summed over rings and clamped to [0, 1].
+     * Only the requested cells are evaluated. Other entries stay zero.
      */
-    static double[] ringBoost(Ctx ctx) {
+    static double[] ringBoost(Ctx ctx, BitSet possible) {
         Env env = ctx.env;
         AtmosGrid g = env.grid;
         double half = g.cellWidth() / 2, area = g.areaBlocks2();
@@ -1098,6 +1112,7 @@ public final class AtmosCells {
             AtmosMath.Vec2 centre = GustRing.centre(c);
             double outer = c.ro + RING_NEAR, inner = Math.max(0, c.ro - RING_NEAR);
             for (int i : AtmosWind.candidates(env.topo, centre.x(), centre.z(), outer + half * 1.5)) {
+                if (!possible.get(i)) continue;
                 double[] sep = env.topo.separation(centre.x(), centre.z(), env.topo.blockX(g.x(i)),
                         env.topo.blockZ(g.z(i)));
                 double x0 = sep[0] - half, x1 = sep[0] + half, z0 = sep[1] - half, z1 = sep[1] + half;
@@ -1105,7 +1120,8 @@ public final class AtmosCells {
                 out[i] += Math.max(0, a) / area;
             }
         }
-        for (int i = 0; i < out.length; i++) out[i] = AtmosMath.clamp(out[i], 0, 1);
+        for (int i = possible.nextSetBit(0); i >= 0; i = possible.nextSetBit(i + 1))
+            out[i] = AtmosMath.clamp(out[i], 0, 1);
         return out;
     }
 

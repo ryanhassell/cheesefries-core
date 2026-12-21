@@ -175,11 +175,7 @@ public final class Deposits {
     private static final int CACHE_TILES=24_000;
     /** The guaranteed body of each ore, indexed by {@link Ore#ordinal()}. */
     private final Deposit[] anchors=new Deposit[Ore.values().length];
-    /** How much a cell's river carries of each placer ore's source rock, 0 to 255, indexed gold then diamond. */
-    private final byte[] goldPlacer,diamondPlacer;
-    /** For each placer cell, how many cells downstream of the source that set its strength it lies, 0 to 47 (RIVER-GOLD 6.2). A
-     *  cell no source reached holds 0 and a strength of 0. */
-    private final byte[] goldReach,diamondReach;
+    private final PlacerTransport transport;
     private final BitSet[] hostSets=new BitSet[Ore.values().length];
     private final java.util.concurrent.atomic.AtomicReference<int[][]> hostCellCache=new java.util.concurrent.atomic.AtomicReference<>();
 
@@ -203,10 +199,9 @@ public final class Deposits {
         excluded=absent.isEmpty()?EnumSet.noneOf(Geology.Province.class):EnumSet.copyOf(absent);
         this.model=model;grid=model.grid;geology=model.geology;sea=model.config.seaLevel();seed=model.seed^SALT;
         wrapped=model.config.topology()==PlanetConfig.Topology.WRAPPED;
-        goldPlacer=new byte[grid.count];diamondPlacer=new byte[grid.count];
-        goldReach=new byte[grid.count];diamondReach=new byte[grid.count];
-        placers();
         for(var ore:Ore.original()) anchors[ore.ordinal()]=anchor(ore);      // NO-3: a mod ore has no type, so no guaranteed body (null)
+        var sources=new PlacerSources(grid,anchors,geology::province,this::candidate,this::sourceGround,this::contactRuby);
+        transport=new PlacerTransport(grid,model.drainage,c->model.height(c)>sea,sources);
     }
 
     // ---------------------------------------------------------------------------------------------------- the fields
@@ -403,7 +398,7 @@ public final class Deposits {
         return raced==null?built:raced;
     }
 
-    private Deposit[] siteTile(int tx,int tz) {
+    private boolean landTile(int tx,int tz) {
         int x0=tx*TILE,z0=tz*TILE;
         // The whole tile under the sea (or a lake of sea level, or off the land) holds nothing and costs one cell lookup.
         boolean land=false;
@@ -411,22 +406,35 @@ public final class Deposits {
             double px=x0+TILE*(i+.5)/4,pz=z0+TILE*(j+.5)/4;
             if(model.height(grid.cellAt(px,pz))>sea-2) land=true;
         }
+        return land;
+    }
+
+    /** One siting rule for chunk generation and river sources. A nonnegative
+     *  requiredCell filters other slots before any column is built. */
+    private Deposit candidate(Type type,int tx,int tz,int i,int j,int requiredCell) {
+        int n=Math.max(1,TILE/type.spacing),step=Math.min(type.spacing,TILE);
+        double thin=type.spacing>TILE?(double)TILE*TILE/((double)type.spacing*type.spacing):1;
+        long cs=Noise.mix(seed^(type.ordinal()*0x2545F4914F6CDD1DL)^key(tx*n+i,tz*n+j));
+        double x=tx*TILE+(i+draw(cs,1))*step,z=tz*TILE+(j+draw(cs,2))*step;
+        int cell=grid.cellAt(x,z);
+        if(requiredCell>=0&&(cell!=requiredCell||!PlacerSources.owns(grid,cell,x,z))) return null;
+        if(model.height(cell)<=sea+3) return null;
+        double s=host(type,x,z,geology.province(cell),cell,true);
+        if(s<=0||draw(cs,3)>=s*type.accept*thin) return null;
+        if(requiredCell>=0&&!landTile(tx,tz)) return null;
+        var d=make(type,x,z,cs,false,false);
+        return d!=null&&hostAt(d)?d:null;
+    }
+
+    private Deposit[] siteTile(int tx,int tz) {
+        if(!landTile(tx,tz)) return new Deposit[0];
         var out=new ArrayList<Deposit>(4);
-        if(!land) {return new Deposit[0];}
         for(var type:Type.values()) {
             if(type.accept<=0) continue;
-            // A spacing above the tile (the fossils') is one candidate a tile taken with the density of that spacing.
-            int n=Math.max(1,TILE/type.spacing),step=Math.min(type.spacing,TILE);
-            double thin=type.spacing>TILE?(double)TILE*TILE/((double)type.spacing*type.spacing):1;
+            int n=Math.max(1,TILE/type.spacing);
             for(int j=0;j<n;j++) for(int i=0;i<n;i++) {
-                long cs=Noise.mix(seed^(type.ordinal()*0x2545F4914F6CDD1DL)^key(tx*n+i,tz*n+j));
-                double x=x0+(i+draw(cs,1))*step,z=z0+(j+draw(cs,2))*step;
-                int cell=grid.cellAt(x,z);
-                if(model.height(cell)<=sea+3) continue;
-                double s=host(type,x,z,geology.province(cell),cell,true);
-                if(s<=0||draw(cs,3)>=s*type.accept*thin) continue;
-                var d=make(type,x,z,cs,false,false);
-                if(d!=null&&hostAt(d)) out.add(d);
+                var d=candidate(type,tx,tz,i,j,-1);
+                if(d!=null) out.add(d);
             }
         }
         for(var a:aureoles(tx,tz)) out.addAll(aureoleBodies(a));
@@ -659,11 +667,26 @@ public final class Deposits {
         zoned(out,a,Type.SKARN_IRON,Aureole.Zone.SKARN,1+(int)(draw(base,1)*3),.2,.8,base,0x11);
         zoned(out,a,Type.SKARN_COPPER,Aureole.Zone.SKARN,(int)(draw(base,2)*2.4),.2,.8,base,0x22);
         zoned(out,a,Type.SKARN_LEAD_ZINC,Aureole.Zone.SKARN,(int)(draw(base,5)*2.4),.2,.8,base,0x55);
-        zoned(out,a,Type.MARBLE_RUBY,Aureole.Zone.MARBLE,(int)(draw(base,6)*1.6),.25,.75,base,0x66);
+        addRuby(out,a,base);
         zoned(out,a,Type.MARBLE_LAPIS,Aureole.Zone.MARBLE,(int)(draw(base,3)*2.6),.25,.75,base,0x33);
         zoned(out,a,Type.PEGMATITE_EMERALD,Aureole.Zone.HORNFELS,(int)(draw(base,4)*1.8),0,.35,base,0x44);
         return out;
     }
+    private void addRuby(List<Deposit> out,Aureole a,long base) {
+        zoned(out,a,Type.MARBLE_RUBY,Aureole.Zone.MARBLE,(int)(draw(base,6)*1.6),.25,.75,base,0x66);
+    }
+
+    // siteAureoles makes at most one intrusion per tile, carrying at most one ruby lens.
+    private Deposit contactRuby(int tx,int tz) {
+        for(var a:aureoles(tx,tz)) {
+            if(!landTile(tx,tz)) return null;
+            var out=new ArrayList<Deposit>(1);
+            addRuby(out,a,Noise.mix(a.seed^0xC41DL));
+            if(!out.isEmpty()) return out.getFirst();
+        }
+        return null;
+    }
+
     private void zoned(List<Deposit> out,Aureole a,Type type,Aureole.Zone zone,int count,double from,double to,long base,int salt) {
         for(int k=0;k<count;k++) {
             long cs=Noise.mix(base^(salt*0x9E3779B97F4A7C15L)^(k*0xD1B54A32D192ED03L));
@@ -816,48 +839,25 @@ public final class Deposits {
 
     // ----------------------------------------------------------------------------------------------------- placers
 
-    /** The alluvial placers: what a river carries downstream of the rock that makes an ore. Diamonds out of the craton's
-     *  kimberlite fields and gold out of the lode and epithermal districts are washed into the gravel of the rivers that drain
-     *  them, thinning with distance. Built from the same host rules the pipes and lodes are sited by, on the coarse cells, and
-     *  walked down the drainage the planet already routed. */
-    private void placers() {
-        var drain=model.drainage;
-        for(int cell=0;cell<grid.count;cell++) {
-            if(elevation(cell)<2) continue;
-            var p=geology.province(cell);
-            double[] b=grid.block(grid.face(cell),grid.x(cell),grid.z(cell));
-            double kimb=host(Type.KIMBERLITE_PIPE,b[0],b[1],p,cell,true);
-            double gold=Math.max(host(Type.GOLD_LODE,b[0],b[1],p,cell,true),host(Type.EPITHERMAL_GOLD,b[0],b[1],p,cell,true)*.7);
-            if(kimb>.05) wash(drain,cell,kimb,diamondPlacer,diamondReach);
-            if(gold>.05) wash(drain,cell,gold,goldPlacer,goldReach);
-        }
-    }
-    /** {@code reach} gets the cell count from the source that set the maximum. A strictly larger byte replaces the strength and the
-     *  reach; an EQUAL byte from a nearer source (smaller k) lowers only the reach, so the nearer source wins a tie whatever order the
-     *  cells are walked in, and {@code into} itself is exactly what it was before the reach existed. */
-    void wash(Drainage drain,int from,double strength,byte[] into,byte[] reach) {
-        int c=from;
-        for(int k=0;k<48;k++) {
-            double v=strength*Math.exp(-k/18.0);
-            int q=(int)Math.round(255*Math.min(1,v));
-            int have=into[c]&0xFF;
-            if(q>have) {into[c]=(byte)q;reach[c]=(byte)k;}
-            else if(q==have&&q>0&&k<(reach[c]&0xFF)) reach[c]=(byte)k;
-            int d=drain.downstream(c);
-            if(d<0||d==c||model.height(d)<=sea) break;
-            c=d;
-        }
-    }
-    /** How much gravel in the rivers of this cell holds the ore's placer, 0 to 1. Only gold and diamond have one. */
-    public double placer(Ore ore,int cell) {
-        return switch(ore) {case GOLD->(goldPlacer[cell]&0xFF)/255.0;case DIAMOND->(diamondPlacer[cell]&0xFF)/255.0;default->0;};
+    private boolean sourceGround(Deposit d,int x,int y,int z) {
+        if(!d.promoted&&!d.type.hosts.contains(geology.at(x+.5,z+.5))) return false;
+        var column=model.column(x,z);
+        int depth=column.top(sea)-y;
+        if(depth<=0||Double.isFinite(column.water())) return false;
+        // Sapphire and platinum replace country rock. Limit the proof to the
+        // distinct beds common to flat and steep columns in the terrain pass.
+        return d.type.rowUnits.isEmpty()||depth<40&&d.type.rowUnits.contains(model.lithology.unit(x,z,y));
     }
 
-    /** How many cells downstream of the source that set this cell's placer strength it lies, 0 to 47: PROXIMAL {@code <= 6}, MEDIAL
-     *  7 to 24, DISTAL above (RIVER-GOLD 6.2). Zero where the cell holds no placer. Only gold and diamond have one. */
-    public int placerReach(Ore ore,int cell) {
-        return switch(ore) {case GOLD->goldReach[cell]&0xFF;case DIAMOND->diamondReach[cell]&0xFF;default->0;};
-    }
+    PlacerTransport transport() {return transport;}
+
+    /** Modelled river supply, 0 to 1. Silver is a co-find in gold, garnet a
+     *  longer-lived kimberlite indicator. A signal alone never places a block. */
+    public double placer(Ore ore,int cell) {return transport.strength(ore,cell);}
+
+    /** Distance from the winning source. Gold retains the 0..47 reach scale.
+     *  Check strength to distinguish a local source from no source. */
+    public int placerReach(Ore ore,int cell) {return transport.reach(ore,cell);}
 
     // ----------------------------------------------------------------------------------------------------- queries
 
