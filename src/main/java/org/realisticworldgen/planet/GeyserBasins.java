@@ -161,7 +161,7 @@ public final class GeyserBasins {
 
     /**
      * Cheap necessary precursor for a basin site in the supplied block rectangle. A real candidate is sampled inside a
-     * coarse cell which passes every predicate below. Terrain shape, channel, spacing, structure and candidate ranking
+     * coarse cell which passes every predicate below. Terrain shape, exact channel distance, spacing, structure and ranking
      * are intentionally omitted, so this may return true where no basin survives but cannot hide a bounded-world basin.
      */
     public static boolean maySourceNear(PlanetModel model,int minX,int minZ,int maxX,int maxZ) {
@@ -180,6 +180,9 @@ public final class GeyserBasins {
             if(silicaShare(sequence)<SILICA_SHARE
                     ||TravertineTerraces.carbonateShare(sequence,province)>=TravertineTerraces.CARBONATE_SHARE
                     ||model.moisture(cell)<MOISTURE_BAR)continue;
+            // Placement skips this same cell when both reach lists are empty. Check before
+            // the 25-cell heat survey and the caller's first planet-wide basin lookup.
+            if(!mayHaveChannel(grid,model.channels.index(),cell))continue;
             if(SulfurFlats.heat(model,cell,heatCache)[0]<HEAT_BAR)continue;
             if(model.fumaroles.district(grid.face(cell),grid.u(cell),grid.v(cell))>=DISTRICT_BAR)return true;
         }
