@@ -255,10 +255,15 @@ public final class MapRaster {
         if(scene.points().size()>limit) throw new IllegalArgumentException("Too many map points");
         if(scene.markers().size()>512) throw new IllegalArgumentException("Too many map markers");
         var raster=new MapRaster(size,camera,reuse);
-        if(camera.regional) raster.regionGrid();else raster.globe();
         raster.place(scene.points());
         raster.buildGrid();
+        if(camera.regional) raster.regionGrid();
+        else {
+            raster.markFolds();
+            raster.globe();
+        }
         for(var placed:raster.index.values()) raster.cell(placed);
+        if(raster.folds!=null) raster.fillFolds();
         raster.overlays();
         for(var marker:scene.markers()) raster.marker(marker);
         SPARE_DEPTH.compareAndSet(null,raster.depth);
@@ -509,6 +514,55 @@ public final class MapRaster {
         if(ax>=ay&&ax>=az) return x>=0?0:1;
         if(ay>=az) return y>=0?2:3;
         return z>=0?4:5;
+    }
+    // The equirectangular mesh joins raised corners with straight chords. Where a cell
+    // folds onto another face its chord can pass *behind* the unit cube. Back the fold
+    // with the actual front hit, never a neighbour or a partially surveyed coarse cell.
+    // Keep the cube's depth so relief, meridians and far-side occlusion work as before.
+    // At most one bit per texel. Each successful depth write removes its texel,
+    // including graticules and the world edge, even if their colours match the base.
+    private BitSet folds;
+    private void fillFolds() {
+        int half=halfChunks(),width=chunks();
+        for(int i=folds.nextSetBit(0);i>=0;i=folds.nextSetBit(i+1)) {
+            if(depth[i]==-Double.MAX_VALUE) continue;
+            double[] world=unproject(size,camera,i%size+.5,i/size+.5);
+            if(world==null) continue;
+            int cx=(int)Math.floor(world[0]/16),cz=(int)Math.floor(world[1]/16);
+            if(world[0]>=camera.side*.5) cx=camera.surface.wrapsX()?-half:half-1;
+            if(world[1]>=camera.side*.5) cz=half-1;
+            Placed p=full(Math.floorDiv(cx+half,width),Math.floorDiv(cz+half,width));
+            if(p!=null) pixels[i]=color(p.sample,camera.layer,style,camera.sea);
+        }
+        folds=null;
+    }
+    private void markFolds() {
+        if(!camera.surface.latitudeLongitude()) return;
+        int width=chunks()*16;
+        boolean cutsMeridian=camera.side%(8*width)!=0;
+        // Latitude spans pi, longitude 2*pi. From a cell centre the maximum
+        // angular distance is bounded by half the diagonal in that chart.
+        double arc=Math.sqrt(5)*Math.PI*.5*width/camera.side;
+        // Radial projection onto each face has operator norm 1/cos(angle)^2,
+        // at most 3 at a cube corner. Rotation and orthographic projection
+        // cannot increase this bound. Mark only the surveyed neighbourhood.
+        double reach=3*arc*size*MapCamera.GLOBE_SCALE*camera.zoom;
+        double start=camera.side*Math.atan(Math.sqrt(.5))/Math.PI;
+        for(var p:index.values()) if(p.full) {
+            double x=p.x+width*.5,z=p.z+width*.5;
+            if(!cutsMeridian&&(Math.abs(z)+width*.5<start||Math.abs(z)-width*.5>camera.side*.25)) continue;
+            var d=camera.surface.direction(x,z);
+            double ax=Math.abs(d.x()),ay=Math.abs(d.y()),az=Math.abs(d.z());
+            // Two absolute components tie on a fold, with gradient at most sqrt(2).
+            if(Math.abs(ay-Math.max(ax,az))>Math.sqrt(2)*arc
+                    &&(!cutsMeridian||Math.abs(ax-az)>Math.sqrt(2)*arc)) continue;
+            Vertex center=project(MapProjection.onCube(d,0));
+            int left=Math.max(0,(int)Math.floor(center.x-reach)),right=Math.min(size,(int)Math.ceil(center.x+reach));
+            int top=Math.max(0,(int)Math.floor(center.y-reach)),bottom=Math.min(size,(int)Math.ceil(center.y+reach));
+            if(left>=right||top>=bottom) continue;
+            if(folds==null) folds=new BitSet(pixels.length);
+            for(int row=top;row<bottom;row++) folds.set(row*size+left,row*size+right);
+        }
     }
     private void globe() {
         double scale=size*MapCamera.GLOBE_SCALE*camera.zoom;
@@ -834,7 +888,12 @@ public final class MapRaster {
         }
     }
     private void pixel(int x,int y,double z,int color) {
-        if(x<0||y<0||x>=size||y>=size) return;int index=y*size+x;if(z>=depth[index]) {pixels[index]=color;depth[index]=z;}
+        if(x<0||y<0||x>=size||y>=size) return;
+        int index=y*size+x;
+        if(z>=depth[index]) {
+            pixels[index]=color;depth[index]=z;
+            if(folds!=null) folds.clear(index);
+        }
     }
     public static int color(AtlasSample p,Layer layer,boolean accessible,int sea) {
         return color(p,layer,MapStyle.defaults(accessible?MapStyle.Palette.COLORBLIND:MapStyle.Palette.NATURAL),sea);
