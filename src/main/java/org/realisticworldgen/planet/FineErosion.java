@@ -2,6 +2,8 @@ package org.realisticworldgen.planet;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -526,7 +528,6 @@ public final class FineErosion {
         double[] pin=new double[count];Arrays.fill(pin,Double.NaN);
         double[] floor=new double[count];Arrays.fill(floor,Double.NEGATIVE_INFINITY);
         double[] ceiling=new double[count];Arrays.fill(ceiling,Double.POSITIVE_INFINITY);
-        double[] floorAt=new double[count],ceilingAt=new double[count];
         var grid=model.grid;
         float[] critical=new float[count],erodible=new float[count];
         double[] localWater=new double[count];
@@ -606,7 +607,7 @@ public final class FineErosion {
         });
         long t1=System.nanoTime();
         float[] gorge=new float[count];
-        riverPins(face,x0,z0,pin,floor,ceiling,floorAt,ceilingAt,critical,gorge,uncarved);
+        var prepared=riverPins(face,x0,z0,pin,floor,ceiling,critical,gorge,uncarved);
         // VF-3 (design 3.3): the valley floors the tables hold are written into the tile as a planed START surface. The cells stay FREE
         // (the passes erode and deposit on them); only the channel keeps the fixed pins above, which always win.
         double[] start=null,profile=null,supply=null;
@@ -621,7 +622,7 @@ public final class FineErosion {
         // A canyon is a river entrenched in rock strong enough to stand in walls: beside one the rock holds far steeper than
         // its open slopes, fading out over the canyon's own width.
         for(int k=0;k<count;k++) if(gorge[k]>0) critical[k]*=(float)(1+CANYON*gorge[k]);
-        boundaryCones(face,x0,z0,pin,uncarved,critical,start);
+        boundaryCones(face,x0,z0,pin,uncarved,critical,start,prepared);
         if(start!=null) {
 
             for(int k=0;k<count;k++) if(Double.isFinite(start[k])&&(FloorPlaning.revertProofPinToHeld||isEdge(k))&&(Double.isNaN(pin[k])||start[k]<pin[k])) pin[k]=start[k];
@@ -1090,17 +1091,17 @@ public final class FineErosion {
      *  The reaches are gathered first, in the order the coarse cells are walked, and then the rows are held across the
      *  pool: a cell is only ever written by its own row's task, and within a row every reach is applied in that same order,
      *  so each cell sees exactly the sequence of updates a single walk of the reaches would give it. */
-    private void riverPins(int face,double x0,double z0,double[] pin,double[] floor,double[] ceiling,double[] floorAt,double[] ceilingAt,float[] critical,float[] gorge,double[] uncarved) {
+    private Map<Integer,Reach> riverPins(int face,double x0,double z0,double[] pin,double[] floor,double[] ceiling,float[] critical,float[] gorge,double[] uncarved) {
         var rivers=model.rivers;var grid=model.grid;double cw=model.config.cellWidth();
         double lo=x0-CELL*.5,hi=x0-CELL*.5+N*CELL,loZ=z0-CELL*.5,hiZ=z0-CELL*.5+N*CELL;
         int scan=rivers.maximumChannelScanRadius();
         int gx0=(int)Math.floor(lo/cw)-scan,gx1=(int)Math.ceil(hi/cw)+scan,gz0=(int)Math.floor(loZ/cw)-scan,gz1=(int)Math.ceil(hiZ/cw)+scan;
-        var seen=new java.util.HashSet<Integer>();
-        var reaches=new ArrayList<Reach>();
+        // Also supply the tile's edge pass. Preserve the coarse scan order for every row.
+        var reaches=new LinkedHashMap<Integer,Reach>();
         for(int gz=gz0;gz<=gz1;gz++) for(int gx=gx0;gx<=gx1;gx++) {
             if(!wrapped&&model.config.topology()!=PlanetConfig.Topology.CUBE&&(gx<0||gz<0||gx>=grid.n||gz>=grid.n)) continue;
             int from=grid.index(face,gx,gz);
-            if(!rivers.contains(from)||!seen.add(from)) continue;
+            if(!rivers.contains(from)||reaches.containsKey(from)) continue;
             // On a cube a reach over the edge is on another face, and read in that face's frame.
             int home=grid.face(from);
             if(home!=face&&!cube) continue;
@@ -1127,17 +1128,19 @@ public final class FineErosion {
             int i0=Math.max(0,(int)Math.floor((minX-reach-x0)/CELL)),i1=Math.min(N-1,(int)Math.ceil((maxX+reach-x0)/CELL));
             int j0=Math.max(0,(int)Math.floor((minZ-reach-z0)/CELL)),j1=Math.min(N-1,(int)Math.ceil((maxZ+reach-z0)/CELL));
             java.util.function.DoubleBinaryOperator channelAt=rivers.migrated(from)?(t,d)->widths.channel(t):null;
-            reaches.add(new Reach(from,home,px,pz,widths,new Chain(px,pz,parameters),reach,widest,channelAt,rivers.headStart(from),rivers.openEnd(from),i0,i1,j0,j1,
+            reaches.put(from,new Reach(from,home,px,pz,widths,new Chain(px,pz,parameters),reach,widest,channelAt,rivers.headStart(from),rivers.openEnd(from),i0,i1,j0,j1,
                     Math.hypot(px[1]-px[0],pz[1]-pz[0]),Math.hypot(px[pc]-px[pc-1],pz[pc]-pz[pc-1])));
         }
-        if(reaches.isEmpty()) return;
+        if(reaches.isEmpty()) return reaches;
+        var ordered=reaches.values();
         java.util.stream.IntStream.range(0,N).parallel().forEach(j->{
             double[] near=new double[2];
-            for(var r:reaches) {
+            for(var r:ordered) {
                 if(j<r.j0()||j>r.j1()) continue;
-                for(int i=r.i0();i<=r.i1();i++) pinCell(face,r,i,j,x0,z0,near,pin,floor,ceiling,floorAt,ceilingAt,critical,gorge,uncarved);
+                for(int i=r.i0();i<=r.i1();i++) pinCell(face,r,i,j,x0,z0,near,pin,floor,ceiling,critical,gorge,uncarved);
             }
         });
+        return reaches;
     }
     /** VF-3: the valley floors of the reaches the tables hold that touch the tile, written as a planed START surface into {@code start}
      *  (design 3.3, {@link FloorPlaning}). The reaches come from the tables' box index ({@link FloorBoxIndex#gather}), whose boxes
@@ -1225,7 +1228,7 @@ public final class FineErosion {
     }
     /** One reach's hold on one cell (riverPins). */
     private void pinCell(int face,Reach r,int i,int j,double x0,double z0,double[] near,double[] pin,double[] floor,double[] ceiling,
-                         double[] floorAt,double[] ceilingAt,float[] critical,float[] gorge,double[] uncarved) {
+                         float[] critical,float[] gorge,double[] uncarved) {
         var rivers=model.rivers;double cw=model.config.cellWidth();
         int from=r.from();double reach=r.reach(),widest=r.widest();double[] belts=r.widths().belts;
         double lx=x0+i*CELL,lz=z0+j*CELL;
@@ -1274,8 +1277,8 @@ public final class FineErosion {
         // these broad safety bounds open from the channel edge; the channel pin and canyon's belt
         // distance stay unchanged. One formula across the former belt edge avoids a new terrace there.
         double f=bankFloor(held,d,channel,belt,activeFloor),c=bankCeiling(held,d,channel,belt,activeFloor);
-        if(f>floor[k]) {floor[k]=f;floorAt[k]=e;}
-        if(c<ceiling[k]) {ceiling[k]=c;ceilingAt[k]=e;}
+        if(f>floor[k]) floor[k]=f;
+        if(c<ceiling[k]) ceiling[k]=c;
         if(e<CANYON_REACH) {
             double canyon=Math.max(rivers.canyon(from,t),rivers.slot(from,t));
             if(canyon>0) {
@@ -1296,7 +1299,7 @@ public final class FineErosion {
      *  outside the tile is lowered with that river in the tile that holds it, and here the edge it drains across is lowered
      *  as far, to the slope its rock holds up from that river's bank. Without it two tiles put one hillside tens of metres
      *  apart wherever its river lay inside one of them and outside the other. */
-    private void boundaryCones(int face,double x0,double z0,double[] pin,double[] uncarved,float[] critical,double[] start) {
+    private void boundaryCones(int face,double x0,double z0,double[] pin,double[] uncarved,float[] critical,double[] start,Map<Integer,Reach> prepared) {
         var rivers=model.rivers;var grid=model.grid;double cw=model.config.cellWidth();
         double lo=x0-CELL*.5,hi=x0-CELL*.5+N*CELL,loZ=z0-CELL*.5,hiZ=z0-CELL*.5+N*CELL;
         int scan=rivers.maximumChannelScanRadius();
@@ -1312,23 +1315,36 @@ public final class FineErosion {
             if(!rivers.contains(from)||!seen.add(from)) continue;
             int home=grid.face(from);
             if(home!=face&&!cube) continue;
-            int pc=rivers.pinCount(from);
-            double[] px=new double[pc+1],pz=new double[pc+1],parameters=new double[pc+1];
-            var widths=new PinWidths(rivers,from);
-            java.util.function.DoubleBinaryOperator channelAt=rivers.migrated(from)?(t,d)->widths.channel(t):null;
-            double widestChannel=0;
-            for(int s=0;s<=pc;s++) {
-                parameters[s]=rivers.pinParameter(from,s);
-                var p=rivers.point(from,parameters[s]);double[] b=blocks(home,p.x(),p.z(),face);double bx=b[0],bz=b[1];
-                if(wrapped) {bx=unwrapNear(bx,(lo+hi)*.5);bz=unwrapNear(bz,(loZ+hiZ)*.5);}
-                px[s]=bx;pz[s]=bz;
-                if(channelAt!=null)widestChannel=Math.max(widestChannel,widths.channel(parameters[s]));
+            // The tile face and unwrap centre are identical to riverPins. Reuse the
+            // exact stations and width table, but keep this wider scan (and its order).
+            var prior=prepared.get(from);
+            Chain chain;
+            PinWidths widths;
+            if(prior!=null) {
+                chain=prior.chain();
+                widths=prior.widths();
+            } else {
+                int pc=rivers.pinCount(from);
+                double[] px=new double[pc+1],pz=new double[pc+1],parameters=new double[pc+1];
+                for(int s=0;s<=pc;s++) {
+                    parameters[s]=rivers.pinParameter(from,s);
+                    var p=rivers.point(from,parameters[s]);double[] b=blocks(home,p.x(),p.z(),face);double bx=b[0],bz=b[1];
+                    if(wrapped) {bx=unwrapNear(bx,(lo+hi)*.5);bz=unwrapNear(bz,(loZ+hiZ)*.5);}
+                    px[s]=bx;pz[s]=bz;
+                }
+                chain=new Chain(px,pz,parameters);
+                widths=new PinWidths(rivers,from);
             }
+            java.util.function.DoubleBinaryOperator channelAt=prior!=null?prior.channelAt():
+                    rivers.migrated(from)?(t,d)->widths.channel(t):null;
+            double widestChannel=0;
+            if(channelAt!=null) for(double t:chain.parameter) widestChannel=Math.max(widestChannel,widths.channel(t));
             double[] belts=widths.belts;
-            var chain=new Chain(px,pz,parameters);
             // VF-3: the hillside rises from the floor's far edge F, not from the belt, where the tables hold the reach.
             int slot=model.valleyFloors==null?-1:model.valleyFloors.slotOf(from);
             var floorReach=start==null||slot<0?null:reachIn(slot,face,lo,hi,loZ,hiZ);
+            // A migrated river and its fixed floor have independent footprints.
+            if(!chain.reachesTile(x0,z0,OUTSIDE)&&(floorReach==null||!floorReach.chain.reachesTile(x0,z0,OUTSIDE))) continue;
             double[] where=new double[4];
             for(int q=0;q<edges;q++) {
                 int k=edge[q];double lx=x0+(k%N)*CELL,lz=z0+(k/N)*CELL;
@@ -1405,6 +1421,15 @@ public final class FineErosion {
         private static double box(double x,double z,double x0,double x1,double z0,double z1) {
             double dx=Math.max(0,Math.max(x0-x,x-x1)),dz=Math.max(0,Math.max(z0-z,z-z1));
             return dx*dx+dz*dz;
+        }
+        /** Apply the same box test as project to the entire grid of cell centres.
+         *  Each separation is a lower bound for every edge cell. NaN refuses nothing. */
+        boolean reachesTile(double x0,double z0,double cutoff) {
+            double far=cutoff+1;
+            int span=(N-1)*CELL;
+            double dx=Math.max(0,Math.max(boxMinX-(x0+span),x0-boxMaxX));
+            double dz=Math.max(0,Math.max(boxMinZ-(z0+span),z0-boxMaxZ));
+            return !(dx*dx+dz*dz>far*far);
         }
         /** Into out: the distance and the parameter, as the walk gives them; false where the cell lies more than a metre
          *  past the cut-off from the chain's box, which the caller refuses anyway. */
