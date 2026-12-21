@@ -241,6 +241,11 @@ public final class SeasonField {
         double daylight = SeasonLaws.daylightDays(sl.fromTick(), sl.toTick());
         long start = Math.floorMod(from, Year.TICKS);
         Phase north = Phase.of(start, duration, 0), south = Phase.of(start, duration, 0.5);
+        // A coarse day's minimum can fall in a different season from its midpoint.
+        // Shift in whole ticks so both hemispheres include the exact .45 boundary.
+        long cold = fine ? 0 : Math.floorMod(sl.seasonAtCold(), Year.TICKS);
+        boolean northFrost = SeasonLaws.inFrostWindow(cold / (double) Year.TICKS);
+        boolean southFrost = SeasonLaws.inFrostWindow(((cold + Year.TICKS / 2) % Year.TICKS) / (double) Year.TICKS);
         double gainDay = SeasonLaws.gain(dtW, SeasonLaws.TDAY_TAU);
         double gainWeek = SeasonLaws.gain(dtW, SeasonLaws.TWEEK_TAU);
         double gainWet = SeasonLaws.gain(dtW, SeasonLaws.WET_TAU);
@@ -324,7 +329,7 @@ public final class SeasonField {
                     double pdE = SeasonLaws.photoperiodPd(wSeas[i], SeasonLaws.dayLengthHoursAtPhase(lat0, pe));
                     double S0 = SeasonLaws.senescenceTarget(pdS, twS);
                     double S1 = SeasonLaws.senescenceTarget(pdE, twE);
-                    boolean frostWindow = SeasonLaws.inFrostWindow(pm);
+                    boolean frostWindow = fine ? SeasonLaws.inFrostWindow(pm) : (lat[i] < 0 ? southFrost : northFrost);
                     // frost acceleration is an added rate: 1.6 frac(-1 C) per weather day
                     double accel = !frostWindow ? 0 : SeasonLaws.FROST_ACCEL_RATE
                             * (fine ? SeasonLaws.fracRamp(SeasonLaws.FROST_ACCEL_C, T, span)

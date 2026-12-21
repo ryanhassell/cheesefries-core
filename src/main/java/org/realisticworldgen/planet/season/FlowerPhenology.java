@@ -8,8 +8,8 @@ import java.util.Locale;
  * <p>Windows use {@code tau'} of 4.1 (normalised by the cell's own reference) plus a per-position shift
  * {@code 0.08 (h - 0.5)}, so a meadow opens over a day or two. States: BUD for {@code [start - 0.06, start)}, BLOOM for
  * {@code [start, end)}, SEED for {@code [end, end + 0.15)}; DORMANT otherwise, after {@code frostKilled}, and for the
- * spring-ephemeral and early groups while {@code nip}. A BUD or SEED state with no installed sprite renders DORMANT
- * (never a vanilla bloom early or late). TROPICAL and ASEASONAL cells follow {@code wetRatio} and never frost.
+ * spring-ephemeral and early groups while {@code nip}. These phases govern nectar availability only.
+ * TROPICAL and ASEASONAL cells follow wetRatio and never frost.
  */
 public final class FlowerPhenology {
     private FlowerPhenology() {}
@@ -127,11 +127,7 @@ public final class FlowerPhenology {
         };
     }
 
-    /**
-     * The sprites installed now: SN-10 installed every bud and seed sprite of the design (17 buds, 5 seeds; the picked
-     * dormant look B, SN-4b's bud and seed sprites), so the display uses the full set. {@link FlowerModelChoice} names the
-     * model of each reachable state and its test proves every one exists.
-     */
+    /** Retain all biological phases for seasonal nectar timing, independent of rendering. */
     public static final Sprites INSTALLED = Sprites.ALL;
 
     /** The per-position hash in [0, 1) (tall plants pass their lower half's position). */
@@ -140,7 +136,7 @@ public final class FlowerPhenology {
         return TreeId.unit(h);
     }
 
-    /** The display state of a flower at a position's local state with the {@link #INSTALLED} sprites. */
+    /** The seasonal phase of a flower at a position. */
     public static State state(Flower f, SeasonLocal.Local l, double h) {
         return state(f, l, h, INSTALLED);
     }

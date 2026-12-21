@@ -1610,8 +1610,8 @@ public final class WeatherSampler {
         // Only read them on a wet slope. Missing codes retain the old split.
         private double known, upperSum, groundSum;
 
-        private void thermalColumn(WeatherFrame frame, double share, double ground) {
-            if (share <= 0 || !c.locate(frame, x, z)) return;
+        private void thermalColumn(WeatherFrame frame, double share, double ground, double fromX, double fromZ) {
+            if (share <= 0 || !c.locate(frame, fromX, fromZ)) return;
             boolean wrap = frame.topology == PlanetConfig.Topology.WRAPPED;
             byte[] g = frame.grid;
             for (int j = 0; j < 2; j++) {
@@ -1665,13 +1665,18 @@ public final class WeatherSampler {
             double vx = 0.5 * (c.pa[F_WX] + c.pb[F_WX]) * motion;
             double vz = 0.5 * (c.pa[F_WZ] + c.pb[F_WZ]) * motion;
             double hm = AtmosMath.clamp(lerp(c.pa[F_HM], c.pb[F_HM], alpha), CloudGeometry.MIN_Y, CloudGeometry.TOP_Y);
-            c.gather(a, x - alpha * spanS * vx, z - alpha * spanS * vz, c.ga);
+            // Keep the exact departure points for the four thermal taps too. With
+            // only one window alpha is zero, so A carries the late grid by itself.
+            double fromA = a == b ? extrapolate / TICKS_PER_SECOND : alpha * spanS;
+            double ax = x - fromA * vx, az = z - fromA * vz;
+            double bx = x + (1 - alpha) * spanS * vx, bz = z + (1 - alpha) * spanS * vz;
             if (extrapolate > 0) {
                 double es = extrapolate / TICKS_PER_SECOND;
-                c.gather(b, x + (1 - alpha) * spanS * vx - es * vx, z + (1 - alpha) * spanS * vz - es * vz, c.gb);
-            } else {
-                c.gather(b, x + (1 - alpha) * spanS * vx, z + (1 - alpha) * spanS * vz, c.gb);
+                bx -= es * vx;
+                bz -= es * vz;
             }
+            c.gather(a, ax, az, c.ga);
+            c.gather(b, bx, bz, c.gb);
             double[] f = new double[NF];
             for (int i = 0; i < NF; i++) f[i] = (1 - alpha) * c.ga[i] + alpha * c.gb[i];
 
@@ -1879,8 +1884,9 @@ public final class WeatherSampler {
             // ---- temperatures
             double ts = f[F_TS] - ringCool;
             double zTrop = CloudGeometry.tropopause(tDay);
-            double boundary = AtmosMath.clamp(lerp(c.pa[F_AIR_Y], c.pb[F_AIR_Y], alpha),
-                    CloudGeometry.SEA_Y, CloudGeometry.TOP_Y);
+            // Ts is measured at the donor's elevation. Transport that reference with
+            // Ts before lapsing to the stationary receiver's y and ground height.
+            double boundary = AtmosMath.clamp(f[F_AIR_Y], CloudGeometry.SEA_Y, CloudGeometry.TOP_Y);
             double airC = ts - GAMMA * Math.min(y - boundary, zTrop);
             double lapse = Double.isFinite(groundIn) ? GAMMA * (boundary - Math.max(CloudGeometry.SEA_Y, ground)) : 0;
             double groundAir = ts + lapse;
@@ -1957,8 +1963,8 @@ public final class WeatherSampler {
                 freezing = rain > 0 ? Math.min(freezing, (frozen - converted) / rain) * (1 - weight * melt) : 0;
 
                 double surfaceY = Math.max(ground, CloudGeometry.SEA_Y);
-                thermalColumn(a, 1 - alpha, surfaceY);
-                thermalColumn(b, alpha, surfaceY);
+                thermalColumn(a, 1 - alpha, surfaceY, ax, az);
+                thermalColumn(b, alpha, surfaceY, bx, bz);
                 if (known > 0) {
                     // Smooth the ledger's -12 C melt threshold across a quantization
                     // step. Ice pellets belong to the solid budget exactly once.

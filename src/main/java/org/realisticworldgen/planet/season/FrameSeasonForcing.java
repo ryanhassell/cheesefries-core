@@ -106,6 +106,7 @@ public final class FrameSeasonForcing implements SeasonForcing {
         @Override public double precipitationMm(int c) { return frame[c] ? precip[c] : base.precipitationMm(c); }
         @Override public double slopeCPerDay(int c) { return base.slopeCPerDay(c); }
         @Override public double coldPosition() { return base.coldPosition(); }
+        @Override public long seasonAtCold() { return base.seasonAtCold(); }
         @Override public double minimumC(int c, double amplitude) { return base.minimumC(c, amplitude) + (frame[c] ? anomaly[c] : 0); }
         @Override public double meanSun(int c) { return base.meanSun(c); }
         @Override public double cloudLow(int c) { return frame[c] ? cloud[c] : base.cloudLow(c); }

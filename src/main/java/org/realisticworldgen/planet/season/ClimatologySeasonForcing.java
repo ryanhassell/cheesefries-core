@@ -58,6 +58,7 @@ public final class ClimatologySeasonForcing implements SeasonForcing {
 
     private final class ClimSlice implements Slice {
         private final long from, to, sFrom, sTo, sMid;
+        private final long coldOffset, sCold;
         private final boolean fine;
         private final double dtW, meanSun, diurnalFactor, dayFracMid;
         private final boolean night;
@@ -69,6 +70,11 @@ public final class ClimatologySeasonForcing implements SeasonForcing {
             this.sTo = seasonTick.applyAsLong(to);
             long mid = from + (to - from) / 2;
             this.sMid = seasonTick.applyAsLong(mid);
+            // Resolve the cold hour once for both its temperature and its local season.
+            // A rate change inside the day can put it across the frost boundary.
+            long day = SeasonLaws.DAY_TICKS;
+            this.coldOffset = Math.floorMod(Math.round(0.875 * day) - Math.floorMod(from, day), day);
+            this.sCold = coldOffset < to - from ? seasonTick.applyAsLong(from + coldOffset) : sMid;
             this.fine = (to - from) <= SeasonLaws.FINE_SLICE_TICKS;
             this.dtW = (to - from) / (double) SeasonLaws.DAY_TICKS;
             this.meanSun = SeasonLaws.sunIntegralDays(from, to) / dtW;
@@ -98,18 +104,13 @@ public final class ClimatologySeasonForcing implements SeasonForcing {
         }
 
         @Override public double coldPosition() {
-            long day = SeasonLaws.DAY_TICKS;
-            long coldest = Math.floorDiv(from, day) * day + Math.round(0.875 * day);
-            if (coldest < from) coldest += day;
-            return coldest < to ? (coldest - from) / (double) (to - from) : 0.5;
+            return coldOffset < to - from ? coldOffset / (double) (to - from) : 0.5;
         }
 
+        @Override public long seasonAtCold() { return sCold; }
+
         @Override public double minimumC(int cell, double amplitude) {
-            // the coldest hour is day fraction .875; the daily mean drifts across the slice, so read it there
-            long day = SeasonLaws.DAY_TICKS;
-            long coldest = Math.floorDiv(from, day) * day + Math.round(0.875 * day);
-            if (coldest < from) coldest += day;
-            double mean = coldest < to ? climate.dailyMeanC(cell, seasonTick.applyAsLong(coldest))
+            double mean = coldOffset < to - from ? climate.dailyMeanC(cell, sCold)
                     : Math.min(climate.dailyMeanC(cell, sFrom), climate.dailyMeanC(cell, sTo));
             return mean - amplitude;
         }

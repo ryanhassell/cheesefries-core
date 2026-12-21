@@ -49,6 +49,11 @@ public interface SeasonForcing {
             return 0.5;
         }
 
+        /** Season tick of the coarse minimum. Linear unless the forcing has the actual calendar. */
+        default long seasonAtCold() {
+            return seasonFrom() + Math.round((seasonTo() - seasonFrom()) * coldPosition());
+        }
+
         /**
          * The coldest air temperature of a COARSE slice given the diurnal amplitude the field applies: by default the
          * day mean minus the amplitude; a forcing that knows the temperature at the coldest hour of the slice (the
