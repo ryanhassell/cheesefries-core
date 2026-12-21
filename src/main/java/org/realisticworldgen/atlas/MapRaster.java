@@ -497,15 +497,39 @@ public final class MapRaster {
         double halfHeight=Math.abs(cp)+Math.abs(sp)*halfWidth;
         int left=Math.max(0,(int)(size*.5-scale*halfWidth)-1);
         int top=Math.max(0,(int)(size*.5-scale*halfHeight)-1);
+        // All orthographic rays share the same slab order. Reuse the Y slab for
+        // a scanline and keep exact division for X/Z to preserve edge ties.
+        double dx=ray.x(),dy=ray.y(),dz=ray.z();
+        boolean parallelXZ=Math.abs(dx)<1e-12||Math.abs(dz)<1e-12;
+        double nx=dx>0?-1:1,ny=dy>0?-1:1,nz=dz>0?-1:1;
+        // Column terms are independent of the row. Keep the original order of
+        // operations rather than accumulating a stride, especially at face seams.
+        double[] horizontal=new double[2*size];
+        for(int x=left;x<size-left;x++) {
+            double screenX=(x+.5-size*.5)/scale;
+            horizontal[2*x]=screenX*cs;horizontal[2*x+1]=screenX*sn;
+        }
         for(int y=top;y<size-top;y++) {
             double screenY=-(y+.5-size*.5)/scale;
             double oy=screenY*cp+4*sp,z=-screenY*sp+4*cp;
+            double nearY=Double.NEGATIVE_INFINITY,farY=Double.POSITIVE_INFINITY;
+            if(Math.abs(dy)<1e-12) {
+                if(Math.abs(oy)>1) continue;
+            } else {
+                nearY=(ny-oy)/dy;farY=(-ny-oy)/dy;
+            }
             for(int x=left;x<size-left;x++) {
-                double screenX=(x+.5-size*.5)/scale;
-                double ox=screenX*cs-z*sn,oz=screenX*sn+z*cs;
-                double t=cubeHitDistance(ox,oy,oz,ray.x(),ray.y(),ray.z());
+                double ox=horizontal[2*x]-z*sn,oz=horizontal[2*x+1]+z*cs;
+                double t;
+                if(parallelXZ) {
+                    t=cubeHitDistance(ox,oy,oz,dx,dy,dz);
+                } else {
+                    // The eye plane is four units away, outside the entire cube.
+                    t=Math.max(Math.max((nx-ox)/dx,nearY),(nz-oz)/dz);
+                    if(t>farY||t>(-nx-ox)/dx||t>(-nz-oz)/dz) continue;
+                }
                 if(!Double.isFinite(t)) continue;
-                double hx=ox+ray.x()*t,hy=oy+ray.y()*t,hz=oz+ray.z()*t;
+                double hx=ox+dx*t,hy=oy+dy*t,hz=oz+dz*t;
                 int index=y*size+x;
                 depth[index]=hy*sp+(-hx*sn+hz*cs)*cp;
                 pixels[index]=faces[faceIndex(hx,hy,hz)];

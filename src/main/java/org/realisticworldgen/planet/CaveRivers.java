@@ -601,17 +601,32 @@ public final class CaveRivers {
         prefetch(face,tx,tz);
         return await(built,k,()->build(face,tx,tz));
     }
+    private boolean prepared(int face,int tx,int tz) {
+        if(tx<0||tz<0||tx>=tiles||tz>=tiles) return false;
+        var neighbor=built.get(key(face,tx,tz));
+        return neighbor!=null&&neighbor.state()==CompletableFuture.State.SUCCESS;
+    }
     private void prefetch(int face,int tx,int tz) {
-        // The resurgence candidates of the seven by seven tiles the separation below reads, enumerated across the pool: each
-        // walks the hillsides beside its tile's rivers, which reads columns (and their fine erosion) a kilometre round, and
-        // each is a pure function of its own tile, cached, so this changes nothing but when they are computed.
-        java.util.stream.IntStream.range(0,49).parallel().forEach(k->raw(face,tx+k%7-3,tz+k/7-3));
+        // Every completed owner has already resolved its entire 7x7 raw square.
+        // Unlike built, raw retains successful entries for the model's lifetime.
+        // An adjacent owner therefore leaves just the far strip, two perpendicular
+        // owners leave one corner, and opposite owners cover the whole square.
+        // Never wait on a neighbor. A missing or evicted owner proves nothing.
+        int x0=prepared(face,tx-1,tz)?tx+3:Math.max(0,tx-3);
+        int x1=prepared(face,tx+1,tz)?tx-3:Math.min(tiles-1,tx+3);
+        if(x0>x1) return;
+        int z0=prepared(face,tx,tz-1)?tz+3:Math.max(0,tz-3);
+        int z1=prepared(face,tx,tz+1)?tz-3:Math.min(tiles-1,tz+3);
+        if(z0>z1) return;
+        int width=x1-x0+1,count=width*(z1-z0+1);
+        if(count==1) raw(face,x0,z0);
+        else java.util.stream.IntStream.range(0,count).parallel().forEach(i->raw(face,x0+i%width,z0+i/width));
     }
     private Tile build(int face,int tx,int tz) {
         var own=kept(face,tx,tz);
         if(own.isEmpty()) return EMPTY;
         var near=new ArrayList<Candidate>();
-        for(int dz=-2;dz<=2;dz++) for(int dx=-2;dx<=2;dx++) near.addAll(kept(face,tx+dx,tz+dz));
+        for(int dz=-2;dz<=2;dz++) for(int dx=-2;dx<=2;dx++) near.addAll(dx==0&&dz==0?own:kept(face,tx+dx,tz+dz));
         var rivers=new ArrayList<River>();
         for(var c:own) {var r=river(c,near);if(r!=null) rivers.add(r);}
         if(rivers.isEmpty()) return EMPTY;
@@ -1302,8 +1317,10 @@ public final class CaveRivers {
                 double nx=x0+gx*BRANCH_PLAN_STEP,nz=z0+gz*BRANCH_PLAN_STEP,move=Math.hypot(nx-x,nz-z),distance=node.distance()+move;
                 if(distance>BRANCH_MAX) continue;double heading=Math.atan2(nz-z,nx-x);
                 if(key==start&&Math.abs(wrapAngle(heading-trunkHeading))<.72) continue;
-                if(!branchEdge(face,x,z,nx,nz,base,node.distance(),owner,near,junction,trunkX,trunkZ,trunkS,made)) continue;
+                // A route that cannot improve this node loses even if every rock,
+                // water and ownership check passes. Keep the existing tie tolerance.
                 long next=planKey(gx,gz);if(distance+1e-9>=best.getOrDefault(next,Double.POSITIVE_INFINITY)) continue;
+                if(!branchEdge(face,x,z,nx,nz,base,node.distance(),owner,near,junction,trunkX,trunkZ,trunkS,made)) continue;
                 best.put(next,distance);parent.put(next,key);
                 open.add(new PlanNode(gx,gz,distance,distance+Math.hypot(recharge.x()-nx,recharge.z()-nz)));
             }
