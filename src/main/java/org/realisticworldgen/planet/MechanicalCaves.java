@@ -95,9 +95,20 @@ public final class MechanicalCaves {
         private final Map<Long,List<Cand>> near=new HashMap<>(),bucket=new HashMap<>();
         private int proposed;
         private static final int BUCKET=64;
+        private static final int GROUP_CHUNKS=BUCKET/16;
+        // Long.hashCode otherwise XORs the two small grid coordinates together. An odd
+        // multiplier spreads the X bits while keeping the packed pair one-to-one.
+        private static long bucketKey(int bx,int bz) {return key(bx*0x9E3779B9,bz);}
         private static final class Cand {
             final int cell;final Gate g;final Type type;Body body;boolean built;Boolean kept;
-            Cand(int cell,Gate g,Type type){this.cell=cell;this.g=g;this.type=type;}
+            final int minCX,minCZ,maxCX,maxCZ;
+            Cand(int cell,Gate g,Type type){
+                this.cell=cell;this.g=g;this.type=type;
+                int px=(int)Math.floor(g.p[0]),pz=(int)Math.floor(g.p[1]);
+                int far=type==Type.TALUS?TALUS_FAR:CREVICE_FAR;
+                minCX=Math.floorDiv(px-far,16);maxCX=Math.floorDiv(px+far,16);
+                minCZ=Math.floorDiv(pz-far,16);maxCZ=Math.floorDiv(pz+far,16);
+            }
         }
         private Lazy(MechanicalCaves builder) {this.builder=builder;}
         /** Proposed bodies built so far (tests and the log). */
@@ -105,10 +116,11 @@ public final class MechanicalCaves {
         public boolean touches(int minX,int minZ) {return touches(Type.TALUS,minX,minZ)||touches(Type.CREVICE,minX,minZ);}
         public synchronized boolean touches(Type type,int minX,int minZ) {
             int cx=Math.floorDiv(minX,16),cz=Math.floorDiv(minZ,16);
-            var list=near.get(key(cx,cz));
+            var list=near.get(bucketKey(Math.floorDiv(cx,GROUP_CHUNKS),Math.floorDiv(cz,GROUP_CHUNKS)));
             if(list==null) return false;
             for(var c:list) {
-                if(c.type!=type) continue;
+                // Filter to the original inclusive chunk window before any terrain lookup.
+                if(c.type!=type||cx<c.minCX||cx>c.maxCX||cz<c.minCZ||cz>c.maxCZ) continue;
                 var b=body(c);
                 if(b!=null&&cx>=Math.floorDiv(b.minX,16)&&cx<=Math.floorDiv(b.maxX,16)&&cz>=Math.floorDiv(b.minZ,16)&&cz<=Math.floorDiv(b.maxZ,16)&&kept(c)) return true;
             }
@@ -128,7 +140,7 @@ public final class MechanicalCaves {
             int px=(int)Math.floor(c.g.p[0]),pz=(int)Math.floor(c.g.p[1]);
             for(int bz=Math.floorDiv(pz-reach,BUCKET);bz<=Math.floorDiv(pz+reach,BUCKET);bz++)
                 for(int bx=Math.floorDiv(px-reach,BUCKET);bx<=Math.floorDiv(px+reach,BUCKET);bx++) {
-                    var in=bucket.get(key(bx,bz));
+                    var in=bucket.get(bucketKey(bx,bz));
                     if(in==null) continue;
                     for(var o:in) {
                         if(o.type!=c.type||o.cell>=c.cell) continue;
@@ -138,11 +150,14 @@ public final class MechanicalCaves {
                 }
             return c.kept=true;
         }
-        private void add(Cand c,int far) {
+        private void add(Cand c) {
+            // One reference per intersecting 4 x 4 group instead of 36-100 per-chunk entries.
+            // Append in the scan's original cell order so the first kept match stays the same.
+            for(int bz=Math.floorDiv(c.minCZ,GROUP_CHUNKS);bz<=Math.floorDiv(c.maxCZ,GROUP_CHUNKS);bz++)
+                for(int bx=Math.floorDiv(c.minCX,GROUP_CHUNKS);bx<=Math.floorDiv(c.maxCX,GROUP_CHUNKS);bx++)
+                    near.computeIfAbsent(bucketKey(bx,bz),k->new ArrayList<>(2)).add(c);
             int px=(int)Math.floor(c.g.p[0]),pz=(int)Math.floor(c.g.p[1]);
-            for(int cz=Math.floorDiv(pz-far,16);cz<=Math.floorDiv(pz+far,16);cz++)
-                for(int cx=Math.floorDiv(px-far,16);cx<=Math.floorDiv(px+far,16);cx++) near.computeIfAbsent(key(cx,cz),k->new ArrayList<>()).add(c);
-            bucket.computeIfAbsent(key(Math.floorDiv(px,BUCKET),Math.floorDiv(pz,BUCKET)),k->new ArrayList<>()).add(c);
+            bucket.computeIfAbsent(bucketKey(Math.floorDiv(px,BUCKET),Math.floorDiv(pz,BUCKET)),k->new ArrayList<>(2)).add(c);
         }
     }
     public static Lazy lazy(PlanetModel model) {
@@ -152,8 +167,8 @@ public final class MechanicalCaves {
             for(int cell=0;cell<model.grid.count;cell++) {
                 var g=gate(model,builder.structure,cell,builder.sea,model.seed);
                 if(g==null) continue;
-                if(g.talusRoll) out.add(new Lazy.Cand(cell,g,Type.TALUS),TALUS_FAR);
-                if(g.creviceRoll) out.add(new Lazy.Cand(cell,g,Type.CREVICE),CREVICE_FAR);
+                if(g.talusRoll) out.add(new Lazy.Cand(cell,g,Type.TALUS));
+                if(g.creviceRoll) out.add(new Lazy.Cand(cell,g,Type.CREVICE));
             }
             return out;
         });

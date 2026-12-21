@@ -1,7 +1,6 @@
 package org.realisticworldgen.planet;
 
 import org.realisticworldgen.planet.riverform.OwnerScan;
-import org.realisticworldgen.planet.riverform.RiverPlanform;
 import org.realisticworldgen.planet.riverform.RiverType;
 import org.realisticworldgen.planet.riverform.RiverTypeLaw;
 import org.realisticworldgen.planet.riverform.RiverTypeRuns;
@@ -134,8 +133,7 @@ public final class RiverTypes {
         for (int cell = 0; cell < model.grid.count; cell++) if (rivers.contains(cell)) {cells[rivers.reachSlot(cell)] = cell; count++;}
         if (count != n) throw new IllegalStateException("reach slots are not dense: " + count + " of " + n);
         byte[] type = new byte[n * STATIONS], mod = new byte[n * STATIONS], water = new byte[n * STATIONS];
-        RiverPlanform rp = RiverPlanform.build(model);
-        RiverTypeStations.walk(model, rp, (stem, stemCells, arc, st) -> {
+        RiverTypeStations.walk(model, (stem, stemCells, arc, st) -> {
             RiverTypeLaw.Result[] res = RiverTypeRuns.classifyStem(st, arc);
             for (int j = 0; j < stemCells.length; j++) {
                 int slot = rivers.reachSlot(stemCells[j]);

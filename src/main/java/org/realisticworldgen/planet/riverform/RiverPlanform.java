@@ -85,6 +85,32 @@ public final class RiverPlanform {
         return build(model.rivers, model.drainage, model.lakes, model.grid, model.seed, ANCHOR_SHIFT_LOG10, model::height);
     }
 
+    /** Classification needs the stem distances and reach labels but never consumes
+     * bend frames, confluences or arms. Only expose the fields completed in both builds. */
+    public static final class Stations {
+        private final RiverPlanform plan;
+        private Stations(RiverPlanform plan) { this.plan = plan; }
+        public int reachCount() { return plan.reachCount(); }
+        public int stemCount() { return plan.stemCount(); }
+        public int cell(int r) { return plan.cell(r); }
+        public int index(int cell) { return plan.index(cell); }
+        public boolean has(int cell) { return plan.has(cell); }
+        public Label label(int cell) { return plan.label(cell); }
+        public double kt(int cell) { return plan.kt(cell); }
+        public double alluvial(int cell) { return plan.alluvial(cell); }
+        public double reachLength(int cell) { return plan.reachLength(cell); }
+        public double stationOf(int cell) { return plan.stationOf(cell); }
+        public StemParams stem(int stem) { return plan.stem(stem); }
+        public int[] reachCells(int stem) { return plan.reachCells(stem); }
+    }
+
+    public Stations stations() { return new Stations(this); }
+
+    public static Stations buildStations(PlanetModel model) {
+        return new RiverPlanform(model.rivers, model.drainage, model.lakes, model.grid, model.seed,
+                ANCHOR_SHIFT_LOG10, model::height, FloodplainOptions.OFF, false).stations();
+    }
+
     /** RRF-0b: the same with the floodplain room and the plateau rim rule switched by {@code options} ({@link FloodplainOptions#OFF} is
      *  {@link #build(PlanetModel)} bit for bit). */
     public static RiverPlanform build(PlanetModel model, FloodplainOptions options) {
@@ -129,6 +155,11 @@ public final class RiverPlanform {
 
     private RiverPlanform(RiverNetwork rivers, Drainage dr, LakeGraph lakes, PlanetGrid grid, long seed, double shift,
                           java.util.function.IntToDoubleFunction coarseHeight, FloodplainOptions fp) {
+        this(rivers, dr, lakes, grid, seed, shift, coarseHeight, fp, true);
+    }
+
+    private RiverPlanform(RiverNetwork rivers, Drainage dr, LakeGraph lakes, PlanetGrid grid, long seed, double shift,
+                          java.util.function.IntToDoubleFunction coarseHeight, FloodplainOptions fp, boolean buildFrames) {
         long t0 = System.nanoTime();
         this.fp = fp;
         if (Math.abs(shift) > PatternClassifier.MAX_SHIFT_LOG10 + 1e-9) throw new IllegalArgumentException("anchor shift beyond a factor 3");
@@ -365,6 +396,13 @@ public final class RiverPlanform {
         }
 
         // ---- stems, stations and Theta -------------------------------------------------------------------------------------
+        if (!buildFrames) {
+            // This private instance is reachable only through Stations. Keep the full
+            // builders eager and never publish this plan as a complete geometry.
+            theta = ellStart = omegaStart = eStart = new float[0];
+            buildNanos = System.nanoTime() - t0;
+            return;
+        }
         theta = new float[n * STATIONS];
         ellStart = new float[n];
         omegaStart = new float[n];

@@ -1,7 +1,6 @@
 package org.realisticworldgen.planet;
 
 import org.realisticworldgen.planet.riverform.BraidReach;
-import org.realisticworldgen.planet.riverform.RiverPlanform;
 import org.realisticworldgen.planet.riverform.RiverType;
 import org.realisticworldgen.planet.riverform.RiverTypeLaw;
 import org.realisticworldgen.planet.riverform.RiverTypeRuns;
@@ -94,8 +93,7 @@ public final class BraidPlan {
         int n = rivers.reachCount();
         float[] half = new float[n * RiverTypes.STATIONS], arms = new float[n * RiverTypes.STATIONS], wander = new float[n * RiverTypes.STATIONS];
         float[] phi = new float[n];
-        RiverPlanform rp = RiverPlanform.build(model);
-        RiverTypeStations.walkWithoutHeat(model, rp, (stem, stemCells, arc, st) -> {
+        RiverTypeStations.walkWithoutHeat(model, (stem, stemCells, arc, st) -> {
             RiverTypeLaw.Result[] res = RiverTypeRuns.classifyStem(st, arc);
             for (int j = 0; j < stemCells.length; j++) {
                 int cell = stemCells[j], slot = rivers.reachSlot(cell);

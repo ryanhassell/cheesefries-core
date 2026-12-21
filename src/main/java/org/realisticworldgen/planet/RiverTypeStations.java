@@ -59,14 +59,22 @@ public final class RiverTypeStations {
     }
 
     /** The stations of every stem of a finished model, for {@link RiverTypes}: nothing census-only is computed. */
+    static void walk(PlanetModel model, StemSink sink) {
+        run(model, null, RiverPlanform.buildStations(model), sink, true);
+    }
+
     static void walk(PlanetModel model, RiverPlanform rp, StemSink sink) {
-        run(model, null, rp, sink, true);
+        run(model, null, rp.stations(), sink, true);
     }
 
     /** RT-19: the walk WITHOUT the heat and geyser fields. Those are built from finished columns, and the sampler (which reads the
      *  braid plan) is what builds columns, so a plan that read them would wait on itself. Every other input is the same. */
+    static void walkWithoutHeat(PlanetModel model, StemSink sink) {
+        run(model, null, RiverPlanform.buildStations(model), sink, false);
+    }
+
     static void walkWithoutHeat(PlanetModel model, RiverPlanform rp, StemSink sink) {
-        run(model, null, rp, sink, false);
+        run(model, null, rp.stations(), sink, false);
     }
 
     /** WP1-E: the peat input is on. A package-private switch so a test can flip it and see wave 0's count come back. */
@@ -142,11 +150,11 @@ public final class RiverTypeStations {
     }
 
     public static Result run(PlanetModel model, String preset) {
-        return run(model, preset, RiverPlanform.build(model), null, true);
+        return run(model, preset, RiverPlanform.buildStations(model), null, true);
     }
 
     /** {@code sink != null} is the RT-4 walk (no census, no report: returns null); {@code sink == null} is the census. */
-    private static Result run(PlanetModel model, String preset, RiverPlanform rp, StemSink sink, boolean heatFields) {
+    private static Result run(PlanetModel model, String preset, RiverPlanform.Stations rp, StemSink sink, boolean heatFields) {
         final boolean forCensus = sink == null;
         RiverNetwork rivers = model.rivers;
         Drainage dr = model.drainage;
