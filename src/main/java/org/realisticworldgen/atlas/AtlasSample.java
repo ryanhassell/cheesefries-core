@@ -4,14 +4,15 @@ import java.io.*;
 
 /** A measured, visited chunk. It contains no seed or means of reconstructing unseen terrain.
  *
- *  Every flag records something the server observed in that chunk's own blocks: WATER and SNOW (snow or ice) at
+ *  The server records WATER and SNOW (snow or ice) at
  *  its sampled surface, DEPTH_KNOWN once a player has been underwater there, RIVER and LAKE when standing water
- *  above sea level was seen in the chunk. Province and boundary are scientific classifications of the same
+ *  above sea level was seen in the chunk. WATERFALL is added at delivery for a mapped river fall in the surveyed
+ *  footprint, so older surveys benefit without rewriting their files. Province and boundary classify the same
  *  visited location and are stripped from public packets exactly like the climate fields. */
 public record AtlasSample(int chunkX,int chunkZ,int height,int floor,int color,int biomeColor,String biome,
                           float temperature,float precipitation,float age,float uplift,float flow,
                           int basin,int plate,int sediment,float currentX,float currentZ,int province,int boundary,int flags) {
-    public static final int WATER=1, SNOW=2, DEPTH_KNOWN=4, RIVER=8, LAKE=16, FLAG_MASK=31;
+    public static final int WATER=1, SNOW=2, DEPTH_KNOWN=4, RIVER=8, LAKE=16, WATERFALL=32, FLAG_MASK=63;
     /** Serialized layout. Version 1 lacked province, boundary and the RIVER/LAKE flags; it is still readable so
      *  that tiles written before them migrate instead of being discarded. */
     public static final int WIRE_V1=1, WIRE_V2=2;
@@ -47,6 +48,11 @@ public record AtlasSample(int chunkX,int chunkZ,int height,int floor,int color,i
     public AtlasSample withBiomeColor(int tint) {
         return new AtlasSample(chunkX,chunkZ,height,floor,color,tint,biome,temperature,precipitation,age,uplift,flow,basin,plate,sediment,currentX,currentZ,province,boundary,flags);
     }
+    public AtlasSample withWaterfall() {
+        if(has(WATERFALL)) return this;
+        return new AtlasSample(chunkX,chunkZ,height,floor,color,biomeColor,biome,temperature,precipitation,age,uplift,flow,
+                basin,plate,sediment,currentX,currentZ,province,boundary,flags|WATERFALL);
+    }
     public boolean has(int flag) {return (flags&flag)!=0;}
     /** Always the current layout: {@link #WIRE_V2}. */
     public void write(DataOutput out) throws IOException {
@@ -54,7 +60,7 @@ public record AtlasSample(int chunkX,int chunkZ,int height,int floor,int color,i
     }
     /** The retired layout, kept so tests and tools can produce genuine version-1 files to migrate. */
     public void writeV1(DataOutput out) throws IOException {
-        if(flags>7) throw new IOException("Version 1 cannot store river or lake flags");
+        if(flags>7) throw new IOException("Version 1 cannot store river, lake or waterfall flags");
         writeCommon(out);out.writeByte(flags);
     }
     private void writeCommon(DataOutput out) throws IOException {
