@@ -515,6 +515,11 @@ public final class Perturbations {
      */
     public static Report apply(AtmosState state, AtmosStatics statics, AtmosTopology topo, StepInput in, double[] steerX,
                                double[] steerZ, long seed) {
+        return apply(state, statics, topo, in, steerX, steerZ, seed, null);
+    }
+
+    static Report apply(AtmosState state, AtmosStatics statics, AtmosTopology topo, StepInput in, double[] steerX,
+                        double[] steerZ, long seed, AtmosDiagnostics sky) {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(statics, "statics");
         Objects.requireNonNull(topo, "topology");
@@ -563,8 +568,13 @@ public final class Perturbations {
             r.evicted++;
         }
         long endTick = (k + span / AtmosState.STEP_TICKS) * (long) AtmosState.STEP_TICKS;
+        int cellsBefore = state.cells.size(), vorticesBefore = state.tornadoes.size();
         for (Perturbation p : fresh) {
             spawn(state, topo, p, steerX, steerZ, seed, endTick, in.motionScale(), r);
+        }
+        if (sky != null && state.cells.size() > cellsBefore) {
+            // Only fresh command births are appended here. Sorting loses that boundary.
+            RegionalStorms.commandHeights(statics, sky, state, cellsBefore, vorticesBefore);
         }
         state.sortById();
 

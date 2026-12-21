@@ -105,23 +105,61 @@ public final class PlanetGrid {
      *  but it is C2, so its curvature is continuous across cell walls where Catmull-Rom's steps: for anything that reads a
      *  field's curvature rather than its value. */
     public void bspline(float[] field,int face,double u,double v,double weight,double[] out) {
+        spline(field,null,face,u,v,weight,out,true);
+    }
+    /** Two fields on one stencil. Adds the same six terms per field as bspline, or just
+     *  the two values in slots 0 and 1 for the finite differences on a torus or cube. */
+    void bsplinePair(float[] a,float[] b,int face,double u,double v,double[] out,boolean derivatives) {
+        spline(a,b,face,u,v,1,out,derivatives);
+    }
+    private void spline(float[] a,float[] b,int face,double u,double v,double weight,double[] out,boolean derivatives) {
         double gx=(u+1)*.5*n-.5,gz=(v+1)*.5*n-.5;
         int x=(int)Math.floor(gx),z=(int)Math.floor(gz);double tx=gx-x,tz=gz-z;
-        double[] bx=basis(tx),bz=basis(tz);
-        double k=n*.5;// d/du = d/dgx * n/2: a unit of u is half a face, n cells
+        double w0=basis(0,tx),w1=basis(1,tx),w2=basis(2,tx),w3=basis(3,tx);
+        double d0=slope(0,tx),d1=slope(1,tx),d2=slope(2,tx),d3=slope(3,tx);
+        double q0=bend(0,tx),q1=bend(1,tx),q2=bend(2,tx),q3=bend(3,tx);
+        double k=n*.5; // d/du = d/dgx * n/2
+        // Within a face every topology uses the same contiguous rows. Map every edge
+        // sample through index so clamping, wrapping and rotated cube corners stay exact.
+        boolean inside=x>=1&&x<n-2&&z>=1&&z<n-2;
         for(int j=0;j<4;j++) {
-            double r=0,s=0,q=0;
-            for(int i=0;i<4;i++) {double f=field[index(face,x-1+i,z-1+j)];r+=bx[i]*f;s+=bx[4+i]*f;q+=bx[8+i]*f;}
-            out[0]+=weight*bz[j]*r;out[1]+=weight*bz[j]*s*k;out[2]+=weight*bz[4+j]*r*k;
-            out[3]+=weight*bz[j]*q*k*k;out[4]+=weight*bz[4+j]*s*k*k;out[5]+=weight*bz[8+j]*r*k*k;
+            int row=z-1+j;
+            int i0,i1,i2,i3;
+            if(inside) {
+                i0=(face*n+row)*n+x-1;i1=i0+1;i2=i0+2;i3=i0+3;
+            } else {
+                i0=index(face,x-1,row);i1=index(face,x,row);i2=index(face,x+1,row);i3=index(face,x+2,row);
+            }
+            double w=weight*basis(j,tz),d=weight*slope(j,tz),q=weight*bend(j,tz);
+            for(int f=0;f<(b==null?1:2);f++) {
+                float[] field=f==0?a:b;
+                double v0=field[i0],v1=field[i1],v2=field[i2],v3=field[i3];
+                // Preserve the old ascending multiply-add order, including the initial positive zero.
+                double r=0.0+w0*v0+w1*v1+w2*v2+w3*v3;
+                if(!derivatives) {out[f]+=w*r;continue;}
+                double s=0.0+d0*v0+d1*v1+d2*v2+d3*v3;
+                double t=0.0+q0*v0+q1*v1+q2*v2+q3*v3;
+                int at=f*6;
+                out[at]+=w*r;out[at+1]+=w*s*k;out[at+2]+=d*r*k;
+                out[at+3]+=w*t*k*k;out[at+4]+=d*s*k*k;out[at+5]+=q*r*k*k;
+            }
         }
     }
-    /** The four B-spline weights at t, then their first and second derivatives. */
-    private static double[] basis(double t) {
+    private static double basis(int i,double t) {
         double s=1-t;
-        return new double[]{s*s*s/6,(3*t*t*t-6*t*t+4)/6,(-3*t*t*t+3*t*t+3*t+1)/6,t*t*t/6,
-                -s*s/2,1.5*t*t-2*t,-1.5*t*t+t+.5,t*t/2,
-                s,3*t-2,1-3*t,t};
+        return switch(i) {
+            case 0 -> s*s*s/6;
+            case 1 -> (3*t*t*t-6*t*t+4)/6;
+            case 2 -> (-3*t*t*t+3*t*t+3*t+1)/6;
+            default -> t*t*t/6;
+        };
+    }
+    private static double slope(int i,double t) {
+        double s=1-t;
+        return switch(i) {case 0 -> -s*s/2;case 1 -> 1.5*t*t-2*t;case 2 -> -1.5*t*t+t+.5;default -> t*t/2;};
+    }
+    private static double bend(int i,double t) {
+        return switch(i) {case 0 -> 1-t;case 1 -> 3*t-2;case 2 -> 1-3*t;default -> t;};
     }
     private double row(float[] field,int face,int x,int z,double t) {
         return cubic(field[index(face,x-1,z)],field[index(face,x,z)],field[index(face,x+1,z)],field[index(face,x+2,z)],t);

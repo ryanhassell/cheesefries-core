@@ -190,6 +190,30 @@ final class RegionalStorms {
                 Math.clamp(Math.round(t.gridZ(z)), 0, n - 1));
     }
 
+    // Commands arrive after the storm step. Publish the diagnosed column immediately,
+    // without advancing age, moving the storm or debiting any water a second time.
+    static void commandHeights(AtmosStatics terrain, AtmosDiagnostics d, AtmosState state, int first, int firstVortex) {
+        var heights = new CloudGeometry.CellHeights();
+        for (int k = first; k < state.cells.size(); k++) {
+            ConvectiveCell c = state.cells.get(k);
+            int i = nearest(terrain.topology(), c.x, c.z);
+            column(c, i, terrain, d, (double) c.age / c.life, heights);
+            for (int v = firstVortex; v < state.tornadoes.size(); v++) {
+                Tornado vortex = state.tornadoes.get(v);
+                if (vortex.parentId == c.id) vortex.baseY = c.baseY;
+            }
+        }
+    }
+
+    private static void column(ConvectiveCell c, int i, AtmosStatics terrain, AtmosDiagnostics d, double age,
+                               CloudGeometry.CellHeights heights) {
+        // The LCL and equilibrium level start at the air interface. hMeanY includes seafloor.
+        CloudGeometry.cellColumn(terrain.surfaceY(i), d.lcl[i], d.el[i], c.stage.ordinal(), age, c.w, heights);
+        c.baseY = heights.baseY;
+        c.topY = heights.topY;
+        c.elY = heights.elY;
+    }
+
     private static void evolve(ConvectiveCell c, int i, AtmosState s, AtmosDiagnostics d, int dt,
                                AtmosStatics terrain, AtmosCells.Hold hold, CloudGeometry.CellHeights heights,
                                List<PrecipStamp> stamps) {
@@ -222,11 +246,7 @@ final class RegionalStorms {
         c.ro = Math.max(dry ? hold.ringRadius() : 0, c.r * (1 + age));
         c.ringStrength = Math.max(dry ? hold.ringStrength() : 0, c.w * .4 * growth * fade);
         c.cpool = Math.min(6, c.ringStrength * .28);
-        // The LCL and equilibrium level start at the air interface. hMeanY includes seafloor.
-        CloudGeometry.cellColumn(terrain.surfaceY(i), d.lcl[i], d.el[i], c.stage.ordinal(), age, c.w, heights);
-        c.baseY = heights.baseY;
-        c.topY = heights.topY;
-        c.elY = heights.elY;
+        column(c, i, terrain, d, age, heights);
         if (dt == 0) return;
         AtmosGrid grid = terrain.grid();
 

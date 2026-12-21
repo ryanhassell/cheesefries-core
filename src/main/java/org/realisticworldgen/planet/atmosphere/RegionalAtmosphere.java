@@ -99,7 +99,7 @@ public final class RegionalAtmosphere {
                     east[i] = d.steerX[i];
                     south[i] = d.steerZ[i];
                 }
-                d.perturbations = Perturbations.apply(next, terrain, topology, input, east, south, seed);
+                d.perturbations = Perturbations.apply(next, terrain, topology, input, east, south, seed, d);
                 forced = WaterBudget.store(next, area) - beforeCommands;
             }
             double total = 0, fine = 0;

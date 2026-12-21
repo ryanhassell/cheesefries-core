@@ -525,27 +525,26 @@ public final class RegionalTerrain {
     /** The six components of the relief the ravines follow at a point (see FOLLOWS_RELIEF), each at the weight the
      *  surface gives it, for differences: {smoothed coarse field, swell, folds, 520 m hills, 230 m hills, coarse detail}. */
     private void components(int face,double u,double v,double hillWeight,double rollWeight,double foldWeight,double massif,double skew,double[] out) {
-        double[] b=new double[6],m=new double[6];grid.bspline(macroSmooth,face,u,v,1,b);grid.bspline(macroField,face,u,v,1,m);
-        double smooth=b[0];
+        grid.bsplinePair(macroSmooth,macroField,face,u,v,out,false);
+        double smooth=out[0],whole=out[1];
         out[0]=smooth;out[1]=rollWeight*field(seed+149,config,face,u,v,1750);
         out[2]=foldWeight>0?foldWeight*folds(face,u,v,massif):0;
         out[3]=hillWeight*38*hillProfile(field(seed+113,config,face,u,v,520),skew);out[4]=hillWeight*12*hillProfile(field(seed+131,config,face,u,v,230),skew);
-        out[5]=m[0]-smooth;
+        out[5]=whole-smooth;
     }
     private double[] componentsAt(Vec3 q,double hillWeight,double rollWeight,double foldWeight,double massif,double skew) {
         var p=CubeProjection.project(q);double[] out=new double[6];
         components(p.face(),p.u(),p.v(),hillWeight,rollWeight,foldWeight,massif,skew,out);
         return out;
     }
-    /** Adds a coarse field's slope and curvature at a column into {@code out} (five per component, see ravines), times
-     *  {@code weight}, from its cubic B-spline (PlanetGrid.bspline): C2, so the curvature, and with it the turn a ravine
+    /** Adds a coarse field's slope and curvature at a column into {@code out} (five per component, see ravines)
+     *  from its cubic B-spline (PlanetGrid.bsplinePair): C2, so the curvature, and with it the turn a ravine
      *  fades on, changes smoothly across cell walls. Read from Catmull-Rom it stepped at every wall, and differenced over
      *  half a cell it still changed at the jump over the step: on SMALL's eroded valleys a 64 m ravine's turn climbed
      *  from 1.0 to 2.4 inside 1.5 m, and the ravine stood out of the ground over its last metre (HillslopeTests). */
-    private void macroDerivatives(float[] field,int face,double u,double v,double metres,double weight,double[] out,int at) {
-        double[] b=new double[6];grid.bspline(field,face,u,v,1,b);
-        out[at]+=weight*b[1]/metres;out[at+1]+=weight*b[2]/metres;
-        out[at+2]+=weight*b[3]/(metres*metres);out[at+3]+=weight*b[4]/(metres*metres);out[at+4]+=weight*b[5]/(metres*metres);
+    private static void macroDerivatives(double[] b,int offset,double metres,double[] out,int at) {
+        out[at]+=b[offset+1]/metres;out[at+1]+=b[offset+2]/metres;
+        out[at+2]+=b[offset+3]/(metres*metres);out[at+3]+=b[offset+4]/(metres*metres);out[at+4]+=b[offset+5]/(metres*metres);
     }
     /** R404, R412, R413. Ravines that follow the land: {displacement in metres, where the column sits across the fine
      *  ravines (1 between them, 0 in their floors), the same over all octaves, their depth there weighted by how far each
@@ -614,8 +613,10 @@ public final class RegionalTerrain {
         } else {
             px=(u+1)*metres;py=0;pz=(v+1)*metres;
             // The smoothed field, and the detail the whole field carries over it, read once each.
-            macroDerivatives(macroSmooth,face,u,v,metres,1,d,0);
-            macroDerivatives(macroField,face,u,v,metres,1,d,25);
+            double[] pair=new double[12];
+            grid.bsplinePair(macroSmooth,macroField,face,u,v,pair,true);
+            macroDerivatives(pair,0,metres,d,0);
+            macroDerivatives(pair,6,metres,d,25);
             for(int j=0;j<5;j++) d[25+j]-=d[j];
             // The swell and the hills, analytic: Noise.value(seed,x/L,0,z/L) in metres, each derivative carrying 1/L per order.
             double x=px-metres,z=pz-metres;
