@@ -111,8 +111,16 @@ final class RegionalStorms {
             if (c.age >= c.life || outsideHalo || c.stage == ConvectiveCell.Stage.MERGED
                     || expiredSandstorm(next, seed, c)) {
                 double rest = Math.max(0, c.water);
-                next.h[i] += (float) (rest / grid.areaBlocks2());
-                d.cells.remainder += rest;
+                // Steering clamps to the edge even in the halo. Only a column under the
+                // departing core can receive its water. Wrapped positions are folded above.
+                if (topo.onMap(c.x, c.z)) {
+                    float before = next.h[i];
+                    next.h[i] += (float) (rest / grid.areaBlocks2());
+                    d.cells.remainder += rest;
+                    d.cells.rounding += ((double) next.h[i] - before) * grid.areaBlocks2() - rest;
+                } else {
+                    d.cells.outflow += rest;
+                }
                 d.cells.removed++;
                 if (outsideHalo) d.cells.removedOffMap++;
                 it.remove();

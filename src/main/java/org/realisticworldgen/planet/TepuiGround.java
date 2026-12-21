@@ -10,7 +10,7 @@ import java.util.*;
  *  <ul>
  *  <li>The SUMMIT is bare rock. Quartzite under a black CRUST -- the varnish of algae and lichen every long-exposed tepui
  *      surface carries, which is why a tepui reads black from below and pale where it has lately broken. In the clefts the
- *      rain leaves peat and standing water, and on the rock between them stand the plants that grow nowhere below: rosettes
+ *      rain leaves peat and standing water, and on the rock between them stand the plants that grow nowhere below: moss mats
  *      in mats on the bare crust, sun pitchers round the pools and in the wet seams, moss where a cleft holds soil.</li>
  *  <li>The WALL is quartzite again, crusted where it has stood and pale where a slab has lately come away. Its ledges --
  *      the treads of {@link Tepuis}'s staircase -- catch soil and grow ferns in the cracks, and everything inside the reach
@@ -40,7 +40,7 @@ public final class TepuiGround {
 
     /** What the build lays at a block. KEEP leaves what the surface pass put there. */
     public enum Lay {KEEP,AIR,QUARTZITE,CRUST,BOULDER,SOIL,PEAT,MOSS,PODZOL,COARSE,WATER,FALL,SHEET,POOL,FILL,SEAL,
-        ROSETTE,PITCHER,MOSS_CARPET,FERN,LARGE_FERN_LOWER,LARGE_FERN_UPPER,BUSH,GLOW_LICHEN,WALL_FERN,HANGING_MOSS,HANGING_MOSS_TIP}
+        PITCHER,MOSS_CARPET,FERN,LARGE_FERN_LOWER,LARGE_FERN_UPPER,BUSH,GLOW_LICHEN,WALL_FERN,HANGING_MOSS,HANGING_MOSS_TIP}
 
     /** How deep the crust of algae and lichen goes into a face that has stood, in blocks. */
     public static final int CRUST_DEPTH=2;
@@ -398,23 +398,23 @@ public final class TepuiGround {
                 double wet=tepui.wet();
                 if(band==Tepuis.Band.SUMMIT) {
                     boolean beside=pool!=Integer.MIN_VALUE||besidePool();
-                    // Sun pitchers stand in the wet seams and round the pools; rosettes make mats on the open crust; moss
+                    // Sun pitchers stand in the wet seams and round the pools; moss mats make mats on the open crust; moss
                     // where a cleft has held soil long enough. The bare rock between them is most of the summit.
                     if(beside) return roll<.07?Lay.PITCHER:roll<.24?Lay.MOSS_CARPET:Lay.KEEP;
                     double deep=owner.clefts(tepui,x+.5,z+.5);
                     if(deep>4) return roll<.06+.09*wet?Lay.PITCHER:roll<.24+.2*wet?Lay.MOSS_CARPET:roll<.30?Lay.FERN:Lay.KEEP;
-                    // Rosettes grow in MATS and not as a scatter: a plant every seventh block over a whole summit is a
+                    // Moss grows in clumps: a plant every seventh block over a whole summit is a
                     // lawn, and a tepui's open crust is bare rock with a mat of them here and there on it.
                     double mat=Noise.clamp(.55*Noise.value(tepui.seed()^0x9202L,x/31.0,0,z/31.0)
                             +.45*Noise.value(tepui.seed()^0x9203L,x/9.0,0,z/9.0),-1,1);
                     double mats=Noise.clamp(mat*1.7-.30,0,1);
-                    return roll<(.06+.34*wet)*mats?Lay.ROSETTE:roll<.045&&wallFace(y)>=0?Lay.GLOW_LICHEN:Lay.KEEP;
+                    return roll<(.06+.34*wet)*mats?Lay.MOSS_CARPET:roll<.045&&wallFace(y)>=0?Lay.GLOW_LICHEN:Lay.KEEP;
                 }
                 if(band==Tepuis.Band.WALL) {
                     boolean face=wallFace(y)>=0;
                     // A ledge: soil in the cracks, ferns out of the face, moss where the mist reaches.
                     if(mist>.3) return roll<.34?Lay.MOSS_CARPET:roll<.50?Lay.FERN:roll<.56&&face?Lay.WALL_FERN:Lay.KEEP;
-                    return roll<.11?(face?Lay.WALL_FERN:Lay.KEEP):roll<.17?Lay.FERN:roll<.20?Lay.ROSETTE:Lay.KEEP;
+                    return roll<.11?(face?Lay.WALL_FERN:Lay.KEEP):roll<.17?Lay.FERN:roll<.20?Lay.MOSS_CARPET:Lay.KEEP;
                 }
                 // The talus: forest floor between the blocks. The biome's own tree features plant the forest over it.
                 if(roll<.20+.25*wet) return Lay.FERN;

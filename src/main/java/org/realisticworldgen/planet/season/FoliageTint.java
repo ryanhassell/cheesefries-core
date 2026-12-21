@@ -189,10 +189,7 @@ public final class FoliageTint {
      */
     public static LeafPalettes.LeafTexture texture(Palette p, Species sp, LeafDisplay d) {
         if (!d.step().autumnColour()) return LeafPalettes.LeafTexture.BASE;
-        LeafPalettes.LeafTexture t = p.texture(LeafPalettes.rowOf(sp, d.red()));
-        // SN-fix: the dead leaves that cling through winter are a loose scatter, not a solid mass
-        if (d.step() == LeafStep.BROWN && t == LeafPalettes.LeafTexture.POPLAR_YELLOW) return LeafPalettes.LeafTexture.DEAD_POPLAR;
-        return t;
+        return p.texture(LeafPalettes.rowOf(sp, d.red()));
     }
 
     /**

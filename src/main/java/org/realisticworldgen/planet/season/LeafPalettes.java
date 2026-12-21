@@ -18,13 +18,7 @@ public final class LeafPalettes {
         /** The vanilla yellow poplar leaf (mean 215, 134, 40): referenced by the model json, no copy of the pixels. */
         POPLAR_YELLOW("minecraft:block/yellow_poplar_leaves", 0xD78528),
         /** The lifted greyscale birch leaf (mean 188): {@code art/_tools/season_leaf_lit.py}, a derived 16 x 16 PNG. */
-        BIRCH_LIT("realistic_worldgen:block/season_leaf_birch_lit", 0xBCBCBC),
-        /**
-         * SN-fix: the BROWN (dead leaves clinging) step of an oak or dark oak: the yellow poplar leaf with clusters of texels cut
-         * away, about 45% opaque instead of 71% ({@code art/_tools/season_leaf_dead.py}, a derived 16 x 16 PNG). Same texel colours,
-         * so the mean (213, 132, 40) is within two units of the poplar's and the palette's dead-brown tint stays valid.
-         */
-        DEAD_POPLAR("realistic_worldgen:block/season_leaf_dead_poplar", 0xD58428);
+        BIRCH_LIT("realistic_worldgen:block/season_leaf_birch_lit", 0xBCBCBC);
 
         /** The texture id a model json names, or null for BASE (keep the block's own model). */
         public final String textureId;

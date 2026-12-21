@@ -34,9 +34,7 @@ public final class LeafModelChoice {
         /** The vanilla yellow poplar texture on the leaf cube (palette D's oak and dark oak autumn). */
         POPLAR_YELLOW("realistic_worldgen:block/season/leaf_poplar_yellow", true),
         /** The lifted birch leaf (palette D's birch autumn). */
-        BIRCH_LIT("realistic_worldgen:block/season/leaf_birch_lit", true),
-        /** The sparse (about 45% opaque) dead leaves that cling to an oak or dark oak through winter. */
-        DEAD_POPLAR("realistic_worldgen:block/season/leaf_dead_poplar", true);
+        BIRCH_LIT("realistic_worldgen:block/season/leaf_birch_lit", true);
 
         /** The model id, or null for {@link #OWN}. */
         public final String modelId;
@@ -54,7 +52,6 @@ public final class LeafModelChoice {
                 case OAK_LEAVES -> "minecraft:block/oak_leaves";
                 case POPLAR_YELLOW -> LeafTexture.POPLAR_YELLOW.textureId;
                 case BIRCH_LIT -> LeafTexture.BIRCH_LIT.textureId;
-                case DEAD_POPLAR -> LeafTexture.DEAD_POPLAR.textureId;
             };
         }
     }
@@ -83,7 +80,6 @@ public final class LeafModelChoice {
             case BASE -> ModelKind.OWN;
             case POPLAR_YELLOW -> ModelKind.POPLAR_YELLOW;
             case BIRCH_LIT -> ModelKind.BIRCH_LIT;
-            case DEAD_POPLAR -> ModelKind.DEAD_POPLAR;
         };
     }
 }

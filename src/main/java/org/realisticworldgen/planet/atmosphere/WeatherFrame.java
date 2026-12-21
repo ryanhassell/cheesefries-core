@@ -275,14 +275,24 @@ public final class WeatherFrame {
             case PRECIP -> RATES[grid[o] & 0xFF];
             case FLAGS, LOW_TYPE -> (grid[o] & 0xFF);
             case WIND_X, WIND_Z -> (float) (grid[o] * FrameQuantizer.WIND_STEP);
-            case T_SURF -> (float) FrameQuantizer.tsValue(grid[o], grid[cell * CELL_BYTES + Field.T_DAY.offset]);
+            case T_SURF -> surfaceTemperature(cell, o);
             case CAPE -> (float) ((grid[o] & 0xFF) * FrameQuantizer.CAPE_STEP);
             case P_PRIME -> (float) (grid[o] * FrameQuantizer.PPRIME_STEP);
-            case H_MEAN_Y -> (float) (short) (((grid[o] & 0xFF) << 8) | (grid[o + 1] & 0xFF));
+            case H_MEAN_Y -> meanHeight(o);
             case LCL -> (float) ((grid[o] & 0xFF) * FrameQuantizer.LCL_STEP);
             case EL -> (float) ((grid[o] & 0xFF) * FrameQuantizer.EL_STEP);
             case T_DAY -> (float) (grid[o] * FrameQuantizer.TDAY_STEP);
         };
+    }
+
+    // Keep the multi-byte decoders outside value so HotSpot can inline the switch
+    // and fold constant field selections in the full-planet weather map loop.
+    private float surfaceTemperature(int cell, int o) {
+        return (float) FrameQuantizer.tsValue(grid[o], grid[cell * CELL_BYTES + Field.T_DAY.offset]);
+    }
+
+    private float meanHeight(int o) {
+        return (float) (short) (((grid[o] & 0xFF) << 8) | (grid[o + 1] & 0xFF));
     }
 
     /** True when bit {@code bit} ({@code FLAG_*}) of the flag byte of cell {@code cell} is set. */

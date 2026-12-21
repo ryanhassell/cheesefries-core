@@ -17,8 +17,8 @@ public final class EruptionBeat {
 
     /** The shortest gap before a burst and the extra span on top of it, in ticks (1 to 3 game minutes). */
     public static final long MIN_GAP = VolcanoClock.MINUTE, SPAN = 2 * VolcanoClock.MINUTE;
-    /** The most bursts one search walks past (an eruption of 4 game days has at most 80; a Hawaiian one never asks). */
-    public static final int MAX_BURSTS = 400;
+    /** Cover the full 60 game days allowed by /volcano set, even at the shortest possible gap. */
+    public static final int MAX_BURSTS = (int) (60 * VolcanoClock.DAY / MIN_GAP);
 
     /** One burst: its index in the eruption, its tick and whether it is the Vulcanian blast. */
     public record Burst(int index, long tick, boolean vulcanian) {}
@@ -29,7 +29,11 @@ public final class EruptionBeat {
 
     /** The gap before burst {@code j}. */
     public static long gap(int id, long stateStart, int j) {
-        return MIN_GAP + Math.round(SPAN * Noise.unit(key(id, stateStart) + 0x2545F4914F6CDD1DL * (j + 1L)));
+        return gap(key(id, stateStart), j);
+    }
+
+    private static long gap(long key, int j) {
+        return MIN_GAP + Math.round(SPAN * Noise.unit(key + 0x2545F4914F6CDD1DL * (j + 1L)));
     }
 
     /** Whether burst {@code j} is a Vulcanian blast. */
@@ -40,9 +44,9 @@ public final class EruptionBeat {
     /** The first burst at or after {@code tick} of the eruption that began at {@code stateStart}, or null past the search
      *  bound. */
     public static Burst atOrAfter(int id, long stateStart, long tick) {
-        long t = stateStart;
+        long t = stateStart, key = key(id, stateStart);
         for(int j = 0; j < MAX_BURSTS; j++) {
-            t += gap(id, stateStart, j);
+            t += gap(key, j);
             if(t >= tick) return new Burst(j, t, vulcanian(id, stateStart, j));
         }
         return null;
@@ -50,13 +54,16 @@ public final class EruptionBeat {
 
     /** The last burst at or before {@code tick}, or null if the eruption has not had one yet. */
     public static Burst latestAtOrBefore(int id, long stateStart, long tick) {
-        long t = stateStart;
-        Burst last = null;
-        for(int j = 0; j < MAX_BURSTS; j++) {
-            t += gap(id, stateStart, j);
-            if(t > tick) return last;
-            last = new Burst(j, t, vulcanian(id, stateStart, j));
+        long t = stateStart, key = key(id, stateStart);
+        // The plume and fountain query this throughout the eruption. Only the
+        // selected burst needs a blast roll and a record, even after a late join.
+        int count = 0;
+        while(count < MAX_BURSTS) {
+            long next = t + gap(key, count);
+            if(next > tick) break;
+            t = next;
+            count++;
         }
-        return last;
+        return count == 0 ? null : new Burst(count - 1, t, vulcanian(id, stateStart, count - 1));
     }
 }
