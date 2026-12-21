@@ -300,7 +300,7 @@ public final class AtmosphereStepper {
                 : in.span() < (NORMAL_SPAN + FAST_SPAN) / 2 ? NORMAL_SPAN : FAST_SPAN;
         if (span != in.span() && !scratch) clampedSpans++;
         StepInput input = span == in.span() ? in : new StepInput(in.step(), span, in.sunTick(), in.newPerturbations(), in.naturalGenesis(), in.motionScale());
-        boolean ledgerStarted = false;
+        LedgerSliceStore stepStore = null;
         try {
             long k = sk.step;
             long tick0 = k * AtmosState.STEP_TICKS;
@@ -450,7 +450,7 @@ public final class AtmosphereStepper {
             boolean[] excluded = Perturbations.footprintMask(work, topo);
             // The initial lift is no longer read after step 2. Reuse its buffer for P_land.
             double[] soilMm = initialLift;
-            ledgerStarted = true;
+            stepStore = led.store().beginStep(tick0);
             PrecipStep precip = led.deposit(work, k, span, col.stratiformMm, col.drizzleMm, stamps, excluded, diag,
                     AtmosClimatology.sun(sunTick), soilMm);
             bud.add(WaterBudget.Term.CONTROLLER_SOURCE, precip.controllerSource());
@@ -468,10 +468,14 @@ public final class AtmosphereStepper {
             if (beforeBudgetCloses != null) beforeBudgetCloses.accept(bud);
             bud.endSoil(WaterBudget.soilStore(work, statics, area));
             bud.end(WaterBudget.store(work, area));
-            if (!scratch) steps++;
-            return new StepResult(work, diag, precip, precip.closedSlice(), reportedClosure(bud), sanitized, false,
+            var result = new StepResult(work, diag, precip, precip.closedSlice(), reportedClosure(bud), sanitized, false,
                     col.nudgeMm);
+            stepStore.finishStep(true);
+            if (!scratch) steps++;
+            return result;
         } catch (RuntimeException e) {
+            boolean ledgerStarted = stepStore != null;
+            if (ledgerStarted) stepStore.finishStep(false);
             String why = "a module failed" + (ledgerStarted ? " after the ledger began the step" : "") + ": " + e;
             return reject(sk, why, scratch, ledgerStarted);
         }

@@ -99,6 +99,8 @@ public final class LedgerSliceStore {
     private long openStart;
     /** True once anything has been accepted into the open slice (deposits or means). */
     private boolean openDirty;
+    private long pruneThrough = Long.MAX_VALUE;
+    private boolean prunePending;
 
     private final ArrayDeque<LedgerSlice> slices = new ArrayDeque<>();
     private final Collection<LedgerSlice> slicesView = Collections.unmodifiableCollection(slices);
@@ -270,7 +272,9 @@ public final class LedgerSliceStore {
         openStart = endTick;
         slices.addLast(slice);
         retainedBytes += slice.bytes();
-        prune();
+        // A catch-up close ending before this step is already safe to keep.
+        if (endTick <= pruneThrough) prune();
+        else prunePending = true;
         return slice;
     }
 
@@ -329,6 +333,22 @@ public final class LedgerSliceStore {
     /** True when the worker should wait: 64 retained slices, or 48 MiB of retained arrays. */
     public boolean atCapacity() {
         return slices.size() >= MAX_SLICES || retainedBytes >= MAX_BYTES;
+    }
+
+    // The worker can reject a step even after it closes a slice. Until it accepts
+    // the result, keep the old head and do not merge the tentative tail into a day.
+    // On failure adoptFrom needs the original boundaries to exclude just that tail.
+    LedgerSliceStore beginStep(long startTick) {
+        if (pruneThrough != Long.MAX_VALUE) throw new IllegalStateException("ledger step already in progress");
+        pruneThrough = startTick;
+        return this;
+    }
+
+    void finishStep(boolean accepted) {
+        boolean due = prunePending;
+        pruneThrough = Long.MAX_VALUE;
+        prunePending = false;
+        if (accepted && due) prune();
     }
 
     private void prune() {

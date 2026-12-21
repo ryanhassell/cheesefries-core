@@ -106,6 +106,8 @@ public final class Sabkhas {
     /** The planet asked for last: every decoration column and every quart asks, and nearly always of one planet, so the
      *  common case never takes the map's lock. */
     private static volatile java.lang.ref.WeakReference<Sabkhas> last;
+    // Reuse the same weak handle when workers alternate between planets.
+    private final java.lang.ref.WeakReference<Sabkhas> handle=new java.lang.ref.WeakReference<>(this);
     private final PlanetModel model;
     private final float[] inland,moisture,temperature,toOpen;
     private final boolean[] openSea,plainGate,seaBody;
@@ -122,7 +124,7 @@ public final class Sabkhas {
             held=model.derived(Sabkhas.class);
             if(held==null) held=model.derive(Sabkhas.class,new Sabkhas(model));
         }
-        last=new java.lang.ref.WeakReference<>(held);
+        last=held.handle;
         return held;
     }
     private Sabkhas(PlanetModel model) {
@@ -194,10 +196,9 @@ public final class Sabkhas {
             w[i]=height[i]>sea?1:.02F;m[i]=w[i]*model.moisture(i);
             t[i]=w[i]*(float)(model.temperature(i)+Math.max(0,height[i]-sea)*PlanetModel.LAPSE_PER_METRE);
         }
-        var weight=blur(grid,blur(grid,w,radius,true),radius,false);
-        moisture=blur(grid,blur(grid,m,radius,true),radius,false);
-        temperature=blur(grid,blur(grid,t,radius,true),radius,false);
-        for(int i=0;i<count;i++) {moisture[i]/=weight[i];temperature[i]/=weight[i];}
+        blurClimate(grid,w,m,t,radius);
+        moisture=m;temperature=t;
+        for(int i=0;i<count;i++) {moisture[i]/=w[i];temperature[i]/=w[i];}
         // Cells where the plain can be anything at all, dilated by two cells over the taps a cubic read takes, with margins
         // for the ripple and for the cubic's overshoot: the sampler asks every low coastal column on the planet, and nearly
         // every one is answered here.
@@ -210,14 +211,24 @@ public final class Sabkhas {
             for(int dz=-2;dz<=2;dz++) for(int dx=-2;dx<=2;dx++) plainGate[grid.neighbor(i,dx,dz)]=true;
         }
     }
-    private static float[] blur(PlanetGrid grid,float[] field,int radius,boolean alongX) {
-        var out=new float[grid.count];
+    // All three fields use the same neighbours. Preserve the original double sum order
+    // and float rounding between axes. Only the horizontal pass needs scratch arrays.
+    static void blurClimate(PlanetGrid grid,float[] w,float[] m,float[] t,int radius) {
+        var hw=new float[grid.count];var hm=new float[grid.count];var ht=new float[grid.count];
+        blurAxis(grid,w,m,t,radius,true,hw,hm,ht);
+        blurAxis(grid,hw,hm,ht,radius,false,w,m,t);
+    }
+    private static void blurAxis(PlanetGrid grid,float[] w,float[] m,float[] t,int radius,boolean alongX,
+                                 float[] outW,float[] outM,float[] outT) {
+        int width=2*radius+1;
         for(int i=0;i<grid.count;i++) {
-            double sum=0;
-            for(int d=-radius;d<=radius;d++) sum+=field[alongX?grid.neighbor(i,d,0):grid.neighbor(i,0,d)];
-            out[i]=(float)(sum/(2*radius+1));
+            double weight=0,wet=0,warm=0;
+            for(int d=-radius;d<=radius;d++) {
+                int cell=alongX?grid.neighbor(i,d,0):grid.neighbor(i,0,d);
+                weight+=w[cell];wet+=m[cell];warm+=t[cell];
+            }
+            outW[i]=(float)(weight/width);outM[i]=(float)(wet/width);outT[i]=(float)(warm/width);
         }
-        return out;
     }
     /** Metres inland from the nearest cell of open sea, interpolated. */
     public double inland(double blockX,double blockZ) {

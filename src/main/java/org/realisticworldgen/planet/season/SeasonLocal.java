@@ -1,5 +1,7 @@
 package org.realisticworldgen.planet.season;
 
+import java.util.concurrent.atomic.AtomicReferenceArray;
+
 /**
  * SN-3b: the per-block season state of SEASONS 4.1 ({@code SeasonLocal}). Pure: no Minecraft import, no world access.
  *
@@ -96,8 +98,31 @@ public final class SeasonLocal {
         return 1 + Math.min(PHOTO_BUCKETS - 1, (int) Math.floor(u * PHOTO_BUCKETS));
     }
 
+    // Local photo already accounts for hemisphere and latDeg uses absolute latitude.
+    // No world or clock state belongs here. Fill only the combinations a mesh needs.
+    private static final AtomicReferenceArray<Double> PACKET_PD = new AtomicReferenceArray<>(PHOTO_BUCKETS * 128);
+
     /** {@code pd} at the centre of a photo bucket for a cell at the signed season latitude. */
     public static double pdAtBucket(int photo, double lat) {
+        // A mesh asks this at up to four corners per tinted block. SeasonFieldPackets
+        // decodes latitude as a signed byte divided by 127. Only use exact matches:
+        // other callers may supply a full precision latitude on either side of a bucket.
+        double magnitude = Math.abs(lat);
+        if (photo >= 1 && photo <= PHOTO_BUCKETS && magnitude <= 1) {
+            int row = (int) Math.round(magnitude * 127);
+            if (magnitude == row / 127.0) {
+                int key = (photo - 1) * 128 + row;
+                Double cached = PACKET_PD.get(key);
+                if (cached != null) return cached;
+                double value = computePd(photo, lat);
+                PACKET_PD.set(key, value); // Racing first samples publish identical values.
+                return value;
+            }
+        }
+        return computePd(photo, lat);
+    }
+
+    private static double computePd(int photo, double lat) {
         double centre = SeasonLaws.SHORTEN_FROM
                 + (photo - 0.5) / PHOTO_BUCKETS * (SeasonLaws.RESET_PHASE - SeasonLaws.SHORTEN_FROM);
         double latDeg = SeasonLaws.latDeg(lat);
@@ -112,16 +137,27 @@ public final class SeasonLocal {
 
     /** Corrects a cell's bucket-centre values to the block height {@code y}. */
     public static Corrected correct(Cell c, double y) {
-        double dT = LAPSE_C_PER_BLOCK * (c.hCell() - y);
+        double dT = temperatureOffset(c, y);
         double tWeek = c.tWeek() + dT;
-        double tau = Math.max(0, c.tau() + c.dtauPerC() * dT);
+        return new Corrected(correctedS(c, tWeek), correctedTau(c, dT), tWeek);
+    }
+
+    private static double temperatureOffset(Cell c, double y) {
+        return LAPSE_C_PER_BLOCK * (c.hCell() - y);
+    }
+
+    private static double correctedTau(Cell c, double dT) {
+        return Math.max(0, c.tau() + c.dtauPerC() * dT);
+    }
+
+    private static double correctedS(Cell c, double tWeek) {
         double s = c.s();
         if (c.photo() > 0) {
             double pd = pdAtBucket(c.photo(), c.lat());
             s = clamp(s + SeasonLaws.senescenceTarget(pd, tWeek) - SeasonLaws.senescenceTarget(pd, c.tWeek()),
                     0, SeasonLaws.S_MAX);
         }
-        return new Corrected(s, tau, tWeek);
+        return s;
     }
 
     // ---- the window and the sample
@@ -179,17 +215,20 @@ public final class SeasonLocal {
                 else if (iz < 0 || iz >= w.height()) continue;
                 Cell c = w.cell(ix, iz);
                 if (c == null) continue;
-                Corrected k = correct(c, y);
+                // Blend the three values directly without a temporary record per corner.
+                double dT = temperatureOffset(c, y);
+                double week = c.tWeek() + dT;
+                double progress = correctedS(c, week);
                 wsum += wt;
-                s += wt * k.s();
-                tau += wt * k.tau();
-                tw += wt * k.tWeek();
+                s += wt * progress;
+                tau += wt * correctedTau(c, dT);
+                tw += wt * week;
                 wet += wt * c.wetRatio();
                 anth += wt * c.anth();
                 if (c.nip()) nip += wt;
                 if (c.frost()) frost += wt;
-                if (c.flushed()) { flushed += wt; sFlushed += wt * k.s(); wFlushed += wt; }
-                else { sUnflushed += wt * k.s(); wUnflushed += wt; }
+                if (c.flushed()) { flushed += wt; sFlushed += wt * progress; wFlushed += wt; }
+                else { sUnflushed += wt * progress; wUnflushed += wt; }
                 if (c.frostKilled()) killed += wt;
                 if (c.shortening()) shortn += wt;
                 if (c.spring()) spr += wt;

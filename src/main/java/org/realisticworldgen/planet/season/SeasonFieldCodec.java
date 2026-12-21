@@ -7,6 +7,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.zip.CRC32;
 import java.util.zip.DeflaterOutputStream;
+import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
 /**
@@ -79,15 +80,20 @@ public final class SeasonFieldCodec {
             if (n != target.n) return Result.bad("land index length " + n + " != " + target.n);
             int len = in.readInt();
             if (len < 0 || len != in.available()) return Result.bad("payload length");
-            byte[] payload = in.readNBytes(len);
-            var d = new DataInputStream(new InflaterInputStream(new ByteArrayInputStream(payload)));
             float[][] tmp = new float[10][n];
-            for (float[] a : tmp) for (int i = 0; i < n; i++) {
-                a[i] = d.readFloat();
-                if (!Float.isFinite(a[i])) return Result.bad("non-finite value");
-            }
             byte[] fl = new byte[n];
-            d.readFully(fl);
+            try (var inflater = new Inflater();
+                 var d = new DataInputStream(new InflaterInputStream(in, inflater))) {
+                for (float[] a : tmp) for (int i = 0; i < n; i++) {
+                    a[i] = d.readFloat();
+                    if (!Float.isFinite(a[i])) return Result.bad("non-finite value");
+                }
+                d.readFully(fl);
+                // The outer CRC covers the envelope. Require exactly one complete stream
+                // of the expected shape before any of the field arrays are published.
+                if (d.read() != -1 || !inflater.finished() || inflater.getBytesRead() != len)
+                    return Result.bad("season field payload length or end marker");
+            }
             float[][] dst = floatArrays(target);
             for (int k = 0; k < tmp.length; k++) System.arraycopy(tmp[k], 0, dst[k], 0, n);
             System.arraycopy(fl, 0, target.flags, 0, n);
