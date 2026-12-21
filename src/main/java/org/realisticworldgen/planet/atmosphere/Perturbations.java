@@ -434,6 +434,11 @@ public final class Perturbations {
      * was refused or has gone holds nothing. No state field is added, so the codec is unchanged.
      */
     public static java.util.Map<Long, AtmosCells.Hold> holds(AtmosState state, long seed) {
+        return holds(state, seed, null, 0);
+    }
+
+    /** The stepper applies a newer clear at the moving cell, which can drift away from its command centre. */
+    static java.util.Map<Long, AtmosCells.Hold> holds(AtmosState state, long seed, AtmosTopology topo, long tick) {
         java.util.Map<Long, AtmosCells.Hold> out = new java.util.HashMap<>();
         long k = state.step;
         for (Perturbation p : state.perturbations) {
@@ -446,8 +451,14 @@ public final class Perturbations {
                 default -> null;
             };
             if (hold == null) continue;
-            long id = spawnedCellId(state, seed, p.id);
-            if (id != 0) out.put(id, hold);
+            ConvectiveCell cell = spawnedCell(state, seed, p.id);
+            if (cell == null || cell.id == 0) continue;
+            if (topo != null && (p.kind == Perturbation.Kind.HAIL || p.kind == Perturbation.Kind.THUNDERSNOW)) {
+                double keep = remainingForcing(state, topo, p, cell.x, cell.z, tick);
+                if (keep <= 0) continue;
+                if (keep < 1) hold = new AtmosCells.Hold(hold.w() * keep, hold.hailMm() * keep, 0, 0);
+            }
+            out.put(cell.id, hold);
         }
         return out;
     }
@@ -457,14 +468,19 @@ public final class Perturbations {
 
     /** The id of the first cell of the state that {@link #freshId} could have given the command's object 0; 0 when none. */
     static long spawnedCellId(AtmosState s, long seed, long key) {
+        ConvectiveCell cell = spawnedCell(s, seed, key);
+        return cell == null ? 0 : cell.id;
+    }
+
+    private static ConvectiveCell spawnedCell(AtmosState s, long seed, long key) {
         long idx = 0;
         for (int t = 0; t < SPAWN_ID_TRIES; t++, idx += 1_000_003L) {
             long id = AtmosMath.mixId(seed, STREAM, key, idx);
             for (ConvectiveCell c : s.cells) {
-                if (c != null && c.id == id) return id;
+                if (c != null && c.id == id) return c;
             }
         }
-        return 0;
+        return null;
     }
 
     /**
@@ -975,9 +991,9 @@ public final class Perturbations {
             double w = edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius);
             if (w <= 0) continue;
             double f = ramp * w;
-            // A storm feeds its cells with moisture and cold air. Fade that supply under a
-            // newer clear too, without giving storms the rain command's direct release band.
-            if (requestsPrecipitation(p) || p.kind == Perturbation.Kind.STORM) {
+            // Fade storm moisture and cooling under a newer clear without giving
+            // storms or thundersnow the rain command's direct release band.
+            if (requestsPrecipitation(p) || p.kind == Perturbation.Kind.STORM || p.kind == Perturbation.Kind.THUNDERSNOW) {
                 f *= remainingForcing(s, topo, p, topo.blockX(grid.x(c)), topo.blockZ(grid.z(c)), tick);
                 if (f <= 0) continue;
             }

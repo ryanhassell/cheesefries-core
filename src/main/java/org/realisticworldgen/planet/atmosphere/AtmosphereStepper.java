@@ -407,7 +407,7 @@ public final class AtmosphereStepper {
             for (int i = 0; i < n; i++) if (blocked[i]) env.wcin[i] = BLOCKED_CAP;
             env.birthBlocked = blocked;
             env.motionScale = motion;
-            env.holds.putAll(Perturbations.holds(work, seed));
+            env.holds.putAll(Perturbations.holds(work, seed, topo, tick0 + span / 2));
             AtmosCells.Report cells = new AtmosCells.Report();
             AtmosCells.step(work, env, seed, k, span, cellParams, bud, stamps, diag, cells);
 

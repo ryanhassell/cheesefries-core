@@ -22,7 +22,9 @@ public final class SandstoneCaves {
     }
 
     private final PlanetModel model;private final WaterTable table;private final int sea;private final long seed;
-    private final List<Body> bodies;private final Map<Long,List<Body>> byChunk=new HashMap<>();
+    private record Layout(List<Body> bodies,Map<Long,List<Body>> byChunk) {}
+    private final int[] candidates;
+    private final long[] possibleChunks;
     /** Final block-authoritative intervals, computed once on demand; shielding never repeatedly resamples a column. */
     private final Map<Long,int[]> columns=new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -31,12 +33,39 @@ public final class SandstoneCaves {
     }
     private SandstoneCaves(PlanetModel model) {
         this.model=model;table=WaterTable.of(model);sea=model.config.seaLevel();seed=model.seed;
-        var made=new ArrayList<Body>();var strength=model.rockStrength();
+        var cells=java.util.stream.IntStream.builder();
+        var chunks=java.util.stream.LongStream.builder();
+        var strength=model.rockStrength();
         for(int cell=0;cell<model.grid.count;cell++) {
             double resist=strength.resistance(cell),weak=strength.bedding(cell);
             if(resist>.60||weak>-.10||model.height(cell)<=sea+6) continue;
             // The draw depends only on seed and cell. Discard misses before loading fine erosion for the cliff.
-            long draw=Noise.mix(seed^SALT^(long)cell*0x9E3779B97F4A7C15L);if(Noise.unit(draw)>.11) continue;
+            if(Noise.unit(draw(cell))>.11) continue;
+            cells.add(cell);
+            double[] p=model.grid.block(model.grid.face(cell),model.grid.x(cell),model.grid.z(cell));
+            int x=(int)Math.floor(p[0]),z=(int)Math.floor(p[1]);
+            // The mouth is 3 blocks downhill, the back at most 15 uphill from the cell.
+            // Body bounds add halfWidth + 3 (<=7.6). Allow rounding in both directions
+            // and a further block for owns() and shielding across a chunk edge.
+            int reach=25;
+            for(int cz=(z-reach)>>4;cz<=(z+reach)>>4;cz++)
+                for(int cx=(x-reach)>>4;cx<=(x+reach)>>4;cx++) chunks.add(key(cx,cz));
+        }
+        candidates=cells.build().toArray();
+        possibleChunks=chunks.build().sorted().toArray();
+    }
+    private long draw(int cell) {return Noise.mix(seed^SALT^(long)cell*0x9E3779B97F4A7C15L);}
+    private boolean possible(int x,int z) {
+        return Arrays.binarySearch(possibleChunks,key(x>>4,z>>4))>=0;
+    }
+    private Layout layout() {return model.deriveOnce(Layout.class,this::validateCliffs);}
+    private Layout validateCliffs() {
+        // The 72-block spacing rule depends on earlier accepted mouths. A possible
+        // hit or explicit inventory request always resolves the original global order.
+        var made=new ArrayList<Body>();var strength=model.rockStrength();
+        for(int cell:candidates) {
+            double resist=strength.resistance(cell),weak=strength.bedding(cell);
+            long draw=draw(cell);
             double[] p=model.grid.block(model.grid.face(cell),model.grid.x(cell),model.grid.z(cell));
             int px=(int)Math.floor(p[0]),pz=(int)Math.floor(p[1]);var centre=model.column(px,pz);
             if(centre.wetland()>=Wetlands.BIOME_BAR||Double.isFinite(centre.water())||Double.isFinite(centre.fallingWater())) continue;
@@ -46,8 +75,9 @@ public final class SandstoneCaves {
             boolean spaced=true;for(var o:made) if(Math.hypot(o.mouthX-b.mouthX,o.mouthZ-b.mouthZ)<72) {spaced=false;break;}
             if(spaced) made.add(b);
         }
-        bodies=List.copyOf(made);
-        for(var b:bodies) for(long c:b.chunks()) byChunk.computeIfAbsent(c,k->new ArrayList<>()).add(b);
+        var byChunk=new HashMap<Long,List<Body>>();
+        for(var b:made) for(long c:b.chunks()) byChunk.computeIfAbsent(c,k->new ArrayList<>()).add(b);
+        return new Layout(List.copyOf(made),byChunk);
     }
     private static boolean sandstone(Lithology.Unit u) {
         return u==Lithology.Unit.SANDSTONE||u==Lithology.Unit.RED_SANDSTONE;
@@ -90,15 +120,16 @@ public final class SandstoneCaves {
         return connected(body)?body:null;
     }
 
-    public List<Body> bodies() {return bodies;}
+    public List<Body> bodies() {return layout().bodies;}
     public List<Body> nearChunk(int minX,int minZ) {
         if(Math.floorMod(minX,16)!=0||Math.floorMod(minZ,16)!=0) throw new IllegalArgumentException("not a chunk minimum");
-        var b=byChunk.get(key(Math.floorDiv(minX,16),Math.floorDiv(minZ,16)));return b==null?List.of():List.copyOf(b);
+        return List.copyOf(near(minX,minZ));
     }
     public boolean touches(int minX,int minZ) {return !nearChunk(minX,minZ).isEmpty();}
     public boolean claims(int x,int y,int z) {return in(y,cachedSpans(x,z));}
     /** Final hollow plus its one-block repaired host shell. The open ground face at a shelter mouth is not a shell. */
     public boolean owns(int x,int y,int z) {
+        if(!possible(x,z)) return false;
         if(claims(x,y,z)) return true;
         if(y>=model.column(x,z).top(sea)-1) return false;
         for(int[] d:NEIGHBOR) if(claims(x+d[0],y+d[1],z+d[2])) return true;
@@ -114,6 +145,7 @@ public final class SandstoneCaves {
         });
     }
     public void forEachShielded(int minX,int minZ,Shield out) {
+        if((minX&15)==0&&(minZ&15)==0&&!possible(minX,minZ)) return;
         for(int x=minX-1;x<=minX+16;x++) for(int z=minZ-1;z<=minZ+16;z++) {int[] s=cachedSpans(x,z);
             for(int i=0;i<s.length;i+=2) for(int y=s[i];y<=s[i+1];y++) for(int[] d:WITH_SELF) {
                 int nx=x+d[0],ny=y+d[1],nz=z+d[2];if(nx>=minX&&nx<minX+16&&nz>=minZ&&nz<minZ+16&&owns(nx,ny,nz)) out.set(nx,ny,nz);
@@ -201,7 +233,10 @@ public final class SandstoneCaves {
         return false;
     }
     private static double along(Body b,int x,int z) {double ex=b.backX-b.mouthX,ez=b.backZ-b.mouthZ;return Noise.clamp(((x+.5-b.mouthX)*ex+(z+.5-b.mouthZ)*ez)/(ex*ex+ez*ez),0,1);}
-    private List<Body> near(int x,int z){var b=byChunk.get(key(Math.floorDiv(x,16),Math.floorDiv(z,16)));return b==null?List.of():b;}
+    private List<Body> near(int x,int z) {
+        if(!possible(x,z)) return List.of();
+        return layout().byChunk.getOrDefault(key(x>>4,z>>4),List.of());
+    }
     private static boolean in(int y,int[] s){for(int i=0;i<s.length;i+=2)if(y>=s[i]&&y<=s[i+1])return true;return false;}
     private static double sq(double v){return v*v;}
     private static final int[][] NEIGHBOR={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
