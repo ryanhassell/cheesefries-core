@@ -75,7 +75,7 @@ public final class FineErosion {
     /** R440: whether a volcano's edifice is held at the form it was given. Off only to measure what the erosion does to
      *  one (-Drwg.volcanoHold=false). */
     /** The flood's queue: buckets over a small heap (the default) or the single binary heap it replaced (-Drwg.fineFlood=heap); and whether the steepest-descent
-     *  scan skips a neighbour that is not lower (-Drwg.fineDescendSkip=false for the full scan). Both pairs of paths give bit-identical tiles (TileDigestMain);
+     *  scan compares pairs in parallel (-Drwg.fineDescendSkip=false for the sequential scan). Both pairs of paths give bit-identical tiles (TileDigestMain);
      *  the switches exist so a speed measurement can run the old and the new in one build. */
     static final boolean BUCKET_FLOOD=!"heap".equals(System.getProperty("rwg.fineFlood"));
     static final boolean DESCEND_SKIP=!"false".equals(System.getProperty("rwg.fineDescendSkip"));
@@ -962,21 +962,30 @@ public final class FineErosion {
             if(seeds[k]) {receiver[k]=k;stack[top++]=k;continue;}
             double best=0,here=z[k];int to=k;
             if(i>0&&j>0&&i<N-1&&j<N-1) {
-                // Keep the exact OFF direction order. Equal slopes leave the first
-                // direction in place, unlike the lower-index tie in the flood.
+                // Independent pairs avoid a chain of eight dependent branches. Compare
+                // the rounded slopes, not heights: even distinct drops can divide to
+                // the same double. The left side always comes first in OFF order.
                 if(DESCEND_SKIP) {
-                    int n;double slope;
-                    n=k+1;if(here>z[n]) {slope=(here-z[n])/CELL;if(slope>best) {best=slope;to=n;}}
-                    n=k-1;if(here>z[n]) {slope=(here-z[n])/CELL;if(slope>best) {best=slope;to=n;}}
-                    n=k+N;if(here>z[n]) {slope=(here-z[n])/CELL;if(slope>best) {best=slope;to=n;}}
-                    n=k-N;if(here>z[n]) {slope=(here-z[n])/CELL;if(slope>best) {best=slope;to=n;}}
-                    n=k+N+1;if(here>z[n]) {slope=(here-z[n])/DIAG;if(slope>best) {best=slope;to=n;}}
-                    n=k-N+1;if(here>z[n]) {slope=(here-z[n])/DIAG;if(slope>best) {best=slope;to=n;}}
-                    n=k+N-1;if(here>z[n]) {slope=(here-z[n])/DIAG;if(slope>best) {best=slope;to=n;}}
-                    n=k-N-1;if(here>z[n]) {slope=(here-z[n])/DIAG;if(slope>best) {best=slope;to=n;}}
-                } else for(int d=0;d<8;d++) {
-                    int n=k+OFF[d];double s=(here-z[n])/DIST[d];
-                    if(s>best) {best=s;to=n;}
+                    double east=(here-z[k+1])/CELL,west=(here-z[k-1])/CELL;
+                    double south=(here-z[k+N])/CELL,north=(here-z[k-N])/CELL;
+                    double se=(here-z[k+N+1])/DIAG,ne=(here-z[k-N+1])/DIAG;
+                    double sw=(here-z[k+N-1])/DIAG,nw=(here-z[k-N-1])/DIAG;
+                    int x=east>=west?k+1:k-1,y=south>=north?k+N:k-N;
+                    int right=se>=ne?k+N+1:k-N+1,left=sw>=nw?k+N-1:k-N-1;
+                    double sx=Math.max(east,west),sy=Math.max(south,north);
+                    double sr=Math.max(se,ne),sl=Math.max(sw,nw);
+                    int axial=sx>=sy?x:y,diagonal=sr>=sl?right:left;
+                    double a=Math.max(sx,sy),b=Math.max(sr,sl);
+                    best=Math.max(a,b);
+                    if(best>0) to=a>=b?axial:diagonal;
+                }
+                // The reference scan ignores individual NaNs instead of propagating them.
+                if(!DESCEND_SKIP||Double.isNaN(best)) {
+                    best=0;
+                    for(int d=0;d<8;d++) {
+                        int n=k+OFF[d];double s=(here-z[n])/DIST[d];
+                        if(s>best) {best=s;to=n;}
+                    }
                 }
             } else for(int d=0;d<8;d++) {
                 int ni=i+DX[d],nj=j+DZ[d];
