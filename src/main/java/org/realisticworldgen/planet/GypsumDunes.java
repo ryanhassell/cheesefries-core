@@ -475,6 +475,9 @@ public final class GypsumDunes {
     /** Whether the quart at block (x, y, z) is a gypsum dune field's surface: dry land off channels and wetlands,
      *  from a little under the ground to the air over the tallest dune, inside a plume that has laid real sand there. */
     public boolean claims(int x,int y,int z) {
+        // The field is zero outside its coarse mask. Reject the entire vertical
+        // column there before a biome lookup can start fine erosion.
+        if(fields.isEmpty()||!nearCell(grid.cellAt(x,z))) return false;
         var s=model.column(x,z);
         if(y<s.height()-8||y>s.height()+HEIGHT+12) return false;
         if(Double.isFinite(s.water())||s.channelDistance()<1.5||s.wetland()>=Wetlands.BIOME_BAR) return false;

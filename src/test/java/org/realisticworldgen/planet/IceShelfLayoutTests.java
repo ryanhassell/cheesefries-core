@@ -8,6 +8,18 @@ class IceShelfLayoutTests {
     @Test void aShallowSmallCoastFloatsOneShelfAndStillRefusesGroundedFringes() {
         var model=new PlanetModel(99,PlanetConfig.Size.SMALL.config());
         var ice=IceShelves.of(model);
+        // PlanetBiomeSource asks at quart centres even where no shelf can reach.
+        // A rejected claim outside the bins must not start sampling fine terrain.
+        var cache=model.columnCache();
+        long reads=cache.hits()+cache.misses();
+        for(int origin:new int[]{-64,0}) {
+            for(int x=origin;x<origin+64;x+=16) for(int z=origin;z<origin+64;z+=16)
+                assertFalse(ice.touches(x,z));
+            for(int x=origin+2;x<origin+64;x+=4) for(int z=origin+2;z<origin+64;z+=4)
+                assertFalse(ice.claims(x,64,z));
+        }
+        if(ColumnCache.statsEnabled()) assertEquals(reads,cache.hits()+cache.misses());
+
         var valid=ice.shelves().stream().map(ice::layout).filter(l->l.valid).toList();
         assertEquals(1,valid.size(),"the deep quarter of the basin overstates the depth the ice actually reaches");
         var layout=valid.getFirst();

@@ -506,7 +506,9 @@ public final class Yardangs {
      *  a height, so a low stretch of a field still reads as ridge and lane and not as flat gravel. */
     public Cover cover(double blockX,double blockZ) {
         var p=grid.facePoint(blockX,blockZ);
-        double strength=strength(p.face(),p.u(),p.v())
+        double base=strength(p.face(),p.u(),p.v());
+        if(base==0) return null; // Even 1.5 * CLAIM_DITHER falls short of CLAIM.
+        double strength=base
                 +CLAIM_DITHER*Noise.value(seed^SALT^0xD17L,blockX/7.0,0,blockZ/7.0)
                 +.5*CLAIM_DITHER*Noise.value(seed^SALT^0xD19L,blockX/2.6,0,blockZ/2.6);
         if(strength<CLAIM) return null;
@@ -517,6 +519,9 @@ public final class Yardangs {
     /** Whether the quart at block (x, y, z) is a yardang field's surface: dry land off channels and wetlands, from a
      *  little under the ground to the air over the tallest ridge, where the mask is strong enough to claim. */
     public boolean claims(int x,int y,int z) {
+        // The field is zero outside its coarse mask. Reject the entire vertical
+        // column there before a biome lookup can start fine erosion.
+        if(fields.isEmpty()||!nearCell(grid.cellAt(x,z))) return false;
         var s=model.column(x,z);
         if(y<s.height()-8||y>s.height()+HEIGHT+12) return false;
         if(Double.isFinite(s.water())||s.channelDistance()<1.5||s.wetland()>=Wetlands.BIOME_BAR) return false;

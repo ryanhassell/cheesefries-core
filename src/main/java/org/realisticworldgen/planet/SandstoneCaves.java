@@ -27,8 +27,7 @@ public final class SandstoneCaves {
     private final Map<Long,int[]> columns=new java.util.concurrent.ConcurrentHashMap<>();
 
     public static SandstoneCaves of(PlanetModel model) {
-        var held=model.derived(SandstoneCaves.class);
-        return held!=null?held:model.derive(SandstoneCaves.class,new SandstoneCaves(model));
+        return model.deriveOnce(SandstoneCaves.class,()->new SandstoneCaves(model));
     }
     private SandstoneCaves(PlanetModel model) {
         this.model=model;table=WaterTable.of(model);sea=model.config.seaLevel();seed=model.seed;
@@ -36,12 +35,13 @@ public final class SandstoneCaves {
         for(int cell=0;cell<model.grid.count;cell++) {
             double resist=strength.resistance(cell),weak=strength.bedding(cell);
             if(resist>.60||weak>-.10||model.height(cell)<=sea+6) continue;
+            // The draw depends only on seed and cell. Discard misses before loading fine erosion for the cliff.
+            long draw=Noise.mix(seed^SALT^(long)cell*0x9E3779B97F4A7C15L);if(Noise.unit(draw)>.11) continue;
             double[] p=model.grid.block(model.grid.face(cell),model.grid.x(cell),model.grid.z(cell));
             int px=(int)Math.floor(p[0]),pz=(int)Math.floor(p[1]);var centre=model.column(px,pz);
             if(centre.wetland()>=Wetlands.BIOME_BAR||Double.isFinite(centre.water())||Double.isFinite(centre.fallingWater())) continue;
             int g=centre.top(sea);var unit=model.lithology.unit(p[0],p[1],g-2);
             if(!sandstone(unit)||model.surfaceSlope(px,pz)<.42) continue;
-            long draw=Noise.mix(seed^SALT^(long)cell*0x9E3779B97F4A7C15L);if(Noise.unit(draw)>.11) continue;
             Body b=build(cell,unit,resist,weak,p,draw);if(b==null) continue;
             boolean spaced=true;for(var o:made) if(Math.hypot(o.mouthX-b.mouthX,o.mouthZ-b.mouthZ)<72) {spaced=false;break;}
             if(spaced) made.add(b);

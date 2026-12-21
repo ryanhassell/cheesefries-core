@@ -1235,11 +1235,20 @@ public final class PlanetModel {
      *  after them. */
     private volatile HotSprings hotSprings;
     private final Object hotSpringLock=new Object();
+    HotSprings springQueries() {
+        HotSprings built=hotSprings;
+        if(built!=null) return built;
+        return config.topology()==PlanetConfig.Topology.BOUNDED?springIndex():hotSprings();
+    }
+    private HotSprings springIndex() {
+        return deriveOnce(HotSprings.class,()->new HotSprings(this));
+    }
     public HotSprings hotSprings() {
         HotSprings built=hotSprings;
+        if(built==null&&Thread.holdsLock(hotSpringLock)) throw new IllegalStateException("recursive hot spring placement");
         if(built==null) synchronized(hotSpringLock) {
             built=hotSprings;
-            if(built==null) hotSprings=built=timed("HotSprings",()->new HotSprings(this));
+            if(built==null) hotSprings=built=timed("HotSprings",()->springIndex().finish());
         }
         return built;
     }

@@ -154,18 +154,20 @@ public final class HotSprings {
     }
 
     private final PlanetModel model;
-    private final List<Group> groups;
-    private final BitSet groupCells;
-    private final String census;
+    private record Layout(List<Group> groups,BitSet groupCells,String census) {}
+    private record Sources(int land,int hot,HashMap<Integer,double[]> venting,BitSet possible) {}
+    private volatile Sources sources;
+    private volatile Layout layout;
 
-    public static HotSprings of(PlanetModel model) {return model.hotSprings();}
-    public List<Group> groups() {return groups;}
-    public String census() {return census;}
+    /** A biome worker outside every possible cluster need not wait for global placement. */
+    public static HotSprings of(PlanetModel model) {return model.springQueries();}
+    public List<Group> groups() {return model.hotSprings().layout.groups;}
+    public String census() {return model.hotSprings().layout.census;}
 
     static long key(int x,int z) {return ((long)x<<32)^(z&0xFFFFFFFFL);}
 
     HotSprings(PlanetModel model) {
-        this.model=model;var grid=model.grid;int sea=model.config.seaLevel();double cw=model.config.cellWidth();
+        this.model=model;var grid=model.grid;int sea=model.config.seaLevel();
         int land=0,hot=0;
         var heatCache=new HashMap<Integer,double[]>();
         var venting=new HashMap<Integer,double[]>();// cell -> {heat, district, source}
@@ -181,6 +183,46 @@ public final class HotSprings {
             if(TravertineTerraces.carbonateShare(model.lithology.sequence(i),model.geology.province(i))>=CARBONATE_MAX) continue;
             venting.put(i,new double[]{h[0],district,h[1]});
         }
+        sources=new Sources(land,hot,venting,possible(grid,venting.keySet(),
+                model.volcanoes==null?List.of():model.volcanoes.edifices()));
+    }
+
+    /** One-axis allowance from a candidate to the outer edge of its group box. Downhill 12,
+     *  main radius at most 17 (even a full 29 by 29 cut), sibling offset 16 plus search 4,
+     *  rim 11, runoff 72, bead rim 8 and apron 17 leave over 30 blocks for rounding.
+     *  Mark the whole source cell or volcanic flank, including candidates that later lose. */
+    private static final int MAX_GROUP_OFFSET=192;
+    static BitSet possible(PlanetGrid grid,Iterable<Integer> venting,List<Volcanoes.Edifice> edifices) {
+        if(grid.config.topology()!=PlanetConfig.Topology.BOUNDED) return null;
+        var mask=new BitSet(grid.count);
+        double half=grid.config.cellWidth()*.5;
+        for(int cell:venting) {
+            double[] p=grid.block(0,grid.x(cell),grid.z(cell));
+            include(grid,mask,p[0],p[1],half+MAX_GROUP_OFFSET);
+        }
+        for(var e:edifices) if(VolcanoSprings.eligible(e))
+            include(grid,mask,e.x(),e.z(),e.radius()*VolcanoSprings.FLANK_TO+MAX_GROUP_OFFSET);
+        return mask;
+    }
+    private static void include(PlanetGrid grid,BitSet mask,double x,double z,double radius) {
+        int lo=grid.cellAt(x-radius,z-radius),hi=grid.cellAt(x+radius,z+radius);
+        for(int row=grid.z(lo);row<=grid.z(hi);row++)
+            mask.set(row*grid.n+grid.x(lo),row*grid.n+grid.x(hi)+1);
+    }
+
+    /** Only PlanetModel.hotSprings calls this, under its placement lock. A failed build leaves
+     *  the sources intact for retry. Publish the whole layout before retiring the coarse map. */
+    HotSprings finish() {
+        if(layout==null) {
+            layout=place(sources);
+            sources=null;
+        }
+        return this;
+    }
+
+    private Layout place(Sources input) {
+        var grid=model.grid;int sea=model.config.seaLevel();double cw=model.config.cellWidth();
+        int land=input.land,hot=input.hot;var venting=input.venting;
         // Districts: the venting non-carbonate cells joined through their eight neighbours, in cell order.
         var districts=new ArrayList<List<Integer>>();var seen=new BitSet(grid.count);
         var order=new ArrayList<>(venting.keySet());order.sort(null);
@@ -292,8 +334,8 @@ public final class HotSprings {
                 }
             }
         }
-        groups=List.copyOf(found);
-        groupCells=new BitSet(grid.count);
+        var groups=List.copyOf(found);
+        var groupCells=new BitSet(grid.count);
         for(var g:groups) {
             double step=Math.max(1,cw/2);
             for(double z=g.minZ();z<=g.maxZ()+step;z+=step) for(double x=g.minX();x<=g.maxX()+step;x+=step)
@@ -305,13 +347,14 @@ public final class HotSprings {
             sources[g.source().ordinal()]++;
             for(var pool:g.pools()) {if(pool.bead()) beads++;else pools++;area+=pool.area();}
         }
-        census=String.format(Locale.ROOT,"%d hot spring clusters in %d districts: %d land cells, %d over geothermal heat, %d venting and not carbonate; "
+        String census=String.format(Locale.ROOT,"%d hot spring clusters in %d districts: %d land cells, %d over geothermal heat, %d venting and not carbonate; "
                         +"heated by magmatic ground %d, rift %d, transform %d, plume %d; %d pools and %d runoff beads over %d water columns; "
                         +"%d in cold country, %d in mountain country; %d springs tried; of the districts, %d have no gentle, dry, unclaimed ground; "
                         +"springs refused: %d flooded no pool, %d too near a face edge, %d too near another cluster, %d inside a travertine apron's reach, "
                         +"%d inside a geyser basin's reach, %d whose spring column is carbonate; %d of the clusters stand on a warm volcano's flank",
                 groups.size(),districts.size(),land,hot,venting.size(),sources[0],sources[1],sources[2],sources[3],
                 pools,beads,area,cold,mountain,tried,noGround,noPool,edge,crowded,nearTerraces,inBasin,carbonate,onVolcano);
+        return new Layout(groups,groupCells,census);
     }
 
     @FunctionalInterface interface Columns {PlanetModel.Sample get(int x,int z);}
@@ -657,7 +700,15 @@ public final class HotSprings {
 
     /** The cluster whose ground this column stands on, or null. */
     public Group nearest(double blockX,double blockZ) {
-        if(groups.isEmpty()||!groupCells.get(model.grid.cellAt(blockX,blockZ))) return null;
+        int at=model.grid.cellAt(blockX,blockZ);
+        Layout ready=layout;
+        if(ready==null) {
+            Sources pending=sources;
+            if(pending!=null&&pending.possible!=null&&!pending.possible.get(at)) return null;
+            ready=model.hotSprings().layout;
+        }
+        var groups=ready.groups;
+        if(groups.isEmpty()||!ready.groupCells.get(at)) return null;
         int x=(int)Math.floor(blockX),z=(int)Math.floor(blockZ);
         Group best=null;double least=Double.POSITIVE_INFINITY;
         for(var g:groups) {

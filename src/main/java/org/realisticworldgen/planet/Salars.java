@@ -456,7 +456,9 @@ public final class Salars {
      *  nothing else. {@code groundY} is the column's own surface, which is what puts the islands outside the claim. */
     public Cover cover(double blockX,double blockZ,double groundY) {
         var p=grid.facePoint(blockX,blockZ);
-        double strength=strength(p.face(),p.u(),p.v())
+        double base=strength(p.face(),p.u(),p.v());
+        if(base==0) return null; // Even 1.5 * CLAIM_DITHER falls short of CLAIM.
+        double strength=base
                 +CLAIM_DITHER*Noise.value(seed^SALT^0xC17L,blockX/9.0,0,blockZ/9.0)
                 +.5*CLAIM_DITHER*Noise.value(seed^SALT^0xC19L,blockX/3.1,0,blockZ/3.1);
         if(strength<CLAIM) return null;
@@ -506,6 +508,9 @@ public final class Salars {
     /** R384's claim at a block: a salar's own floor, from a little under the crust to a little over the film, dry land
      *  or the pan's own sheet, off every channel. */
     public boolean claims(int x,int y,int z) {
+        // The field is zero outside its coarse mask. Reject the entire vertical
+        // column there before a biome lookup can start fine erosion.
+        if(fields.isEmpty()||!nearCell(grid.cellAt(x,z))) return false;
         var s=model.column(x,z);
         if(y<s.height()-8||y>s.height()+6) return false;
         // No channel clause: the pan is drawn AFTER the channel grades and buries the bed of anything crossing

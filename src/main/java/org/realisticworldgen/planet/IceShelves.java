@@ -338,9 +338,9 @@ public final class IceShelves {
         return false;
     }
     /** Where two shelves' fronts meet, the sea left between them one block wide with ice on three or four sides is a well,
-     *  not a seam: it takes the ice of its highest neighbour. Asked only next to a front, so open sea pays one read. */
+     *  not a seam: it takes the ice of its highest neighbour. Biome queries also reach here far from every shelf.
+     *  Check the cached layouts before a terrain lookup can build a fine erosion tile. */
     private At seam(int blockX,int blockZ) {
-        if(model.column(blockX,blockZ).height()>sea) return null;
         boolean near=false;
         for(int[] o:images()) {
             int x=blockX+o[0],z=blockZ+o[1];
@@ -354,6 +354,8 @@ public final class IceShelves {
             }
         }
         if(!near) return null;
+        double ground=model.column(blockX,blockZ).height();
+        if(ground>sea) return null;
         At best=null;int iced=0;
         for(int[] d:SEAM_SIDES) {
             var n=answer(blockX+d[0],blockZ+d[1]);
@@ -368,7 +370,7 @@ public final class IceShelves {
             if(n!=null&&!n.crack()&&n.water()==Integer.MIN_VALUE&&(best==null||n.surface()>best.surface())) best=n;
         }
         if(iced<3||best==null) return null;
-        return new At(best.shelf(),Part.SHELF,best.surface(),best.keel(),model.column(blockX,blockZ).height(),best.front(),best.hinge(),
+        return new At(best.shelf(),Part.SHELF,best.surface(),best.keel(),ground,best.front(),best.hinge(),
                 false,null,Integer.MIN_VALUE,0,false,0,null);
     }
     private static final int[][] SEAM_SIDES={{1,0},{-1,0},{0,1},{0,-1}};
