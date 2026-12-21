@@ -44,15 +44,15 @@ public final class StormWarningPolicy {
         LANDSPOUT("message.realistic_worldgen.storm_warning.landspout", "Landspout nearby: %s %s"),
         WATERSPOUT("message.realistic_worldgen.storm_warning.waterspout", "Waterspout offshore: %s %s"),
         HURRICANE("message.realistic_worldgen.storm_warning.hurricane",
-                "Hurricane warning: Category %s, eye %s %s, moving %s %s m/s, about %s"),
+                "Hurricane warning: Category %s, eye %s %s, moving %s %s m/s, closest in about %s"),
         HURRICANE_MOVING("message.realistic_worldgen.storm_warning.hurricane.moving",
                 "Hurricane warning: Category %s, eye %s %s, moving %s %s m/s"),
         HURRICANE_STILL("message.realistic_worldgen.storm_warning.hurricane.still", "Hurricane warning: Category %s, eye %s %s, stationary"),
         TROPICAL_STORM("message.realistic_worldgen.storm_warning.tropical_storm",
-                "Tropical storm warning: eye %s %s, moving %s %s m/s, about %s"),
+                "Tropical storm warning: center %s %s, moving %s %s m/s, closest in about %s"),
         TROPICAL_STORM_MOVING("message.realistic_worldgen.storm_warning.tropical_storm.moving",
-                "Tropical storm warning: eye %s %s, moving %s %s m/s"),
-        TROPICAL_STORM_STILL("message.realistic_worldgen.storm_warning.tropical_storm.still", "Tropical storm warning: eye %s %s, stationary"),
+                "Tropical storm warning: center %s %s, moving %s %s m/s"),
+        TROPICAL_STORM_STILL("message.realistic_worldgen.storm_warning.tropical_storm.still", "Tropical storm warning: center %s %s, stationary"),
         CLEAR("message.realistic_worldgen.storm_warning.clear", "Storm warning ended: the threat has passed");
 
         public final String key, english;
@@ -76,7 +76,7 @@ public final class StormWarningPolicy {
 
     /**
      * One storm that earned a warning. {@code level} is the EF of a tornado, the category of a hurricane, else 0.
-     * {@code etaSeconds} is NaN when there is none (a spout, a still storm, a cyclone that is not closing).
+     * {@code etaSeconds} is time to closest approach, NaN when there is none (a spout, a still storm, a cyclone that is not closing).
      */
     public record Threat(Kind kind, int level, double distance, double dx, double dz, double vx, double vz, double etaSeconds) {
         /** A change of any of these re-issues the line: the kind, the EF or category, and the 8-point sector. */
@@ -133,7 +133,9 @@ public final class StormWarningPolicy {
             case KIND_CYCLONE: {
                 if (!(vmax >= CYCLONE_MIN_WIND) || d > CYCLONE_RANGE) return null;
                 double closing = d > 1e-6 ? -(dx * vx + dz * vz) / d : 0;
-                double eta = speed >= STILL_SPEED && closing >= STILL_SPEED ? d / closing : Double.NaN;
+                // Project onto the current track. Radial closing speed is not constant on a passing track.
+                double eta = speed >= STILL_SPEED && closing >= STILL_SPEED
+                        ? -(dx * vx + dz * vz) / (speed * speed) : Double.NaN;
                 boolean hurricane = vmax >= HURRICANE_MIN_WIND;
                 return new Threat(hurricane ? Kind.HURRICANE : Kind.TROPICAL_STORM, hurricane ? category(vmax) : 0, d, dx, dz, vx,
                         vz, eta);
@@ -259,7 +261,7 @@ public final class StormWarningPolicy {
 
     private static Message render(Threat t) {
         String dist = distanceText(t.distance()), where = compass16(t.dx(), t.dz());
-        String moving = compass16(t.vx(), t.vz()), speed = String.format(Locale.ROOT, "%.0f", t.speed());
+        String moving = compass16(t.vx(), t.vz()), speed = String.format(Locale.ROOT, t.speed() < 1 ? "%.1f" : "%.0f", t.speed());
         boolean still = t.speed() < STILL_SPEED, eta = !Double.isNaN(t.etaSeconds());
         String etaStr = eta ? etaText(t.etaSeconds()) : "";
         String level = Integer.toString(t.level());

@@ -271,6 +271,9 @@ final class VortexField {
             v.birthTick = p.b.tick - rb.ageTicks();
         }
         v.ageTicks = (long) Math.floor(tickEff) - v.birthTick;
+        if (both && !cyclone && extra == 0 && p.a.sourceId == p.b.sourceId) {
+            sampleFormation(v, ra, rb, span, tickEff - v.birthTick);
+        }
 
         v.cx = v.x;
         v.cz = v.z;
@@ -283,6 +286,24 @@ final class VortexField {
             v.cz = (float) (z + lerp(o0[1], o1[1], f));
         }
         return v;
+    }
+
+    /** Keep reach, maturity and touchdown on one clock while a tornado descends. A reach
+     * byte can round up before contact, and the nearer frame can switch flags mid-descent. */
+    private static void sampleFormation(VortexView v, VortexRec a, VortexRec b, double span, double age) {
+        if (a.kind() != VortexRec.KIND_TORNADO || a.commanded() != b.commanded()
+                || a.stage() != Tornado.Stage.FORMING.ordinal() || a.touchdown()
+                || b.stage() != (b.touchdown() ? Tornado.Stage.MATURE : Tornado.Stage.FORMING).ordinal()
+                || a.lifeQ() == 0 || a.lifeQ() != b.lifeQ() || b.ageTicks() - a.ageTicks() != span) return;
+
+        // Lifetimes are rounded to four ticks. Trust the endpoint flags when the
+        // rounded threshold would put contact outside the observed interval.
+        double duration = AtmosTornadoes.FORMING_END * a.lifeTicks();
+        double contact = b.touchdown() ? Math.clamp(duration, a.ageTicks() + 1.0, b.ageTicks())
+                : Math.max(duration, b.ageTicks() + 1.0);
+        v.touchdown = age >= contact;
+        v.stage = (byte) (v.touchdown ? b.stage() : a.stage());
+        v.funnelReach = v.touchdown ? 1f : Math.min(Math.nextDown(1f), (float) AtmosMath.smooth(age / contact));
     }
 
     // ----------------------------------------------------------------------------------------------- fields

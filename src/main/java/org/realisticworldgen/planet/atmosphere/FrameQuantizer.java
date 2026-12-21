@@ -3,6 +3,7 @@ package org.realisticworldgen.planet.atmosphere;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Objects;
+import org.realisticworldgen.planet.PlanetConfig;
 
 /**
  * Builds a {@link WeatherFrame} from one step's state and diagnostics, and decodes the wire scales (ATMOSPHERE-DESIGN
@@ -11,7 +12,8 @@ import java.util.Objects;
  * <p>Every field has one scale, stated beside its encoder. A value outside the wire range is clamped to the range and
  * counted in {@link Tally#clamped}; a NaN or infinite input is replaced by the neutral value and counted too. Nothing
  * throws on a numeric value. Rounding is to the nearest step, so a value inside the range round-trips within half a step.
- * Every encoder is monotone non-decreasing.
+ * The upper-air hint in the flags is an exception. It can use either enclosing step to preserve precipitation
+ * phase across neighbouring columns. Zero marks an unknown temperature.
  *
  * <p>Log fields (cloud water, precipitation, core rate) are {@code round(32 · log2(1 + x / x0))} clamped to 0 to 255, so one
  * byte covers {@code x0} up to {@code x0 · 250}. The scale {@code x0} per field:
@@ -132,6 +134,7 @@ public final class FrameQuantizer {
         t.motion = AtmosMotion.clamp(diag.motionScale);
         byte[] g = new byte[n * WeatherFrame.CELL_BYTES];
         for (int i = 0; i < n; i++) encodeCell(state, diag, i, g, t);
+        preservePhase(state, grid, g);
 
         ConvectiveCell[] cs = state.cells.toArray(new ConvectiveCell[0]);
         Arrays.sort(cs, Comparator.comparingLong(c -> c.id));
@@ -198,14 +201,99 @@ public final class FrameQuantizer {
     // Bits 5..7 in the existing flag byte. Zero is an older frame or missing Ta.
     // Seven bins relative to the decoded day, centred on the typical 17 C drop
     // between layers. End bins also cover unusually warm and cold upper air.
+    private static final double UPPER_STEP = 2.5;
+    private static final double MELT = -12;
+
     static int upperCode(double ta, int dayCode) {
         if (!Double.isFinite(ta)) return 0;
-        return 4 + Math.clamp(Math.round((ta - dayCode * TDAY_STEP + 17) / 2.5), -3, 3);
+        return 4 + Math.clamp(Math.round((ta - dayCode * TDAY_STEP + 17) / UPPER_STEP), -3, 3);
     }
 
     static double upperValue(int flags, int dayCode) {
         int code = (flags & 0xff) >>> 5;
-        return code == 0 ? Double.NaN : dayCode * TDAY_STEP - 17 + (code - 4) * 2.5;
+        return code == 0 ? Double.NaN : dayCode * TDAY_STEP - 17 + (code - 4) * UPPER_STEP;
+    }
+
+    // The reader blends four donors before it tests for a melt layer. Rounding
+    // each to the nearest temperature can move the whole -12 C contour. Choose
+    // between the two enclosing wire values instead. The scale, zero sentinel
+    // and interpretation of every old packet stay unchanged.
+    private static void preservePhase(AtmosState state, AtmosGrid grid, byte[] g) {
+        int n = grid.n();
+        boolean wrap = grid.topology() == PlanetConfig.Topology.WRAPPED;
+        for (int i = 0; i < grid.count(); i++) {
+            int o = i * WeatherFrame.CELL_BYTES;
+            int flags = g[o + 5] & 255, code = flags >>> 5;
+            if (code == 0) continue;
+            double ta = state.ta[i], ts = state.ts[i];
+            double rounded = upperValue(flags, g[o + 18]);
+            int side = ta < rounded ? -1 : 1;
+            if (ta == rounded || code + side < 1 || code + side > 7) continue;
+            double other = rounded + side * UPPER_STEP;
+            // If both choices melt, a cold surface can still distinguish
+            // pellets from freezing rain. Use the ledger's exact threshold.
+            if (ts < 0 && rounded > MELT && other > MELT
+                    && AtmosColumn.sleet(rounded, ts) != AtmosColumn.sleet(other, ts)) {
+                if (AtmosColumn.sleet(ta, ts) == AtmosColumn.sleet(other, ts)) g[o + 5] = (byte) (flags + side * 32);
+                continue;
+            }
+            if (Math.abs(ta - MELT) > 4) continue;
+            // One deterministic pass. Each choice sees the current codes of
+            // its neighbours and must improve the combined score on both sides.
+            double gain = 0;
+            boolean mixed = false;
+            for (int dx = -1; n > 1 && dx <= 1; dx += 2) {
+                int x = grid.x(i) + dx;
+                if (!wrap && (x < 0 || x >= n)) continue;
+                int adjacentX = grid.index(grid.face(i), Math.floorMod(x, n), grid.z(i));
+                for (int dz = -1; dz <= 1; dz += 2) {
+                    int z = grid.z(i) + dz;
+                    if (!wrap && (z < 0 || z >= n)) continue;
+                    int adjacentZ = grid.index(grid.face(i), grid.x(i), Math.floorMod(z, n));
+                    int diagonal = adjacentX + (adjacentZ - i);
+                    double delta = patchGain(state.ta, g, i, adjacentX, adjacentZ, diagonal, rounded, other);
+                    if (Double.isNaN(delta)) continue;
+                    gain += delta;
+                    mixed |= (state.ta[adjacentX] > MELT) != (ta > MELT)
+                            || (state.ta[adjacentZ] > MELT) != (ta > MELT)
+                            || (state.ta[diagonal] > MELT) != (ta > MELT);
+                }
+            }
+            // A uniform air mass must stay on its own side of the threshold.
+            boolean change = mixed ? gain > 1e-6 : (rounded > MELT) != (ta > MELT);
+            if (change) g[o + 5] = (byte) (flags + side * 32);
+        }
+    }
+
+    private static double upperAt(byte[] g, int i) {
+        int o = i * WeatherFrame.CELL_BYTES;
+        return upperValue(g[o + 5], g[o + 18]);
+    }
+
+    // Four quarter-points in the square shared by these donors, independent
+    // of terrain resolution. Never infer a temperature for a missing corner.
+    private static double patchGain(float[] ta, byte[] g, int a, int b, int c, int d,
+                                    double rounded, double other) {
+        double qb = upperAt(g, b), qc = upperAt(g, c), qd = upperAt(g, d);
+        if (Double.isNaN(qb + qc + qd)) return Double.NaN;
+        double gain = 0;
+        for (double x = .25; x < 1; x += .5) {
+            for (double z = .25; z < 1; z += .5) {
+                double wa = (1 - x) * (1 - z), wb = x * (1 - z), wc = (1 - x) * z, wd = x * z;
+                double target = wa * ta[a] + wb * ta[b] + wc * ta[c] + wd * ta[d];
+                double now = wa * rounded + wb * qb + wc * qc + wd * qd;
+                gain += phaseError(target, now) - phaseError(target, now + wa * (other - rounded));
+            }
+        }
+        return gain;
+    }
+
+    private static double phaseError(double ta, double value) {
+        // Preserve the side of the melt boundary and the fraction across the
+        // sampler's 2.5 C transition. A small distance cost limits drift away from it.
+        double difference = Math.clamp((ta - MELT) / UPPER_STEP, -.5, .5)
+                - Math.clamp((value - MELT) / UPPER_STEP, -.5, .5);
+        return difference * difference + ((ta > MELT) != (value > MELT) ? .25 : 0) + .02 * Math.abs(ta - value);
     }
 
     /** Bits 0..3. The caller adds sleet in bit 4 and the upper-air code in bits 5..7. */

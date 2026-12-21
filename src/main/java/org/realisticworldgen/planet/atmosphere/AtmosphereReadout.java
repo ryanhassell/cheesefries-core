@@ -255,7 +255,7 @@ public final class AtmosphereReadout {
 
     /**
      * The vortex lines for the player at {@code (x, z)}, nearest first (empty for none). A cyclone reads "Hurricane (Cat 3, 52
-     * m/s, 960 hPa) eye 18.2 km SE moving NW 6 m/s, eye arrives in about 49 min; gales from about 33 min"; a tornado or
+     * m/s, 960 hPa) eye 18.2 km SE moving NW 6 m/s, eye arrives in about 49 min, gales from about 33 min"; a tornado or
      * waterspout "Tornado EF2 1.8 km WSW moving ENE 13 m/s, closest 300 blocks in about 2 min". The times use the vortex's
      * velocity as it is now; a vortex that is not closing reads "not approaching". Vortices still fading in or out (presence
      * under 0.5) are left out.
@@ -303,13 +303,26 @@ public final class AtmosphereReadout {
                     num(v.vmax, "%.0f"), num(1013.0 - v.deficitHpa, "%.0f"))
                     : String.format(Locale.ROOT, "%s (%s m/s, %s hPa)", cycloneClass(v.vmax), num(v.vmax, "%.0f"),
                     num(1013.0 - v.deficitHpa, "%.0f"));
-            String eye = String.format(Locale.ROOT, "%s eye %s km %s moving %s %s m/s", head, num(d / 1000.0, "%.1f"), where,
-                    moving, num(speed, "%.0f"));
-            if (closing < 0.3) return eye + ", not approaching.";
-            String arrive = d <= v.eyeRadius ? "eye over you" : "eye arrives in about " + minutes(d / closing);
-            double gale = Math.max(0.0, d - v.r17);
-            String gales = gale <= 0 ? "gales now" : "gales from about " + minutes(gale / closing);
-            return eye + ", " + arrive + "; " + gales + ".";
+            String point = v.eyeRadius > 0 ? "eye" : "center";
+            String position = d < 1 ? "here" : trackDistance(d) + " " + where;
+            String motion = speed < 0.3 ? "stationary"
+                    : "moving " + moving + " " + num(speed, speed < 1 ? "%.1f" : "%.0f") + " m/s";
+            String track = head + " " + point + " " + position + ", " + motion;
+            if (v.eyeRadius > 0 && d <= v.eyeRadius) return track + ", eye over you.";
+            boolean insideGales = v.r17 > 0 && d <= v.r17;
+            if (speed < 0.3 || closing < 0.3) {
+                return track + (insideGales ? ", inside gale radius" : "") + ", not approaching.";
+            }
+
+            // Intersect the straight track of the nearest image with each real radius separately.
+            double along = -(dx * v.vx + dz * v.vz) / speed;
+            double miss = Math.abs(dx * v.vz - dz * v.vx) / speed;
+            String approach = v.eyeRadius > 0 && miss <= v.eyeRadius
+                    ? "eye arrives in about " + minutes(entrySeconds(along, miss, speed, v.eyeRadius))
+                    : "closest " + trackDistance(miss) + " in about " + minutes(along / speed);
+            String gale = insideGales ? ", inside gale radius"
+                    : v.r17 > 0 && miss <= v.r17 ? ", gales from about " + minutes(entrySeconds(along, miss, speed, v.r17)) : "";
+            return track + ", " + approach + gale + ".";
         }
         String name = switch (v.kind) {
             case VortexRec.KIND_WATERSPOUT -> "Waterspout";
@@ -326,6 +339,15 @@ public final class AtmosphereReadout {
         double cdx = dx + v.vx * t, cdz = dz + v.vz * t;
         return head + String.format(Locale.ROOT, ", closest %s blocks in about %s.", num(StrictMath.hypot(cdx, cdz), "%.0f"),
                 minutes(t));
+    }
+
+    private static String trackDistance(double blocks) {
+        return blocks < 1000 ? num(blocks, "%.0f") + " m" : num(blocks / 1000, "%.1f") + " km";
+    }
+
+    /** First contact with a circle on an approaching track that intersects it. */
+    private static double entrySeconds(double along, double miss, double speed, double radius) {
+        return Math.max(0, along - StrictMath.sqrt((radius - miss) * (radius + miss))) / speed;
     }
 
     private static final String[] COMPASS16 = {"N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W",
