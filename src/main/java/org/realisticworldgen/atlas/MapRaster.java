@@ -88,20 +88,21 @@ public final class MapRaster {
     public static int[] render(int size,Camera camera,Scene scene,int[] reuse) {
         return prepare(size,camera,scene,AtlasStore.MAX_POINTS,reuse).pixels;
     }
+    public static boolean chartCompatible(Camera cam,GlobeChart chart) {
+        return chart!=null&&!cam.regional&&cam.layer==Layer.RELIEF&&cam.side==chart.side()&&cam.sea==chart.sea()
+                &&cam.surface.wrapsX()==chart.wrapped()&&cam.surface.latitudeLongitude();
+    }
     /** Public chart for the relief globe. Private observations remain in the survey
      *  for picking and other layers, never baked into the shared chart pigments. */
     public static int[] renderGlobe(int size,Camera cam,Scene scene,int[] reuse,GlobeChart chart) {
-        if(chart==null||cam.regional||cam.layer!=Layer.RELIEF||cam.side!=chart.side()||cam.sea!=chart.sea()
-                ||cam.surface.wrapsX()!=chart.wrapped()||!cam.surface.latitudeLongitude())
-            return render(size,cam,scene,reuse);
+        if(!chartCompatible(cam,chart)) return render(size,cam,scene,reuse);
         if(scene.markers().size()>512) throw new IllegalArgumentException("Too many map markers");
         var raster=new MapRaster(size,cam,reuse);
-        var ink=new GlobeChartInk(chart,cam,size);
+        var ink=new GlobeChartInk(chart,cam);
         raster.globe(ink);
-        for(var m:scene.markers()) {
-            Vec3 p=cam.surface.direction(m.x,m.z);
-            if(ink.visible(faceIndex(p.x(),p.y(),p.z()))) raster.marker(m);
-        }
+        var terrain=GlobeRelief.of(chart,cam.style.relief());
+        terrain.draw(cam,ink,size,raster.pixels,raster.depth);
+        for(var m:scene.markers()) raster.marker(m,terrain);
         SPARE_DEPTH.compareAndSet(null,raster.depth);
         return raster.pixels;
     }
@@ -702,6 +703,23 @@ public final class MapRaster {
         boolean visible=camera.regional?v.x>=0&&v.y>=0&&v.x<size&&v.y<size:v.z>0;
         return new double[]{v.x,v.y,v.z,visible?1:0};
     }
+    /** The painted chart supplies its own anchor height. A marker is visible
+     * only if no cube face or raised ridge stands between it and the eye. */
+    public static double[] screen(int size,Camera camera,double x,double z,double h,GlobeChart chart) {
+        if(!chartCompatible(camera,chart)) return screen(size,camera,x,z,h);
+        var terrain=GlobeRelief.of(chart,camera.style.relief());
+        Vec3 point=terrain.point(camera.surface.direction(x,z));
+        var v=toScreen(point,camera,size);
+        return new double[]{v[0],v[1],v[2],chartVisible(camera,terrain,point)?1:0};
+    }
+    private static boolean chartVisible(Camera camera,GlobeRelief terrain,Vec3 point) {
+        Vec3 ray=MapCamera.unrotate(new Vec3(0,0,-1),camera.yaw,camera.pitch);
+        return chartDistance(terrain,point.subtract(ray.scale(4)),ray)>=4-1e-8;
+    }
+    private static double chartDistance(GlobeRelief terrain,Vec3 origin,Vec3 ray) {
+        double t=cubeHitDistance(origin.x(),origin.y(),origin.z(),ray.x(),ray.y(),ray.z());
+        return terrain.hit(origin,ray,Double.isFinite(t)?t:Double.POSITIVE_INFINITY);
+    }
     private static final class Probe {
         final int size;final Camera camera;Probe(int size,Camera camera) {this.size=size;this.camera=camera;}
         Vertex at(double x,double z,double h) {
@@ -718,6 +736,16 @@ public final class MapRaster {
         var direction=MapCamera.unrotate(new Vec3(0,0,-1),camera.yaw,camera.pitch);
         var hit=cubeHit(origin,direction);
         return hit==null?null:camera.surface.world(hit);
+    }
+    /** Pick the same raised surface used by renderGlobe, including a peak
+     * whose silhouette extends past the edge of the underlying cube. */
+    public static double[] unproject(int size,Camera camera,double px,double py,GlobeChart chart) {
+        if(!chartCompatible(camera,chart)) return unproject(size,camera,px,py);
+        double scale=size*MapCamera.GLOBE_SCALE*camera.zoom;
+        Vec3 origin=MapCamera.unrotate(new Vec3((px-size*.5)/scale,-(py-size*.5)/scale,4),camera.yaw,camera.pitch);
+        Vec3 ray=MapCamera.unrotate(new Vec3(0,0,-1),camera.yaw,camera.pitch);
+        double t=chartDistance(GlobeRelief.of(chart,camera.style.relief()),origin,ray);
+        return Double.isFinite(t)?camera.surface.world(origin.add(ray.scale(t))):null;
     }
     /** Hit the same raised face triangles that the finished-planet cube renders. A click on a peak outside
      *  the unit cube still reaches the mountain, and the foremost triangle wins over terrain behind it. */
@@ -787,8 +815,15 @@ public final class MapRaster {
     /** Whole texels per sprite texel: one at a postage-stamp size, six on the biggest texture, so an icon is about as large
      *  against its map as vanilla's are against theirs. */
     private int iconScale() {return Math.max(1,(int)Math.round(size/160.0*style.markerScale()));}
-    private void marker(Marker m) {
-        var v=world(m.x(),m.z(),camera.sea+8);double z=camera.regional?1e6:v.z+.05;
+    private void marker(Marker m) {marker(m,null);}
+    private void marker(Marker m,GlobeRelief terrain) {
+        Vertex v;
+        if(terrain!=null) {
+            Vec3 point=terrain.point(camera.surface.direction(m.x,m.z));
+            if(!chartVisible(camera,terrain,point)) return;
+            v=project(point);
+        } else v=world(m.x(),m.z(),camera.sea+8);
+        double z=camera.regional||terrain!=null?1e6:v.z+.05;
         int scale=iconScale();
         switch(m.shape()) {
             case PLAYER -> {
@@ -797,7 +832,8 @@ public final class MapRaster {
                     // Minecraft yaw 0 faces +Z (south); positive yaw turns toward -X. The arrow turns to where that points on screen.
                     double dx=-Math.sin(Math.toRadians(m.heading())),dz=Math.cos(Math.toRadians(m.heading()));
                     if(camera.regional) angle=Math.atan2(dx,-dz);
-                    else {var ahead=world(m.x()+dx*camera.side*.01,m.z()+dz*camera.side*.01,camera.sea+8);
+                    else {double ax=m.x()+dx*camera.side*.01,az=m.z()+dz*camera.side*.01;
+                        var ahead=terrain==null?world(ax,az,camera.sea+8):project(terrain.point(camera.surface.direction(ax,az)));
                         if(Math.hypot(ahead.x-v.x,ahead.y-v.y)>1e-6) angle=Math.atan2(ahead.x-v.x,-(ahead.y-v.y));}
                 }
                 sprite(v,z,MapIcons.PLAYER,m.color(),scale,angle);

@@ -60,11 +60,19 @@ public record PlaceDescription(String title,String where,List<Row> rows,String n
         rows.add(new Row("Ground",water
                 ?"water surface at Y "+sample.height()+(sample.has(AtlasSample.DEPTH_KNOWN)?", "+group(sample.height()-sample.floor())+" m deep":", depth unknown")
                 :"land, surface at Y "+sample.height()+" ("+sign(sample.height()-sea)+" m above sea)",water?WATER:LAND));
-        String surface=water
-                ?(sample.has(AtlasSample.RIVER)?"river":sample.has(AtlasSample.LAKE)?"lake":"sea")
-                +(sample.has(AtlasSample.SNOW)?", frozen over":"")
-                :sample.has(AtlasSample.RIVER)?"a river runs through here"
-                :sample.has(AtlasSample.SNOW)?"snow or ice on the ground":"dry ground";
+        String body=sample.has(AtlasSample.RIVER)?"river":sample.has(AtlasSample.LAKE)?"lake":"sea";
+        String surface;
+        if(sample.has(AtlasSample.WATERFALL)) {
+            // A complete survey can summarize many chunks. The sampled ground may be dry.
+            surface="waterfall in area";
+            if(water) surface+=", "+(sample.has(AtlasSample.SNOW)?"frozen ":"")+body;
+            else if(sample.has(AtlasSample.SNOW)) surface+=", snow or ice";
+            else if(sample.has(AtlasSample.RIVER)) surface+=", river";
+        } else {
+            surface=water?body+(sample.has(AtlasSample.SNOW)?", frozen over":"")
+                    :sample.has(AtlasSample.RIVER)?"a river runs through here"
+                    :sample.has(AtlasSample.SNOW)?"snow or ice on the ground":"dry ground";
+        }
         rows.add(new Row("Water",surface,WATER));
         if(scientific) {
             rows.add(new Row("Climate",warmth(sample.temperature())+", "+wetness(sample.precipitation()),sample.temperature()<0?COLD:HOT));

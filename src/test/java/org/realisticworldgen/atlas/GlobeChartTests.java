@@ -27,12 +27,12 @@ class GlobeChartTests {
         var plain=field(1,false);
         var river=field(1,true);
         var style=MapStyle.defaults();
-        for(double zoom:new double[]{.6,1,1.35})
+        for(double zoom:new double[]{.6,1,1.35,1.74,1.85})
             assertArrayEquals(draw(plain,zoom,.21,style),draw(river,zoom,.21,style));
         // The centre pixel stays at the same geographic point through the zoom.
         int at=128*257+128;
         int far=draw(river,1,0,style)[at];
-        int middle=draw(river,1.75,0,style)[at];
+        int middle=draw(river,2.0,0,style)[at];
         int close=draw(river,2.2,0,style)[at];
         assertTrue((far>>16&255)>(middle>>16&255)&&(middle>>16&255)>(close>>16&255));
         assertNotEquals(style.river(),close);
@@ -41,23 +41,108 @@ class GlobeChartTests {
         assertArrayEquals(draw(plain,1,0,style),draw(river,1,0,style));
     }
 
+    @Test void tributariesStayOffTheGlobeButMajorRiversAreStillVisibleAtFullZoom() {
+        var plain=field(1,false);
+        var style=MapStyle.defaults();
+        var reference=draw(plain,2.2,0,style);
+        for(int weight=1;weight<=3;weight++) {
+            var path=new GlobeChart.River(new int[]{-384,0,384},new int[]{0,0,0},weight);
+            var chart=new GlobeChart(4096,63,false,64,plain.land(),plain.height(),List.of(path));
+            assertEquals(weight==1,Arrays.equals(reference,draw(chart,2.2,0,style)));
+        }
+    }
+
     @Test void channelsInWoodlandLeaveTreeInkIntact() {
-        var forest=draw(field(4,false),2.2,0,MapStyle.defaults());
-        var stream=draw(field(4,true),2.2,0,MapStyle.defaults());
-        // Compare the central reach on one flat, front-facing patch. Grass in
-        // this sample has one base pigment. Trees add their own pen colours.
-        int[] row=Arrays.copyOfRange(forest,128*257+64,128*257+193);
-        Arrays.sort(row);
-        int ground=row[row.length/2];
+        // Sweep a channel under every square of this flat, front-facing
+        // woodland. A single centre line might miss the drawn trees entirely.
+        var plain=field(4,false);
+        var paths=new java.util.ArrayList<GlobeChart.River>();
+        for(int z=-512;z<=512;z+=4) paths.add(new GlobeChart.River(new int[]{-640,640},new int[]{z,z},3));
+        var flooded=new GlobeChart(4096,63,false,64,plain.land(),plain.height(),paths);
+        var forest=draw(plain,2.2,0,MapStyle.defaults());
+        var stream=draw(flooded,2.2,0,MapStyle.defaults());
+        int ground=GlobePaint.pigment(4,18);
         int trees=0,banks=0;
-        for(int x=64;x<=192;x++) {
-            int index=128*257+x;
+        for(int y=64;y<=192;y++) for(int x=64;x<=192;x++) {
+            int index=y*257+x;
             if(forest[index]!=ground) {
                 assertEquals(forest[index],stream[index]);
                 trees++;
             } else if(forest[index]!=stream[index]) banks++;
         }
         assertTrue(trees>0 && banks>0,"trees="+trees+", banks="+banks);
+    }
+
+    private static GlobeChartInk pen(GlobeChart chart,double zoom,MapStyle style) {
+        var view=new MapRaster.Camera(false,0,0,zoom,0,0,4096,4096,63,
+                MapRaster.Layer.RELIEF,style,2,chart.wrapped()?MapProjection.wrapped(4096):MapProjection.bounded(4096));
+        return new GlobeChartInk(chart,view);
+    }
+
+    private static int texel(GlobeChartInk ink,double u,double v) {
+        double lon=(u-.5)*2*Math.PI;
+        return ink.paint(Math.sin(lon),Math.tan((.5-v)*Math.PI),Math.cos(lon),4);
+    }
+
+    @Test void ordinaryZoomHoldsTheSamePaintedSquaresUntilCloseInspection() {
+        byte[] land=new byte[384*384];
+        short[] heights=new short[land.length];
+        Arrays.fill(land,(byte)1);
+        for(int i=0;i<land.length;i++) heights[i]=(short)(i%384<192?64:363);
+        var chart=new GlobeChart(4096,63,false,384,land,heights,List.of());
+        var style=MapStyle.defaults(MapStyle.Palette.HIGH_CONTRAST).withOverlays(false,false,false);
+        double left=320.25/640,right=320.75/640;
+        int square=texel(pen(chart,1,style),left,.5);
+        for(double zoom:new double[]{.6,1,1.35,1.55,1.74}) {
+            var ink=pen(chart,zoom,style);
+            assertEquals(square,texel(ink,left,.5));
+            assertEquals(square,texel(ink,right,.5));
+        }
+        var close=pen(chart,1.75,style);
+        int a=texel(close,left,.5),b=texel(close,right,.5);
+        assertNotEquals(a,b);
+        var max=pen(chart,2.2,style);
+        assertEquals(a,texel(max,left,.5));
+        assertEquals(b,texel(max,right,.5));
+        assertEquals(square,texel(pen(chart,1,style),right,.5));
+    }
+
+    @Test void tinyIslandsFromBothRowsSharingOneLatitudeStayVisible() {
+        byte[] land=new byte[384*384];
+        short[] heights=new short[land.length];
+        for(int z=194;z<=195;z++) {
+            int i=z*384+(z==194?188:196);
+            land[i]=1;heights[i]=90;
+        }
+        var chart=new GlobeChart(4096,63,false,384,land,heights,List.of());
+        var style=MapStyle.defaults(MapStyle.Palette.HIGH_CONTRAST).withOverlays(false,false,false);
+        for(double zoom:new double[]{1,2.2}) {
+            var ink=pen(chart,zoom,style);
+            int ocean=texel(ink,.5,.5);
+            for(int z=194;z<=195;z++) {
+                double x=z==194?188.5:196.5;
+                int island=texel(ink,x/384,(z+.5)/384);
+                assertNotEquals(ocean,island);
+                assertTrue((island>>16&255)>(island&255),"expected dry pigment");
+            }
+        }
+    }
+
+    @Test void shorelineInkCrossesTheBackMeridianOnlyOnWrappedPlanets() {
+        var field=field(0,false);
+        for(int z=0;z<64;z++) Arrays.fill(field.land(),64*z+32,64*z+64,(byte)1);
+        var style=MapStyle.defaults(MapStyle.Palette.HIGH_CONTRAST).withColor("coast",0xffad3cb9);
+        for(boolean wrap:new boolean[]{true,false}) {
+            var chart=new GlobeChart(4096,63,wrap,64,field.land(),field.height(),List.of());
+            for(double zoom:new double[]{1,2.2}) {
+                var ink=pen(chart,zoom,style);
+                for(double u:new double[]{.25/640,1-.25/640}) {
+                    assertEquals(wrap,texel(ink,u,.5)==style.coast());
+                    assertNotEquals(style.coast(),texel(pen(chart,zoom,
+                            style.withOverlays(true,false,false)),u,.5));
+                }
+            }
+        }
     }
 
     @Test void evenAMappedSegmentCannotDrawOverOceanLakeIceOrPeaks() {

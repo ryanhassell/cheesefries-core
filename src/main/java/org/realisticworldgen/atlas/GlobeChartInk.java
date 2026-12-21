@@ -1,13 +1,17 @@
 package org.realisticworldgen.atlas;
 
-import static org.realisticworldgen.atlas.GlobeEngraving.*;
+import static org.realisticworldgen.atlas.GlobeEngraving.blend;
 import static org.realisticworldgen.atlas.MapRaster.*;
 
 /** Inverse sampling of the public geographic chart at the front hit of the cube.
  * No screen-space pattern, survey access or per-pixel object allocation. */
 final class GlobeChartInk {
-    // One camera-independent colour grid. A replaced chart can finish drawing on
-    // another worker. The geographic river field is only needed on first zoom.
+    // One face spans a quarter turn, or 160 painted squares at the equator.
+    // Keep these anchored to longitude and latitude while the cube turns.
+    private static final int WIDTH=GlobePaint.WIDTH;
+    private static final double CLOSE_ZOOM=1.75;
+    // A replaced chart can finish drawing on another worker. Only make the
+    // larger sheet and the river field on a close inspection of this chart.
     private static volatile Plate last;
     private static final class Plate {
         final GlobeChart chart;
@@ -17,6 +21,8 @@ final class GlobeChartInk {
         final byte[] land;
         final short[] height;
         final int[] paint;
+        final GlobePaint ornaments;
+        private Sheet overview,close;
         private GlobeRivers streams;
 
         Plate(GlobeChart chart,MapStyle style) {
@@ -24,6 +30,7 @@ final class GlobeChartInk {
             palette=style.palette();shaded=style.hillshade();relief=style.relief();
             land=chart.land();height=chart.height();
             int n=chart.size();
+            ornaments=palette==MapStyle.Palette.NATURAL?new GlobePaint(land,n):null;
             paint=new int[n*n];
             for(int z=0;z<n;z++) for(int x=0;x<n;x++) {
                 int i=z*n+x,h=height[i]-chart.sea();
@@ -36,10 +43,18 @@ final class GlobeChartInk {
                     int sea=chart.sea();
                     double slope=Math.max(sea,height[r])-Math.max(sea,height[l])
                             +Math.max(sea,height[b])-Math.max(sea,height[t]);
-                    color=shade(color,1+Math.clamp(slope*relief/380.,-.25,.19));
+                    color=shade(color,1+Math.clamp(slope*relief/560.,-.16,.13));
                 }
                 paint[i]=color;
             }
+        }
+        synchronized Sheet sheet(boolean fine) {
+            if(fine) {
+                if(close==null) close=new Sheet(this,WIDTH*2);
+                return close;
+            }
+            if(overview==null) overview=new Sheet(this,WIDTH);
+            return overview;
         }
         synchronized GlobeRivers streams() {
             if(streams==null) streams=new GlobeRivers(chart);
@@ -52,61 +67,108 @@ final class GlobeChartInk {
                 if(kind==5) return 0xfff5f7ff;
                 return mix(0xff8a774b,0xffffeda4,Math.clamp(h/320.,0,1));
             }
-            return switch(kind) {
-                case 0 -> h>=-32?mix(0xff68b6b3,0xff287494,Math.clamp(-h/32.,0,1))
-                        :mix(0xff287494,0xff143f66,Math.min(1,(-h-32)/106.));
-                case 2 -> 0xff469ca7;
-                case 3 -> mix(0xffe6c77e,0xffc08451,Math.clamp(h/205.,0,1));
-                case 4 -> mix(0xff709554,0xff416d49,Math.clamp(h/145.,0,1));
-                case 5 -> mix(0xffc4dadd,0xfffff6df,Math.clamp(h/135.,0,1));
-                case 6 -> mix(0xffb27f52,0xffeee2c7,Math.clamp((h-120)/245.,0,1));
-                default -> mix(0xffa7b863,0xffdbb374,Math.clamp(h/142.,0,1));
-            };
+            return GlobePaint.pigment(kind,h);
+        }
+    }
+
+    /** Sample the chart once per printed square. Mixing only on the same
+     * side of the shore keeps green out of shallow water. The high bit of
+     * the terrain kind records a one-square shore on either side. */
+    private static final class Sheet {
+        final int width,height;
+        final byte[] kinds;
+        final short[] above;
+        final int[] ground;
+
+        Sheet(Plate plate,int width) {
+            this.width=width;
+            height=width/2;
+            kinds=new byte[width*height];
+            above=new short[kinds.length];
+            ground=new int[kinds.length];
+            int n=plate.chart.size();
+            boolean wrap=plate.chart.wrapped();
+            for(int y=0;y<height;y++) {
+                double fy=(y+.5)*n/height-.5;
+                int iy=(int)Math.floor(fy),top=Math.max(0,iy)*n,bottom=Math.min(n-1,iy+1)*n;
+                for(int x=0;x<width;x++) {
+                    double fx=(x+.5)*n/width-.5;
+                    int ix=(int)Math.floor(fx);
+                    int l=ix<0?wrap?n-1:0:ix,r=ix+1<n?ix+1:wrap?0:n-1;
+                    sample(plate,y*width+x,top+l,top+r,bottom+l,bottom+r,fx-ix,fy-iy);
+                }
+            }
+            for(int y=0;y<height;y++) for(int x=0;x<width;x++) {
+                int i=y*width+x;
+                int l=x>0?i-1:wrap?i+width-1:i,r=x+1<width?i+1:wrap?i-width+1:i;
+                int t=y>0?i-width:i,b=y+1<height?i+width:i;
+                int water=wet(kinds[i]);
+                if(wet(kinds[l])!=water||wet(kinds[r])!=water||
+                        wet(kinds[t])!=water||wet(kinds[b])!=water) kinds[i]|=0x80;
+            }
+        }
+
+        private void sample(Plate plate,int i,int a,int b,int c,int d,double tx,double ty) {
+            byte[] land=plate.land;
+            double p=(1-tx)*(1-ty),q=tx*(1-ty),r=(1-tx)*ty,t=tx*ty;
+            int wa=wet(land[a]),wb=wet(land[b]),wc=wet(land[c]),wd=wet(land[d]);
+            double water=p*wa+q*wb+r*wc+t*wd;
+            // A 384-row chart has tied pairs of rows in the small sheet.
+            // Favour an island over open sea at that longitude on such a tie.
+            boolean island=ty==.5&&plate.chart.size()>height&&(tx<.5?wa+wc:wb+wd)<2;
+            int wet=water>.5&&!island?1:0;
+            if(wa!=wet) p=0;
+            if(wb!=wet) q=0;
+            if(wc!=wet) r=0;
+            if(wd!=wet) t=0;
+            kinds[i]=land[Math.max(p,q)>=Math.max(r,t)?p>=q?a:b:r>=t?c:d];
+            short[] h=plate.height;
+            above[i]=(short)Math.round((p*h[a]+q*h[b]+r*h[c]+t*h[d])/(p+q+r+t)-plate.chart.sea());
+            int[] paint=plate.paint;
+            ground[i]=blend(paint[a],paint[b],paint[c],paint[d],p,q,r,t);
         }
     }
 
     private final Plate plate;
     private final MapStyle style;
-    private final int n;
-    private final double nib;
+    private final Sheet sheet;
     private final double[] facing;
     private final GlobeRivers streams;
     private final double detail;
     private final int channel;
 
-    GlobeChartInk(GlobeChart chart,MapRaster.Camera camera,int size) {
-        style=camera.style();n=chart.size();
+    GlobeChartInk(GlobeChart chart,MapRaster.Camera camera) {
+        style=camera.style();
         Plate p=last;
         if(p==null||p.chart!=chart||p.palette!=style.palette()||p.shaded!=style.hillshade()||p.relief!=style.relief())
             last=p=new Plate(chart,style);
         plate=p;
+        sheet=p.sheet(camera.zoom()>=CLOSE_ZOOM);
         double cs=Math.cos(camera.yaw()),sn=Math.sin(camera.yaw()),cp=Math.cos(camera.pitch()),sp=Math.sin(camera.pitch());
         facing=new double[]{-sn*cp,sn*cp,sp,-sp,cs*cp,-cs*cp};
-        nib=Math.clamp(.38*n/(Math.PI*size*MapCamera.GLOBE_SCALE*camera.zoom()),.014,.31);
-        double close=Math.clamp((camera.zoom()-1.35)/.8,0,1);
+        double close=Math.clamp((camera.zoom()-1.85)/.30,0,1);
         detail=close*close*(3-2*close);
         streams=detail==0||chart.rivers().isEmpty()?null:plate.streams();
         channel=plate.palette==MapStyle.Palette.NATURAL&&style.river()==PlanetMapPalette.RIVER
                 ?0xff30787c:style.river();
     }
-    boolean visible(int face) {return facing[face]>1e-10;}
 
-    private int channelWash(int base,double u,double v,double above,double coast,int kind) {
+    private int channelWash(int base,double u,double v,double above,boolean coast,int kind) {
         // Keep open water, ice and the illustrated ridgelines intact. Low banks
         // broaden towards sea level and where the stem meets a mapped shore.
         if(streams==null||kind==0||kind==2||kind==5||kind==6||above>=175) return base;
         double ink=streams.sample(u,v);
         if(ink<=0) return base;
-        double mouth=Math.clamp(1-above/25.,0,1)*Math.clamp((.5-coast)*4,0,1);
+        double mouth=coast?Math.clamp(1-above/25.,0,1):0;
         double strength=detail*Math.clamp((175-above)/80.,0,1);
         double core=Math.clamp((ink-.28+.16*mouth)*1.65,0,1);
         if(plate.palette!=MapStyle.Palette.NATURAL) return mix(base,channel,strength*core);
         double bank=Math.min(1,ink*3)*(1-core);
-        int paper=mix(base,style.coast(),.32*strength*bank);
+        int paper=mix(base,0xff78ab82,.24*strength*bank);
         return mix(paper,channel,.72*strength*core);
     }
 
-    private static int wet(int kind) {return kind==0||kind==2?1:0;}
+    private static int wet(int kind) {kind&=127;return kind==0||kind==2?1:0;}
     // atan2 / pi, reducing both coordinates to the first octant. The interpolation
     // error is under 7e-9 turns of pi (< .000003 chart cells). Avoid two expensive
     // inverse trig calls per visible texel during rotation.
@@ -127,49 +189,22 @@ final class GlobeChartInk {
     int paint(double x,double y,double z,int face) {
         double u=.5+angle(x,z)*.5;
         double v=.5-angle(y,Math.sqrt(x*x+z*z));
-        double fx=u*n-.5,fz=v*n-.5;
-        int ix=(int)Math.floor(fx),iz=(int)Math.floor(fz);
-        double tx=fx-ix,tz=fz-iz;
-        int x0=ix<0?plate.chart.wrapped()?n-1:0:ix,x1=ix+1<n?ix+1:plate.chart.wrapped()?0:n-1;
-        int row0=Math.max(0,iz)*n,row1=Math.min(n-1,iz+1)*n;
-        int a=row0+x0,b=row0+x1,c=row1+x0,d=row1+x1;
-        byte[] land=plate.land;
-        double p=(1-tx)*(1-tz),q=tx*(1-tz),r=(1-tx)*tz,t=tx*tz;
-        int wa=wet(land[a]),wb=wet(land[b]),wc=wet(land[c]),wd=wet(land[d]);
-        double water=p*wa+q*wb+r*wc+t*wd;
-        double coast=Math.abs(.5-water);
-        if(style.coastlines()&&coast<nib) return style.coast();
-        int wet=water>=.5?1:0;
-        int[] paint=plate.paint;
-        int base=blend(paint[a],paint[b],paint[c],paint[d],wa==wet?p:0,wb==wet?q:0,wc==wet?r:0,wd==wet?t:0);
-        int kind=land[(tz<.5?row0:row1)+(tx<.5?x0:x1)];
-        int sx=(int)(u*1024),sy=(int)(v*512);
-        short[] h=plate.height;
-        double above=p*h[a]+q*h[b]+r*h[c]+t*h[d]-plate.chart.sea();
-        if(plate.palette!=MapStyle.Palette.NATURAL)
-            return wet==1?base:channelWash(base,u,v,above,coast,kind);
-        if(wet==1) {
-            if(style.coastlines()&&coast<nib+.09) base=mix(base,0xff164963,.63);
-            else {
-                if(above< -6&&(-above)%32<2&&(h[a]!=h[d]||h[b]!=h[c])) base=mix(base,0xffacd8c8,.33);
-                base=waves(sx,sy,base);
-            }
-        } else if(style.coastlines()&&coast<nib+.09) base=mix(base,0xff6c4b2b,.68);
-        else {
-            if(above>22&&above%40<3&&(h[a]!=h[d]||h[b]!=h[c])) base=mix(base,0xff724626,.42);
-            if(above>85&&((sx+2*sy)&7)==0) base=mix(base,0xff724626,.24);
-            // Let the engraved treetops cover the banks of a channel below them.
-            if(streams!=null) base=channelWash(base,u,v,above,coast,kind);
-            if(kind==4||kind==6||kind==5&&above>160||kind==1&&above>175) {
-                // Jitter small groups on parallels. A peak or tree must be
-                // supported by the terrain under the pen, even at a coastline.
-                int xx=sx+((sy>>3)&1)*8;
-                int seed=hash((xx>>4)&63,sy>>3);
-                int dx=(xx&15)-6-((seed>>>4)&3),dy=(sy&7)-3-((seed>>>6)&1);
-                if(kind==4) base=grove(dx,dy,base);
-                else base=mountain(dx,dy,base);
-            }
+        int sx=Math.min(sheet.width-1,(int)(u*sheet.width));
+        int sy=Math.min(sheet.height-1,(int)(v*sheet.height));
+        int i=sy*sheet.width+sx,kind=sheet.kinds[i]&127,base=sheet.ground[i];
+        boolean shore=sheet.kinds[i]<0,water=wet(kind)==1;
+        int above=sheet.above[i];
+        if(shore&&style.coastlines()) {
+            if(plate.ornaments==null) return style.coast();
+            base=water?mix(base,0xff9ed8c2,.63):mix(base,style.coast(),.78);
         }
-        return shade(base,.84+.17*facing[face]);
+        // A stream tints the ground under the drawing, at the same pixel
+        // centres as everything else, even along an edge between cube faces.
+        if(streams!=null&&!water)
+            base=channelWash(base,(sx+.5)/sheet.width,(sy+.5)/sheet.height,above,shore,kind);
+        if(plate.ornaments==null) return base;
+        if(sheet.width!=WIDTH) {sx>>=1;sy>>=1;}
+        base=plate.ornaments.decorate(base,sx,sy,water);
+        return shade(base,.88+.12*facing[face]);
     }
 }

@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.69
+# Cheesefries’ Core 0.14.70
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -6,11 +6,13 @@ A shared library for finite planet worlds. Core builds the terrain model that Wo
 
 Core by itself leaves the vanilla world picker unchanged. Add World Generator to create a planet.
 
+The relief globe holds its 640×320 artwork through ordinary zoom levels. Close inspection at 1.75× uses a 1280×640 chart. The tallest ridges rise above the surface. Major rivers fade into the terrain between 1.85× and 2.15× while the landmarks stay in place.
+
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.69.
+Core can run alone. To generate planets, add World Generator 0.15.70.
 
-Place `cheesefries-core-0.14.69.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.70.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -18,7 +20,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.69 · World Generator 0.15.69 · Biomes 0.6.69 · Mobs 0.62.69 · Weather & Effects 0.1.69
+Core 0.14.70 · World Generator 0.15.70 · Biomes 0.6.70 · Mobs 0.62.70 · Weather & Effects 0.1.70
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

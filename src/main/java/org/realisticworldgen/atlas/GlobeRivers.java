@@ -1,7 +1,7 @@
 package org.realisticworldgen.atlas;
 
 /** River pigment in the same geographic chart units as the engraved trees,
- * sampled at twice the pen resolution. Never projected or drawn separately.
+ * sampled from the close chart. Never projected or drawn separately.
  * One byte per sample, prepared once on first close inspection of a chart. */
 final class GlobeRivers {
     private static final int W=2048,H=1024;
@@ -12,6 +12,9 @@ final class GlobeRivers {
         wrapped=chart.wrapped();
         double scale=W/(double)chart.side();
         for(var path:chart.rivers()) {
+            // Feeder streams are narrower than a single close-chart square.
+            // Keep them in the source geography without stippling the globe.
+            if(path.weight()<2) continue;
             int[] x=path.x(),z=path.z();
             for(int i=1;i<x.length;i++) {
                 double dx=(double)x[i]-x[i-1],dz=(double)z[i]-z[i-1];

@@ -14,7 +14,7 @@ final class GlobeEngraving {
     private final int[] paint=new int[9],water=new int[9],height=new int[9];
     private int gx=Integer.MIN_VALUE,gz,seed;
     private double left,top,width;
-    private boolean wood,peak,ice;
+    private boolean wood,ice;
 
     GlobeEngraving(int side,int sea,MapStyle style,double across) {
         this.side=side;
@@ -50,8 +50,7 @@ final class GlobeEngraving {
         top=(blockZ/side+.5)*512;
         width=blocks/side*1024;
         seed=hash(x,z);
-        wood=wooded(s);
-        peak=s.height()-sea>115||s.biome().contains("peak")||s.biome().contains("mountain");
+        wood=wooded(s)&&s.height()-sea<=115;
         ice=s.has(AtlasSample.SNOW);
     }
     void neighbour(int i,int pigment,AtlasSample sample) {
@@ -91,10 +90,9 @@ final class GlobeEngraving {
             double h=known?mid*height[4]+wa*height[a]+wb*height[b]+wc*height[c]:height[4];
             if(h>26&&h%42<3) base=mix(base,0xff735130,.36);
             if(h>62&&light<.995&&((ix+2*iy)&7)==0) base=mix(base,PEN,.27);
-            if((seed&3)!=0&&(peak||wood)) {
+            if((seed&3)!=0&&wood) {
                 int sx=(int)(u*16)-6-((seed>>>4)&3),sy=(int)(v*8)-3-((seed>>>6)&1);
-                if(peak) base=mountain(sx,sy,base);
-                else if((seed&8)!=0||Math.abs(sx)<=2) base=grove(sx,sy,base);
+                if((seed&8)!=0||Math.abs(sx)<=2) base=grove(sx,sy,base);
             }
         }
         return shade(base,1+(light-1)*.63);
@@ -125,13 +123,6 @@ final class GlobeEngraving {
         if(dy==crest) return mix(base,0xffa3dad2,.43);
         if(dy==crest+2&&dx>2&&dx<8) return mix(base,0xff0d3953,.55);
         return base;
-    }
-    static int mountain(int x,int y,int base) {
-        int slope=Math.abs(x),row=y+3;
-        if(row<0||row>5||slope>row) return base;
-        if(slope==row) return PEN;
-        if(row<=2||row==3&&x==-1) return 0xfffff3ce;
-        return x<0?0xffe5bf7e:((x+row)&1)==0?0xff795335:0xffac7549;
     }
     static int grove(int x,int y,int base) {
         if(x<-2) {x+=4;y--;} else if(x>2) {x-=4;y-=2;}
