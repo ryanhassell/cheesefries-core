@@ -56,6 +56,10 @@ public final class MapRaster {
     private record Placed(AtlasSample sample,boolean full,int gx,int gz,double x,double z,double width) {}
     private final int size;
     private final int[] pixels;
+    // Reuse at most one scratch z-buffer across frames (8 MiB at the texture cap).
+    // Only the fresh pixel array escapes. Overlapping renders never share writable storage.
+    private static final java.util.concurrent.atomic.AtomicReference<double[]> SPARE_DEPTH=
+            new java.util.concurrent.atomic.AtomicReference<>();
     private final double[] depth;
     private final Camera camera;
     private final MapStyle style;
@@ -63,7 +67,10 @@ public final class MapRaster {
     private int triangles,lines;
     private MapRaster(int size,Camera camera) {
         if(size<MIN_TEXTURE||size>MAX_TEXTURE) throw new IllegalArgumentException("Map texture size outside budget");
-        this.size=size;this.camera=camera;style=camera.style;pixels=new int[size*size];depth=new double[pixels.length];Arrays.fill(depth,-Double.MAX_VALUE);
+        this.size=size;this.camera=camera;style=camera.style;pixels=new int[size*size];
+        double[] spare=SPARE_DEPTH.getAndSet(null);
+        depth=spare!=null&&spare.length>=pixels.length?spare:new double[pixels.length];
+        Arrays.fill(depth,0,pixels.length,-Double.MAX_VALUE);
         Arrays.fill(pixels,style.background());
     }
     public static int[] render(int size,Camera camera,List<AtlasStore.Cell> points,int playerX,int playerZ,int spawnX,int spawnZ,boolean spawnKnown) {
@@ -94,6 +101,7 @@ public final class MapRaster {
             raster.globe();
             raster.denseReliefFaces(points,cells,colors);
             for(var marker:markers) raster.marker(marker);
+            SPARE_DEPTH.compareAndSet(null,raster.depth);
             return raster.pixels;
         }
         for(int py=0;py<size;py++) for(int px=0;px<size;px++) {
@@ -108,6 +116,7 @@ public final class MapRaster {
         }
         raster.regionGrid();
         for(var marker:markers) raster.marker(marker);
+        SPARE_DEPTH.compareAndSet(null,raster.depth);
         return raster.pixels;
     }
     private record CubeVertex(Vec3 point,Vertex screen) {}
@@ -240,6 +249,7 @@ public final class MapRaster {
         for(var placed:raster.index.values()) raster.cell(placed);
         raster.overlays();
         for(var marker:scene.markers()) raster.marker(marker);
+        SPARE_DEPTH.compareAndSet(null,raster.depth);
         return raster;
     }
     private int chunks() {return 1<<camera.level;}
@@ -311,7 +321,14 @@ public final class MapRaster {
         double west=corner(gx-1,gz,here),east=corner(gx+1,gz,here),north=corner(gx,gz-1,here),south=corner(gx,gz+1,here);
         return lambert((east-west)/(2*width),(south-north)/(2*width),width,style.relief());
     }
+    // Cull only the draw. Keep the full survey for slope, shared edges and river connectivity.
+    private boolean outside(Placed p,double margin) {
+        double reach=camera.span*.5+margin;
+        return p.x>camera.centerX+reach||p.z>camera.centerZ+reach
+                ||p.x+p.width<camera.centerX-reach||p.z+p.width<camera.centerZ-reach;
+    }
     private void cell(Placed p) {
+        if(camera.regional&&outside(p,camera.span/size)) return;
         var s=p.sample;int color=color(s,camera.layer,style,camera.sea);
         double h=reliefHeight(s);
         double h00=h,h10=h,h11=h,h01=h,s00=1,s10=1,s11=1,s01=1;
@@ -327,7 +344,8 @@ public final class MapRaster {
         }
         double x0=p.x,z0=p.z,x1=p.x+p.width,z1=p.z+p.width;
         Vertex a=world(x0,z0,h00),b=world(x1,z0,h10),c=world(x1,z1,h11),d=world(x0,z1,h01);
-        shadedTriangle(a,b,c,color,s00,s10,s11);shadedTriangle(a,c,d,color,s00,s11,s01);
+        if(camera.regional) regionalCell(a,b,c,d,color,s00,s10,s11,s01);
+        else {shadedTriangle(a,b,c,color,s00,s10,s11);shadedTriangle(a,c,d,color,s00,s11,s01);}
         if(Math.abs(a.x-c.x)<1.5&&Math.abs(a.y-c.y)<1.5) dot(world(x0+p.width/2,z0+p.width/2,h),color,camera.regional?0:1);
         if(!camera.regional&&p.full&&style.relief()>0) {
             int wall=shade(color,.5);
@@ -357,7 +375,7 @@ public final class MapRaster {
     }
     private void overlays() {
         for(var p:index.values()) {
-            if(!p.full) continue;
+            if(!p.full||camera.regional&&outside(p,p.width*.5+2*camera.span/size)) continue;
             var s=p.sample;
             // Each shared edge is visited once, from the cell on its west or north side.
             var east=full(p.gx+1,p.gz);var south=full(p.gx,p.gz+1);
@@ -415,12 +433,36 @@ public final class MapRaster {
         }
         line(a,b,color,bias(),thick);
     }
+    private static int faceIndex(double x,double y,double z) {
+        double ax=Math.abs(x),ay=Math.abs(y),az=Math.abs(z);
+        if(ax>=ay&&ax>=az) return x>=0?0:1;
+        if(ay>=az) return y>=0?2:3;
+        return z>=0?4:5;
+    }
     private void globe() {
         double scale=size*MapCamera.GLOBE_SCALE*camera.zoom;
         Vec3 ray=MapCamera.unrotate(new Vec3(0,0,-1),camera.yaw,camera.pitch);
-        for(int y=0;y<size;y++) for(int x=0;x<size;x++) {
-            Vec3 hit=cubeHit(MapCamera.unrotate(new Vec3((x+.5-size*.5)/scale,-(y+.5-size*.5)/scale,4),camera.yaw,camera.pitch),ray);
-            if(hit!=null) pixel(x,y,MapCamera.rotate(hit,camera.yaw,camera.pitch).z(),shade(style.unexplored(),cubeFaceLight(hit,camera)));
+        // The cube has six flat faces. Rotate their normals once, and factor the same
+        // inverse camera transform as unproject() by scanline instead of per texel.
+        double cs=Math.cos(camera.yaw),sn=Math.sin(camera.yaw),cp=Math.cos(camera.pitch),sp=Math.sin(camera.pitch);
+        int[] faces=new int[6];
+        for(int f=0;f<6;f++) {
+            Vec3 n=MapProjection.faceNormal(f);
+            faces[faceIndex(n.x(),n.y(),n.z())]=shade(style.unexplored(),cubeFaceLight(n,camera));
+        }
+        for(int y=0;y<size;y++) {
+            double screenY=-(y+.5-size*.5)/scale;
+            double oy=screenY*cp+4*sp,z=-screenY*sp+4*cp;
+            for(int x=0;x<size;x++) {
+                double screenX=(x+.5-size*.5)/scale;
+                double ox=screenX*cs-z*sn,oz=screenX*sn+z*cs;
+                double t=cubeHitDistance(ox,oy,oz,ray.x(),ray.y(),ray.z());
+                if(!Double.isFinite(t)) continue;
+                double hx=ox+ray.x()*t,hy=oy+ray.y()*t,hz=oz+ray.z()*t;
+                int index=y*size+x;
+                depth[index]=hy*sp+(-hx*sn+hz*cs)*cp;
+                pixels[index]=faces[faceIndex(hx,hy,hz)];
+            }
         }
         var surface=camera.surface;
         if(!surface.latitudeLongitude()) return;
@@ -585,6 +627,33 @@ public final class MapRaster {
         int cx=(int)Math.round(p.x),cy=(int)Math.round(p.y);
         for(int y=cy-radius;y<=cy+radius;y++) for(int x=cx-radius;x<=cx+radius;x++) {
             if(Math.abs(x-cx)+Math.abs(y-cy)>radius) continue;pixel(x,y,p.z,color);
+        }
+    }
+    /** Regional cells are axis-aligned. Visit each covered texel once, retaining both
+     *  original triangular gradients and testing both triangles on their shared diagonal. */
+    private void regionalCell(Vertex a,Vertex b,Vertex c,Vertex d,int color,double sa,double sb,double sc,double sd) {
+        double area=edge(a,b,c.x,c.y);
+        if(Math.abs(area)<.00001) return;
+        triangles+=2;
+        int x0=Math.max(0,(int)Math.ceil(a.x-.5)),x1=Math.min(size-1,(int)Math.floor(c.x-.5));
+        int y0=Math.max(0,(int)Math.ceil(a.y-.5)),y1=Math.min(size-1,(int)Math.floor(c.y-.5));
+        boolean upperFlat=sa==1&&sb==1&&sc==1,lowerFlat=sa==1&&sc==1&&sd==1;
+        for(int y=y0;y<=y1;y++) {
+            double v=y+.5;
+            double left=edge(c,d,a.x,v)/area;
+            for(int x=x0;x<=x1;x++) {
+                double u=x+.5;
+                double split=edge(c,a,u,v);
+                if(split<=0) {
+                    double wa=edge(b,c,u,v)/area,wb=split/area,wc=1-wa-wb;
+                    if(wc>=0) pixel(x,y,a.z*wa+b.z*wb+c.z*wc,upperFlat?color:shade(color,sa*wa+sb*wb+sc*wc));
+                }
+                // Within roundoff of the diagonal preserve the original second depth test.
+                if(split>=area*1e-14) {
+                    double wa=left,wc=edge(d,a,u,v)/area,wd=1-wa-wc;
+                    if(wd>=0) pixel(x,y,a.z*wa+c.z*wc+d.z*wd,lowerFlat?color:shade(color,sa*wa+sc*wc+sd*wd));
+                }
+            }
         }
     }
     private void triangle(Vertex a,Vertex b,Vertex c,int color) {

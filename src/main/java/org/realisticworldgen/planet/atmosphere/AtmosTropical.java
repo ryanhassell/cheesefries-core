@@ -720,8 +720,8 @@ public final class AtmosTropical {
         // The rain stamps are the dearest part of a cyclone (47 stamps over a large part of the map). They are placed every
         // RAIN_EVERY-th normal step (staggered by cyclone id, so the cost spreads), releasing M for that many steps at once; M
         // only waits in the store meanwhile, so the water books close exactly as before. A fast step always stamps.
-        boolean stampNow = ctx.span != AtmosphereStepper.NORMAL_SPAN || Math.floorMod(ctx.k + c.id, (long) RAIN_EVERY) == 0;
-        double releaseScale = ctx.span == AtmosphereStepper.NORMAL_SPAN ? RAIN_EVERY : 1.0;
+        boolean stampNow = ctx.span != AtmosState.STEP_TICKS || Math.floorMod(ctx.k + c.id, (long) RAIN_EVERY) == 0;
+        double releaseScale = ctx.span == AtmosState.STEP_TICKS ? RAIN_EVERY : 1.0;
         for (int s = 0; s < AtmosCells.SUB_STEPS; s++) {
             long ticks = AtmosCells.subTicks(ctx.span, s);
             double rate = (c.vmax / 30.0) * ticks / 2_400.0;

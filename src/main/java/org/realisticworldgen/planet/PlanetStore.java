@@ -10,10 +10,18 @@ public final class PlanetStore {
     private static final int MAGIC=0x5257504C,FORMAT=2,MAX_BYTES=4096;
     private PlanetStore() {}
     public record Manifest(long seed,PlanetConfig config,int algorithm,long fingerprint) {}
+    static Manifest readForStartup(Path path) throws IOException {
+        if(present(path)) return read(path);
+        // Worldgen records the material identity after creating the planet. Its tag
+        // digest can survive a partial restore but cannot identify the original settings.
+        if(present(path.resolveSibling(path.getFileName()+".materials")))
+            throw new IOException("Planet material identity has no generation manifest. Restore the matching backup: "+path);
+        return null;
+    }
     public static void verifyOrCreate(Path path,PlanetModel model) throws IOException {
         Manifest expected=new Manifest(model.seed,model.config,PlanetModel.ALGORITHM_VERSION,model.fingerprint());
-        if(present(path)) {
-            Manifest saved=read(path);
+        Manifest saved=readForStartup(path);
+        if(saved!=null) {
             if(!saved.equals(expected)) throw new IOException("Planet settings or algorithm mismatch at "+path+". Save is read-only until its original generator is restored.");
         } else {
             // Level-load verification must enforce the same rule as loadOrCreate.

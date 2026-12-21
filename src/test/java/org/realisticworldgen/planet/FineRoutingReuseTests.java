@@ -48,6 +48,41 @@ class FineRoutingReuseTests {
         }
     }
 
+    @Test void descentKeepsExactOutletAndSiblingOrder() {
+        var work=new FineErosion.Routing(COUNT);
+        double[] z=new double[COUNT];
+        int[] order=new int[COUNT],to=new int[COUNT],stack=new int[COUNT];
+        boolean[] seeds=new boolean[COUNT];
+        for(int pass=0;pass<4;pass++) {
+            for(int k=0;k<COUNT;k++) {
+                int i=k%N,j=k/N;
+                seeds[k]=pass==1||pass==2&&k%47==0;
+                z[k]=switch(pass) {
+                    case 0 -> Math.hypot(i-N/2,j-N/2);
+                    case 2 -> (i*17+j*23)%31;
+                    default -> 63;
+                };
+            }
+            FineErosion.descend(z,seeds,order,to,work);
+            // Reference walk from each outlet. Scan the eight possible donors
+            // in row order, independent of how the routing workspace links them.
+            int placed=0;
+            for(int k=0;k<COUNT;k++) if(to[k]==k) {
+                int top=0;stack[top++]=k;
+                while(top>0) {
+                    int c=stack[--top],x=c%N,y=c/N;
+                    assertEquals(c,order[placed++]);
+                    for(int j=Math.max(0,y-1);j<=Math.min(N-1,y+1);j++)
+                        for(int i=Math.max(0,x-1);i<=Math.min(N-1,x+1);i++) {
+                            int q=j*N+i;
+                            if(q!=c&&to[q]==c) stack[top++]=q;
+                        }
+                }
+            }
+            assertEquals(COUNT,placed);
+        }
+    }
+
     @Test void fullQueueRespectsTiesAndThenDrainsFromOneOutlet() {
         var work=new FineErosion.Routing(COUNT);
         double[] z=new double[COUNT],filled=new double[COUNT];

@@ -928,10 +928,14 @@ public final class FineErosion {
      *  tree from each outlet). */
     static void descend(double[] z,boolean[] seeds,int[] order,int[] receiver,Routing work) {
         int count=z.length;
-        int[] donors=work.donors,first=work.first,stack=work.stack;
-        for(int j=0;j<N;j++) for(int i=0;i<N;i++) {
+        int[] next=work.donors,first=work.first,stack=work.stack;
+        // Each cell reads only z and seeds. Visit high indices first so prepending
+        // donors preserves ascending push order and the exact outlet walk.
+        Arrays.fill(first,0,count,-1);
+        int top=0;
+        for(int j=N-1;j>=0;j--) for(int i=N-1;i>=0;i--) {
             int k=j*N+i;
-            if(seeds[k]) {receiver[k]=k;continue;}
+            if(seeds[k]) {receiver[k]=k;stack[top++]=k;continue;}
             double best=0,here=z[k];int to=k;
             if(i>0&&j>0&&i<N-1&&j<N-1) {
                 // Only a lower neighbour can beat best (which starts at zero and only rises): a level or higher one has a slope of zero
@@ -950,22 +954,15 @@ public final class FineErosion {
                 if(s>best) {best=s;to=n;}
             }
             receiver[k]=to;
+            if(to==k) stack[top++]=k;
+            else {next[k]=first[to];first[to]=k;}
         }
-        Arrays.fill(first,0,count+1,0);
-        for(int k=0;k<count;k++) if(receiver[k]!=k) first[receiver[k]+1]++;
-        for(int k=0;k<count;k++) first[k+1]+=first[k];
-        // The walk starts only after all donor lists have been filled.
-        int[] fill=stack;
-        System.arraycopy(first,0,fill,0,count);
-        for(int k=0;k<count;k++) if(receiver[k]!=k) donors[fill[receiver[k]]++]=k;
+        // The stack holds outlets in reverse order. Each donor is pushed once
+        // when its receiver leaves, so the stack never exceeds the tile size.
         int placed=0;
-        for(int k=0;k<count;k++) {
-            if(receiver[k]!=k) continue;
-            int top=0;stack[top++]=k;
-            while(top>0) {
-                int c=stack[--top];order[placed++]=c;
-                for(int q=first[c];q<first[c+1];q++) stack[top++]=donors[q];
-            }
+        while(top>0) {
+            int c=stack[--top];order[placed++]=c;
+            for(int q=first[c];q>=0;q=next[q]) stack[top++]=q;
         }
     }
     /** THE PRIORITY FLOOD'S QUEUE, as a bucket queue over a small heap: the same cells out in the same order as one {@link Heap}, at a fraction

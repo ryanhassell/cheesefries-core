@@ -22,6 +22,7 @@ public final class MapCamera {
     private final MapProjection.Surface surface;
     private Mode mode=Mode.GLOBE,targetMode=Mode.GLOBE;
     private double yaw,pitch,span,centerX,centerZ;
+    private int zoomStartLevel;
     private double targetYaw,targetPitch,targetSpan,targetX,targetZ;
     public MapCamera(MapProjection.Surface surface) {
         this.surface=surface;side=surface.side();wraps=surface.wrapsX();
@@ -48,11 +49,12 @@ public final class MapCamera {
         // Each mode eases its own description; the other is derived from it, and at a pole the derived one is degenerate.
         if(mode()==Mode.GLOBE) return Math.abs(angle(targetYaw-yaw))>1e-4||Math.abs(angle(targetPitch-pitch))>1e-4;
         double tolerance=.05*Math.max(1,span/256);
-        return Math.abs(wraps?wrap(targetX-centerX):targetX-centerX)>tolerance||Math.abs(targetZ-centerZ)>tolerance;
+        return Math.abs(wraps?wrap(targetX-centerX):targetX-centerX)>tolerance||Math.abs(surface.wrapsZ()?wrap(targetZ-centerZ):targetZ-centerZ)>tolerance;
     }
     /** Advances easing by the elapsed time; with animation off every target is reached at once. */
     public void update(double seconds,boolean animate) {
         double alpha=animate?1-Math.exp(-EASE_RATE*Math.max(0,seconds)):1;
+        double previousSpan=span;
         span=Math.exp(Math.log(span)+(Math.log(targetSpan)-Math.log(span))*alpha);
         if(Math.abs(Math.log(span/targetSpan))<1e-3) span=targetSpan;
         if(mode()==Mode.GLOBE) {
@@ -62,9 +64,13 @@ public final class MapCamera {
             syncCenter();
         } else {
             double dx=wraps?wrap(targetX-centerX):targetX-centerX;
-            centerX=fold(centerX+dx*alpha);centerZ=fold(centerZ+(targetZ-centerZ)*alpha,false);
-            if(Math.abs(dx)<.05) centerX=targetX;
-            if(Math.abs(targetZ-centerZ)<.05) centerZ=targetZ;
+            // Keep the pointer anchored while span eases logarithmically, including a second
+            // wheel event before the previous zoom finishes. A plain pan still uses time easing.
+            double progress=previousSpan==targetSpan?alpha:(span-previousSpan)/(targetSpan-previousSpan);
+            double dz=surface.wrapsZ()?wrap(targetZ-centerZ):targetZ-centerZ;
+            centerX=fold(centerX+dx*progress);centerZ=fold(centerZ+dz*progress,false);
+            if(progress==1||previousSpan==targetSpan&&Math.abs(dx)<.05) centerX=targetX;
+            if(progress==1||previousSpan==targetSpan&&Math.abs(dz)<.05) centerZ=targetZ;
             syncOrientation();
         }
     }
@@ -90,17 +96,18 @@ public final class MapCamera {
     public void zoom(double steps,double sensitivity,boolean animate) {zoomAt(steps,sensitivity,.5,.5,animate);}
     /** Zooms by wheel steps. In the regional view the ground under the pointer (given as a fraction of the view) stays put. */
     public void zoomAt(double steps,double sensitivity,double fx,double fy,boolean animate) {
-        double before=targetSpan;
+        zoomStartLevel=atlasLevel();
         targetSpan=Math.clamp(targetSpan*Math.exp(-steps*.22*sensitivity),MIN_SPAN,maxSpan());
         if(targetMode()==Mode.REGION&&mode()==Mode.REGION) {
-            double ratio=targetSpan/before,ax=centerX+(fx-.5)*before,az=centerZ+(fy-.5)*before;
-            targetX=fold(ax+(targetX-ax)*ratio);targetZ=fold(az+(targetZ-az)*ratio,false);
+            targetX=fold(centerX+(fx-.5)*(span-targetSpan));
+            targetZ=fold(centerZ+(fy-.5)*(span-targetSpan),false);
             orientTargetToCenter();
         }
         if(!animate) snap();
     }
     /** Eases to a given width of ground across the view, keeping the current centre. */
     public void zoomTo(double blocks,boolean animate) {
+        zoomStartLevel=atlasLevel();
         targetSpan=Math.clamp(blocks,MIN_SPAN,maxSpan());
         if(!animate) snap();
     }
@@ -111,7 +118,7 @@ public final class MapCamera {
     public void setMode(Mode mode,boolean animate) {
         if(targetMode!=mode) {
             this.mode=targetMode=mode;
-            if(mode==Mode.REGION) targetSpan=side;
+            if(mode==Mode.REGION) {targetSpan=side;zoomStartLevel=levelFor(side);}
             else {targetSpan=SPAN_AT_UNIT_ZOOM*side;orientTargetToCenter();}
         }
         if(!animate) snap();
@@ -158,7 +165,17 @@ public final class MapCamera {
         return actions;
     }
     /** Atlas LOD whose 64-cell window covers what is visible: one chunk per cell at 1 km, doubling beyond. */
-    public int atlasLevel() {return levelFor(requestSpan());}
+    public int atlasLevel() {
+        int needed=levelFor(requestSpan());
+        // Skip transient survey resolutions during a multi-level wheel gesture. Never request
+        // a finer window than covers the visible span. At rest always use the finest fit.
+        if(mode==Mode.REGION&&span!=targetSpan) {
+            int goal=levelFor(targetSpan);
+            if(span>targetSpan&&needed>goal) return Math.max(needed,zoomStartLevel);
+            if(span<targetSpan) return needed>zoomStartLevel?goal:Math.min(zoomStartLevel,goal);
+        }
+        return needed;
+    }
     public static int levelFor(double span) {return Math.clamp((int)Math.ceil(Math.log(span/1024)/Math.log(2)-1e-9),0,16);}
     /** Width of ground a request must cover: the whole planet for a whole-globe view, otherwise the visible part. */
     public double requestSpan() {return mode()==Mode.GLOBE?side:span;}

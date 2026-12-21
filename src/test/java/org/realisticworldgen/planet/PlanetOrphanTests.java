@@ -22,6 +22,50 @@ class PlanetOrphanTests {
         return PlanetSnapshot.loadOrCreate(manifest(),847,ORIGINAL.config,s->{});
     }
 
+    @Test void materialIdentityAloneRequiresTheOriginalManifest() throws IOException {
+        Path marker=dir.resolve("test.rwp.materials");
+        String signature="RWGM1\n"+"a7".repeat(32)+"\n";
+        Files.writeString(marker,signature);
+        var progress=new java.util.ArrayList<String>();
+        assertThrows(IOException.class,()->PlanetSnapshot.loadOrCreate(manifest(),847,settings(4),progress::add));
+        assertTrue(progress.isEmpty());
+        assertThrows(IOException.class,()->PlanetStore.verifyOrCreate(manifest(),ORIGINAL));
+        assertTrue(Files.notExists(manifest()));
+        assertTrue(Files.notExists(snapshot()));
+        assertEquals(signature,Files.readString(marker));
+
+        Path backup=dir.resolve("backup.rwp");
+        PlanetStore.verifyOrCreate(backup,ORIGINAL);
+        Files.copy(backup,manifest());
+        assertFalse(load().restored);
+        var restored=load();
+        assertTrue(restored.restored);
+        assertEquals(ORIGINAL.rivers.reachCount(),restored.rivers.reachCount());
+        assertEquals(-1L,Files.mismatch(backup,manifest()));
+        assertEquals(signature,Files.readString(marker));
+    }
+
+    @Test void recheckForPartialRestoreBeforePublishing() throws IOException {
+        Path marker=dir.resolve("test.rwp.materials");
+        var once=new java.util.concurrent.atomic.AtomicBoolean();
+        assertThrows(IOException.class,()->PlanetSnapshot.loadOrCreate(manifest(),847,ORIGINAL.config,s->{
+            if(once.compareAndSet(false,true)) {
+                try {Files.createFile(marker);}
+                catch(IOException e) {throw new UncheckedIOException(e);}
+            }
+        }));
+        assertTrue(once.get());
+        assertEquals(0,Files.size(marker));
+        try(var entries=Files.list(dir)) {assertEquals(java.util.List.of(marker),entries.toList());}
+    }
+
+    @Test void materialIdentityOfAnotherDimensionDoesNotBlockCreation() throws IOException {
+        Path other=Files.writeString(dir.resolve("other.rwp.materials"),"unrelated");
+        assertFalse(load().restored);
+        assertTrue(load().restored);
+        assertEquals("unrelated",Files.readString(other));
+    }
+
     @Test void neitherStartupStageMayGuessTheMissingManifest() throws IOException {
         PlanetSnapshot.write(snapshot(),ORIGINAL);
         byte[] bytes=Files.readAllBytes(snapshot());

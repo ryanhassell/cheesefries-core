@@ -14,7 +14,7 @@ public final class PlanetSnapshot {
     public static PlanetModel loadOrCreate(Path manifest,long seed,PlanetConfig config,Consumer<String> progress) throws IOException {
         Path snapshot=manifest.resolveSibling(manifest.getFileName()+".model");
         Path denCache=manifest.resolveSibling(manifest.getFileName()+".beardens");
-        PlanetStore.Manifest saved=PlanetStore.present(manifest)?PlanetStore.read(manifest):null;
+        PlanetStore.Manifest saved=PlanetStore.readForStartup(manifest);
         if(saved!=null&&(saved.seed()!=seed||!saved.config().equals(config)||saved.algorithm()!=PlanetModel.ALGORITHM_VERSION))
             throw new IOException("Saved planet settings/algorithm mismatch: "+manifest+". Restore the original generator before loading.");
         // RT-3: rebuild the missing load and carry from the seed. The manifest fingerprint
