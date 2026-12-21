@@ -116,6 +116,31 @@ public final class RiverTypeStations {
         Band at(double x) { return bands.get(strip(x)); }
     }
 
+    record LakeVisit(double arc, int id) {}
+
+    /** Each stem's stations and reach midpoints are in downstream order. Count distinct
+     * lakes within 1500 m either way, including both endpoints. Keep the subtraction
+     * on arc distances so rounding at the boundary matches the full scan. */
+    static int[] lakeCounts(double[] arc, List<LakeVisit> visits, int[] active) {
+        if (visits.isEmpty()) return null;
+        int[] counts = new int[arc.length];
+        int first = 0, end = 0, distinct = 0;
+        for (int i = 0; i < arc.length; i++) {
+            while (end < visits.size() && visits.get(end).arc - arc[i] <= 1500) {
+                int lake = visits.get(end++).id;
+                if (++active[lake] == 1) distinct++;
+            }
+            while (first < end && arc[i] - visits.get(first).arc > 1500) {
+                int lake = visits.get(first++).id;
+                if (--active[lake] == 0) distinct--;
+            }
+            counts[i] = distinct;
+        }
+        // Only the last window can still have entries. The scratch belongs to this walk.
+        while (first < end) active[visits.get(first++).id] = 0;
+        return counts;
+    }
+
     public static Result run(PlanetModel model, String preset) {
         return run(model, preset, RiverPlanform.build(model), null, true);
     }
@@ -177,6 +202,7 @@ public final class RiverTypeStations {
         List<Double> gap = new ArrayList<>(), deposit = new ArrayList<>(), depositBeside = new ArrayList<>();
         int gapStride = Math.max(1, n / 20000);
         long stationsTotal = 0, tufaSites = 0;
+        int[] activeLakes = new int[model.lakes.lakes().size()];
         for (int s = 0; s < rp.stemCount(); s++) {
             int[] cells = rp.reachCells(s);
             int m = cells.length;
@@ -198,7 +224,7 @@ public final class RiverTypeStations {
             }
             // falls and lakes of the stem, as arc positions
             List<double[]> falls = new ArrayList<>(); // {arc, glacial 0/1, hanging 0/1}
-            List<double[]> lakeAt = new ArrayList<>(); // {arc, lakeId}
+            List<LakeVisit> lakeAt = new ArrayList<>();
             for (int j = 0; j < m; j++) {
                 int c = cells[j];
                 var fall = rivers.waterfall(c);
@@ -208,7 +234,7 @@ public final class RiverTypeStations {
                             fall.cause() == RiverNetwork.Cause.HANGING_VALLEY ? 1 : 0, j});
                 }
                 int lake = model.lakes.lake(c);
-                if (lake >= 0) lakeAt.add(new double[] {base + .5 * l, lake});
+                if (lake >= 0) lakeAt.add(new LakeVisit(base + .5 * l, lake));
             }
             boolean marine = rp.stem(s).endKind() == StemParams.EndKind.MARINE;
             RiverTypeLaw.Inputs[] st = new RiverTypeLaw.Inputs[total];
@@ -220,7 +246,7 @@ public final class RiverTypeStations {
             int[] flags = forCensus ? new int[total] : null, reachIdx = forCensus ? new int[total] : null;
             double hardSum = 0, aridSum = 0, lenSum = 0;
             double[] ownLen = forCensus ? RiverTypeRuns.stationLengths(arc) : null;
-            Set<Integer> seen = new HashSet<>();
+            int[] nearbyLakes = lakeCounts(arc, lakeAt, activeLakes);
             for (int i = 0; i < total; i++) {
                 int c = cellOf[i];
                 double tt = t[i];
@@ -281,7 +307,7 @@ public final class RiverTypeStations {
                 var band = sites == null ? null : sites.at(x);
                 boolean basin = band != null && band.basin(face, x, z);
                 double peat = band != null && band.peat(face, x, z) ? 1 : 0;
-                int falls1 = 0, lakes3 = 0;
+                int falls1 = 0, lakes3 = nearbyLakes == null ? 0 : nearbyLakes[i];
                 boolean glacialBetween = false, hanging = false;
                 for (double[] f : falls) {
                     double d = Math.abs(f[0] - arc[i]);
@@ -289,9 +315,6 @@ public final class RiverTypeStations {
                     if (d <= 1500 && f[1] > 0) glacialBetween = true;
                     if (f[2] > 0 && (int) f[3] == posOf[i]) hanging = true;
                 }
-                seen.clear();
-                for (double[] l : lakeAt) if (Math.abs(l[0] - arc[i]) <= 1500) seen.add((int) l[1]);
-                lakes3 = seen.size();
                 boolean mouth = rivers.estuary(c) > 0 || (marine && j == rp.index(cells[m - 1]) && kOf[i] >= 12);
                 double discharge = rivers.discharge(c, tt, acc);
                 boolean swallet = karst != null && (karst.at(c, kOf[i]) || (kOf[i] == 16 && posOf[i] + 1 < m && karst.at(cells[posOf[i] + 1], 0))); // RT-11a: a committed swallet (node 0 of a later reach is this reach's node 16)

@@ -547,10 +547,16 @@ public final class Deltas {
      *  run, and it shoals away over its last fifth. */
     private static double cut(Channel channel,long key,double ox,double oz) {
         double best=0,length=Math.max(1e-6,channel.length());
+        // The widest bank has full flare and a noise multiplier of at most
+        // 1.25. Leave slack for rounding in the smoothstep and interpolations.
+        // Reject on the same projected distance used by the exact cut below.
+        double outer=channel.half*(1+channel.flare)*1.26*1.9;
+        double outer2=outer*outer;
         for(int k=1;k<channel.x.length;k++) {
             double ax=channel.x[k-1],az=channel.z[k-1],vx=channel.x[k]-ax,vz=channel.z[k]-az,vv=vx*vx+vz*vz;
             double t=vv<=0?0:Noise.clamp(((ox-ax)*vx+(oz-az)*vz)/vv,0,1);
             double fx=ax+vx*t-ox,fz=az+vz*t-oz,dist2=fx*fx+fz*fz;
+            if(dist2>outer2) continue;
             double run=channel.run[k-1]+(channel.run[k]-channel.run[k-1])*t,share=run/length;
             double half=channel.half*(1+channel.flare*Noise.smooth(Noise.clamp((share-.15)/.85,0,1)))
                     *(1+.25*Noise.value(key^0xBA4C,run/(channel.half*9),.29,0));
