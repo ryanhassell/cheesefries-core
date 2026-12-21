@@ -31,10 +31,13 @@ final class GlobeChartInk {
             land=chart.land();height=chart.height();
             int n=chart.size();
             ornaments=palette==MapStyle.Palette.NATURAL?new GlobePaint(land,n):null;
+            // Natural relief is painted after the geographic resample.
+            // The other palettes continue to use their depth/contrast ramps.
+            if(ornaments!=null) {paint=null;return;}
             paint=new int[n*n];
             for(int z=0;z<n;z++) for(int x=0;x<n;x++) {
                 int i=z*n+x,h=height[i]-chart.sea();
-                int color=pigment(land[i],h,palette);
+                int color=contrast(land[i],h,palette);
                 if(shaded) {
                     int l=x>0?i-1:chart.wrapped()?i+n-1:i,r=x+1<n?i+1:chart.wrapped()?i-n+1:i;
                     int t=z>0?i-n:i,b=z+1<n?i+n:i;
@@ -60,14 +63,11 @@ final class GlobeChartInk {
             if(streams==null) streams=new GlobeRivers(chart);
             return streams;
         }
-        private static int pigment(int kind,int h,MapStyle.Palette palette) {
-            if(palette!=MapStyle.Palette.NATURAL) {
-                if(kind==0) return ramp(-h/100.,BATHYMETRY_RAMPS[palette.ordinal()]);
-                if(kind==2) return palette==MapStyle.Palette.HIGH_CONTRAST?0xff00baff:0xff378ed3;
-                if(kind==5) return 0xfff5f7ff;
-                return mix(0xff8a774b,0xffffeda4,Math.clamp(h/320.,0,1));
-            }
-            return GlobePaint.pigment(kind,h);
+        private static int contrast(int kind,int h,MapStyle.Palette palette) {
+            if(kind==0) return ramp(-h/100.,BATHYMETRY_RAMPS[palette.ordinal()]);
+            if(kind==2) return palette==MapStyle.Palette.HIGH_CONTRAST?0xff00baff:0xff378ed3;
+            if(kind==5) return 0xfff5f7ff;
+            return mix(0xff8a774b,0xffffeda4,Math.clamp(h/320.,0,1));
         }
     }
 
@@ -79,6 +79,7 @@ final class GlobeChartInk {
         final byte[] kinds;
         final short[] above;
         final int[] ground;
+        final boolean[] litCoast;
 
         Sheet(Plate plate,int width) {
             this.width=width;
@@ -86,6 +87,7 @@ final class GlobeChartInk {
             kinds=new byte[width*height];
             above=new short[kinds.length];
             ground=new int[kinds.length];
+            litCoast=new boolean[kinds.length];
             int n=plate.chart.size();
             boolean wrap=plate.chart.wrapped();
             for(int y=0;y<height;y++) {
@@ -102,9 +104,24 @@ final class GlobeChartInk {
                 int i=y*width+x;
                 int l=x>0?i-1:wrap?i+width-1:i,r=x+1<width?i+1:wrap?i-width+1:i;
                 int t=y>0?i-width:i,b=y+1<height?i+width:i;
-                int water=wet(kinds[i]);
+                int kind=kinds[i],water=wet(kind);
                 if(wet(kinds[l])!=water||wet(kinds[r])!=water||
-                        wet(kinds[t])!=water||wet(kinds[b])!=water) kinds[i]|=0x80;
+                        wet(kinds[t])!=water||wet(kinds[b])!=water) {
+                    kinds[i]|=0x80;
+                    litCoast[i]=water==0?wet(kinds[l])==1||wet(kinds[t])==1
+                            :wet(kinds[r])==0||wet(kinds[b])==0;
+                }
+                if(plate.ornaments!=null) {
+                    int relief=0;
+                    if(plate.shaded&&water==0) {
+                        int rise=Math.max(0,above[r])-Math.max(0,above[l])
+                                +Math.max(0,above[b])-Math.max(0,above[t]);
+                        double slope=rise*plate.relief*width/WIDTH;
+                        double step=above[i]>=95?28:12;
+                        relief=slope>step?1:slope< -step?-1:0;
+                    }
+                    ground[i]=GlobePaint.slope(kind,above[i],relief);
+                }
             }
         }
 
@@ -125,7 +142,7 @@ final class GlobeChartInk {
             short[] h=plate.height;
             above[i]=(short)Math.round((p*h[a]+q*h[b]+r*h[c]+t*h[d])/(p+q+r+t)-plate.chart.sea());
             int[] paint=plate.paint;
-            ground[i]=blend(paint[a],paint[b],paint[c],paint[d],p,q,r,t);
+            if(paint!=null) ground[i]=blend(paint[a],paint[b],paint[c],paint[d],p,q,r,t);
         }
     }
 
@@ -150,7 +167,7 @@ final class GlobeChartInk {
         detail=close*close*(3-2*close);
         streams=detail==0||chart.rivers().isEmpty()?null:plate.streams();
         channel=plate.palette==MapStyle.Palette.NATURAL&&style.river()==PlanetMapPalette.RIVER
-                ?0xff30787c:style.river();
+                ?0xff156b70:style.river();
     }
 
     private int channelWash(int base,double u,double v,double above,boolean coast,int kind) {
@@ -196,7 +213,7 @@ final class GlobeChartInk {
         int above=sheet.above[i];
         if(shore&&style.coastlines()) {
             if(plate.ornaments==null) return style.coast();
-            base=water?mix(base,0xff9ed8c2,.63):mix(base,style.coast(),.78);
+            base=GlobePaint.strand(water,sheet.litCoast[i],style.coast());
         }
         // A stream tints the ground under the drawing, at the same pixel
         // centres as everything else, even along an edge between cube faces.
@@ -205,6 +222,6 @@ final class GlobeChartInk {
         if(plate.ornaments==null) return base;
         if(sheet.width!=WIDTH) {sx>>=1;sy>>=1;}
         base=plate.ornaments.decorate(base,sx,sy,water);
-        return shade(base,.88+.12*facing[face]);
+        return shade(base,facing[face]>.76?1:facing[face]>.32?.88:.76);
     }
 }

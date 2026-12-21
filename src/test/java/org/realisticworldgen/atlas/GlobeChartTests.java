@@ -84,6 +84,29 @@ class GlobeChartTests {
         return ink.paint(Math.sin(lon),Math.tan((.5-v)*Math.PI),Math.cos(lon),4);
     }
 
+    @Test void naturalPigmentsStayDiscreteAcrossADeepWaterGradient() {
+        var sea=field(0,false);
+        for(int i=0;i<sea.height().length;i++) sea.height()[i]=(short)(63-3*(i%64));
+        var ink=pen(sea,1,MapStyle.defaults());
+        var colors=new java.util.HashSet<Integer>();
+        // Near the cap there are no wave ornaments. A continuous ocean
+        // depth ramp should produce exactly the six sea pigments.
+        for(int x=0;x<GlobePaint.WIDTH;x++) colors.add(texel(ink,(x+.5)/GlobePaint.WIDTH,.07));
+        assertEquals(6,colors.size());
+        for(int color:colors) assertTrue((color>>8&255)>(color>>16&255));
+    }
+
+    @Test void coastlineCanBeRecoloredOrHiddenWithoutChangingTheTerrain() {
+        var chart=field(0,false);
+        for(int z=0;z<64;z++) Arrays.fill(chart.land(),64*z+32,64*z+64,(byte)1);
+        var custom=MapStyle.defaults().withColor("coast",0xff9f64ca);
+        double land=320.5/640;
+        assertEquals(0xff9f64ca,texel(pen(chart,1,custom),land,.06));
+        assertNotEquals(0xff9f64ca,texel(pen(chart,1,custom.withOverlays(true,false,false)),land,.06));
+        int strand=texel(pen(chart,1,MapStyle.defaults()),land,.06);
+        assertTrue((strand>>16&255)>(strand>>8&255)&&(strand>>8&255)>(strand&255));
+    }
+
     @Test void ordinaryZoomHoldsTheSamePaintedSquaresUntilCloseInspection() {
         byte[] land=new byte[384*384];
         short[] heights=new short[land.length];

@@ -3,6 +3,7 @@ package org.realisticworldgen.atlas;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.realisticworldgen.planet.Vec3;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -85,6 +86,22 @@ class GlobeReliefTests {
             var high=draw(chart,view);
             for(int i=0;i<high.length;i++) if(flat[i]!=view.style().background())
                 assertNotEquals(view.style().background(),high[i]);
+        }
+    }
+
+    @Test void terracesFollowHighGroundAndStopAtTheSixthStep() {
+        for(int h:new int[]{94,95,130,131,167,203,239,275,380}) {
+            byte[] land=new byte[32*32];
+            short[] heights=new short[land.length];
+            Arrays.fill(land,(byte)6);
+            Arrays.fill(heights,(short)(SEA+h));
+            var chart=new GlobeChart(SIDE,SEA,false,32,land,heights,List.of());
+            var mesh=GlobeRelief.of(chart,1);
+            int steps=0;
+            for(int contour:new int[]{95,131,167,203,239,275}) if(h>=contour) steps++;
+            double radius=1+steps*.015;
+            assertEquals(radius,mesh.point(new Vec3(0,0,1)).z(),1e-9,"height "+h);
+            assertEquals(radius,mesh.point(new Vec3(1,0,1)).x(),1e-9,"fold at "+h);
         }
     }
 

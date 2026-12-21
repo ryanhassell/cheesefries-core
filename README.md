@@ -6,7 +6,7 @@ A shared library for finite planet worlds. Core builds the terrain model that Wo
 
 Core by itself leaves the vanilla world picker unchanged. Add World Generator to create a planet.
 
-The relief globe holds its 640×320 artwork through ordinary zoom levels. Close inspection at 1.75× uses a 1280×640 chart. The tallest ridges rise above the surface. Major rivers fade into the terrain between 1.85× and 2.15× while the landmarks stay in place.
+The relief globe holds its 640×320 artwork through ordinary zoom levels. Close inspection at 1.75× uses a 1280×640 chart. Jade seas meet golden coasts. High ground rises in six steps, with sunlit rock faces and blue shadows. Major rivers fade into the terrain between 1.85× and 2.15× while the landmarks stay in place.
 
 ## Install
 

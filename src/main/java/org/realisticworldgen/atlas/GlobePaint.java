@@ -83,16 +83,53 @@ final class GlobePaint {
         return true;
     }
 
+    // Palette bands match the shelves of the model. The broad painted areas
+    // end in pixel steps, with no interpolated colors across a biome edge.
     static int pigment(int kind,int h) {
+        if(kind==0) {
+            if(h>=-10) return 0xff7cdbb4;
+            if(h>=-24) return 0xff42c29f;
+            if(h>=-46) return 0xff1f9f91;
+            if(h>=-78) return 0xff117c7c;
+            if(h>=-124) return 0xff155c6a;
+            return 0xff1b4356;
+        }
+        if(kind==2) return 0xff38b29d;
+        if(kind==5) return h<40?0xff9cc9bd:h<95?0xffc5dacc:h<167?0xfff4e9c8:0xfffff3d5;
+        if(h>=275) return 0xfffff1c9;
+        if(h>=239) return 0xffd4d6c4;
+        if(h>=203) return 0xffbc7854;
+        if(h>=167) return 0xff9c5443;
+        if(h>=131) return 0xffc87c45;
+        if(h>=95) return 0xffde9d4e;
         return switch(kind) {
-            case 0 -> h>=-10?0xff72bfaf:h>=-25?0xff439da4:h>=-52?0xff277d92:h>=-95?0xff205f80:0xff194868;
-            case 2 -> 0xff39949a;
-            case 3 -> h<55?0xffebc375:0xffd79a5b;
-            case 4 -> h<38?0xff7ba865:h<76?0xff639462:0xff4f805a;
-            case 5 -> h<55?0xffbcdad6:h<115?0xffdeeadf:0xfffff1d6;
-            case 6 -> h<155?0xffbd8959:h<208?0xffa57150:h<260?0xffcca177:h<305?0xffe5cfac:0xfffff1d5;
-            default -> h<35?0xffc0ca76:h<76?0xffcfc271:0xffd4a665;
+            case 3 -> h<30?0xfff6cf74:h<65?0xffe8ac50:0xffc9803e;
+            case 4 -> h<26?0xff69a858:h<58?0xff498c54:0xff356f50;
+            default -> h<32?0xffc5cd65:h<64?0xffa7bb55:0xffc6ac4c;
         };
+    }
+
+    // The pen has a lit and a shaded stroke per material. Use the climb to
+    // the next square only to choose the stroke, never as a smooth gradient.
+    static int slope(int kind,int h,int light) {
+        if(light==0||kind==0||kind==2) return pigment(kind,h);
+        if(kind==5||h>=239) return light>0?0xfffff3d1:0xff88a7ac;
+        if(h>=95) {
+            if(light>0) return h>=203?0xfff3be76:0xfff4b85c;
+            if(h>=167) return 0xff744448;
+            return 0xff9d5140;
+        }
+        if(kind==4) return light>0?0xff83bd55:0xff276452;
+        if(kind==3) return light>0?0xffffdf87:0xffdb9347;
+        return light>0?0xffdfd36c:0xff839847;
+    }
+
+    static int strand(boolean water,boolean sun,int coast) {
+        // A golden line of sand with a single contrasting sea-side keyline.
+        // A custom coastline swatch always takes precedence on land.
+        if(water) return sun?0xff9be8c0:0xff144f59;
+        if(coast!=0xfff3e3b5) return coast;
+        return sun?0xffffdc72:0xffefad44;
     }
 
     int decorate(int base,int x,int y,boolean water) {
@@ -102,12 +139,12 @@ final class GlobePaint {
             case 'l' -> 0xfff5d78c;
             case 'g' -> 0xffd49a56;
             case 'r' -> 0xffa85935;
-            case 'a' -> 0xffaac368;
-            case 'e' -> 0xff488559;
-            case 'p' -> 0xff22564c;
-            case 'f' -> MapRaster.mix(base,0xffa2dfc9,.57);
-            case 't' -> MapRaster.mix(base,0xff57b5bb,.60);
-            case 's' -> MapRaster.mix(base,0xff165574,.58);
+            case 'a' -> 0xffd8dc65;
+            case 'e' -> 0xff4c9957;
+            case 'p' -> 0xff174c40;
+            case 'f' -> MapRaster.mix(base,0xffc9f5cf,.82);
+            case 't' -> MapRaster.mix(base,0xff66dcb6,.74);
+            case 's' -> MapRaster.mix(base,0xff13445a,.65);
             default -> base;
         };
     }
