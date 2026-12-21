@@ -34,8 +34,10 @@ public final class SurfaceSnowClimatology {
         if(empty.storedSweMm()!=0)throw new IllegalArgumentException("climatological snow starts from an empty state");
         if(annualRainMm==0)return empty;
         long step=Year.TICKS_A_DAY*(long)STEP_DAYS,span=Year.TICKS_A_DAY*(long)SPINUP_DAYS;
-        // Four whole years added keeps the year phase and keeps every sampled tick positive.
-        long shifted=empty.nextWeatherTick()+4*Year.TICKS;
+        // The surface sampler includes wind keyed by absolute day. Replay the first year's
+        // positive spin-up window at this phase so a later start cannot change the climate seed.
+        // Only the synthetic history repeats. The returned pack keeps the real cursor.
+        long shifted=Math.floorMod(empty.nextWeatherTick(),Year.TICKS)+4*Year.TICKS;
         long start=shifted-span;
         var state=new SurfaceSnowBudget.State(empty.sourceIdentity(),start,0,0,0,SurfaceSnowBudget.FRESH_SNOW_DENSITY_KG_M3,0);
         double mmPerStep=annualRainMm/Year.DAYS*STEP_DAYS;
