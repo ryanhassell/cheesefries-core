@@ -779,14 +779,14 @@ public final class RegionalTerrain {
      *  lets the finer scales break through as branching spurs. The crag term then varies the crest ALONG its
      *  length, so a range breaks into horns and cols instead of standing as one flat-topped wall. */
     static double crest(long s,double x,double z,double bar,double vergence) {
-        double n=Noise.value(s,x,0,z);
+        double n=Noise.plane(s,x,z);
         // Asymmetric flanks: a fold verges, so one side is a scarp and the other a dip slope. Both exponents
         // are at least 1 — an exponent below 1 has an unbounded gradient at the crest line and would print
         // the arete as a needle (the pow(x,<1) trap).
         double main=1-Math.pow(Math.abs(n),n*vergence>=0?1.1:2.0);
-        double mid=1-Math.abs(Noise.value(s+11,x*1.61,0,z*1.61));
-        double spur=1-Math.abs(Noise.value(s+23,x*2.9,0,z*2.9));
-        double crag=1-Math.abs(Noise.value(s+37,x*5.7,0,z*5.7));
+        double mid=1-Math.abs(Noise.plane(s+11,x*1.61,z*1.61));
+        double spur=1-Math.abs(Noise.plane(s+23,x*2.9,z*2.9));
+        double crag=1-Math.abs(Noise.plane(s+37,x*5.7,z*5.7));
         double ridge=Noise.smoothMax(Noise.smoothMax(main,mid*.95,.15),spur*.88,.12);
         // The crag weight is what cuts COLS along a crest, and it is set by a measurement rather than by
         // taste: at .45 only 19 of 32 long ranges on LARGE had a pass crossing them, against a requirement
@@ -837,7 +837,12 @@ public final class RegionalTerrain {
         // than a fold belt's, so the troughs it makes run for kilometres instead of breaking up every few
         // hundred metres, which is what a river follows: with the fold belt's own proportions the share of
         // reaches running along the trace fell to the background rate (TectonicCausalityTests).
-        double strikeAcross=across/520,strikeAlong=along/6400;
+        // Outside the torus a transform uses only the strike profile. Do not
+        // also sample the divergent belt's second warp and four crest octaves.
+        if(kinds[edge]==PlateSystem.Boundary.TRANSFORM&&config.topology()!=PlanetConfig.Topology.WRAPPED) {
+            double strikeAcross=across/520,strikeAlong=along/6400;
+            return -(crest(seed+edge*71L+601,strikeAcross+warp,strikeAlong,CREST_BAR,vergence[edge])-CREST_MEAN)/(1-CREST_MEAN)*.20;
+        }
         double profile;
         if(config.topology()==PlanetConfig.Topology.WRAPPED) {
             // A torus has to close, so the strike-projected wave stays — but it is no longer the shape. It is
@@ -883,8 +888,7 @@ public final class RegionalTerrain {
             // printed as a 17.5 m step in regional relief there against an interior worst of 1.9 m. A torus
             // gets the periodic profile instead, negated for the same reason the ridged one is: a strike-slip
             // trace is a line of valleys, not a line of ridges.
-            case TRANSFORM -> config.topology()==PlanetConfig.Topology.WRAPPED ? -profile*.20
-                    : -(crest(seed+edge*71L+601,strikeAcross+warp,strikeAlong,CREST_BAR,vergence[edge])-CREST_MEAN)/(1-CREST_MEAN)*.20;
+            case TRANSFORM -> -profile*.20; // Only the torus reaches this case.
             case PASSIVE -> 0;
         };
     }
@@ -899,6 +903,6 @@ public final class RegionalTerrain {
             // terms, so every wrapped field was half-correlated with its own reflection (WrappedTopologyTests).
             return PeriodicNoise.torus(seed,u,v,frequency);
         }
-        return Noise.value(seed,u*frequency,0,v*frequency);
+        return Noise.plane(seed,u*frequency,v*frequency);
     }
 }

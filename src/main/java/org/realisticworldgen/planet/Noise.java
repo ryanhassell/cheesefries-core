@@ -30,6 +30,14 @@ public final class Noise {
         out[0]+=weight*across*du;out[1]+=weight*rise*dw;
         out[2]+=weight*across*ddu;out[3]+=weight*((d-c)-(b-a))*du*dw;out[4]+=weight*rise*ddw;
     }
+    /** Exact y=0 slice of value for regional terrain. The y fade is zero, so the
+     * four corners on the next plane cannot contribute. Keep x before z. */
+    static double plane(long seed,double x,double z) {
+        int ix=(int)Math.floor(x),iz=(int)Math.floor(z);
+        double u=smooth(x-ix),w=smooth(z-iz);
+        return lerp(lerp(corner(seed,ix,0,iz),corner(seed,ix+1,0,iz),u),
+                    lerp(corner(seed,ix,0,iz+1),corner(seed,ix+1,0,iz+1),u),w);
+    }
     public static double value(long seed,double x,double y,double z) {
         int ix=(int)Math.floor(x), iy=(int)Math.floor(y), iz=(int)Math.floor(z);
         double u=smooth(x-ix),v=smooth(y-iy),w=smooth(z-iz);

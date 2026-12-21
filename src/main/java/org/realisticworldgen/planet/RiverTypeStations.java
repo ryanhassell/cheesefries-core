@@ -72,6 +72,50 @@ public final class RiverTypeStations {
     /** WP1-E: the peat input is on. A package-private switch so a test can flip it and see wave 0's count come back. */
     static boolean PEAT_INPUT = true;
 
+    /** Shortlist the two most numerous site sets once per full walk. Preserve list order,
+     * world-block coordinates and the original face and radial tests, even on a torus.
+     * Generated radii are below 256 blocks including the geyser margin, so each site
+     * touches at most two 512-block strips. Nothing is retained on the model. */
+    static final class StationFields {
+        private static final double GEYSER_MARGIN = 96;
+        private final java.util.Map<Integer, Band> bands = new java.util.HashMap<>();
+
+        static final class Band {
+            private final List<GeyserBasins.Field> geysers = new ArrayList<>();
+            private final List<PeatBogs.Bog> bogs = new ArrayList<>();
+
+            boolean basin(int face, double x, double z) {
+                for (var f : geysers) if (f.face() == face
+                        && Math.hypot(x - f.x(), z - f.z()) - f.radius() <= GEYSER_MARGIN) return true;
+                return false;
+            }
+
+            boolean peat(int face, double x, double z) {
+                for (var b : bogs) if (b.face() == face
+                        && Math.hypot(x - b.x(), z - b.z()) <= b.radius()) return true;
+                return false;
+            }
+        }
+
+        private static int strip(double x) { return (int) Math.floor(x / 512); }
+
+        StationFields(List<GeyserBasins.Field> geysers, List<PeatBogs.Bog> bogs) {
+            // Pad the shortlist by a block so rounding at a strip edge cannot discard a hit.
+            for (var f : geysers) {
+                double r = f.radius() + GEYSER_MARGIN + 1;
+                for (int i = strip(f.x() - r); i <= strip(f.x() + r); i++)
+                    bands.computeIfAbsent(i, k -> new Band()).geysers.add(f);
+            }
+            for (var b : bogs) {
+                double r = b.radius() + 1;
+                for (int i = strip(b.x() - r); i <= strip(b.x() + r); i++)
+                    bands.computeIfAbsent(i, k -> new Band()).bogs.add(b);
+            }
+        }
+
+        Band at(double x) { return bands.get(strip(x)); }
+    }
+
     public static Result run(PlanetModel model, String preset) {
         return run(model, preset, RiverPlanform.build(model), null, true);
     }
@@ -122,6 +166,7 @@ public final class RiverTypeStations {
         // finished columns, which the braid plan (walkWithoutHeat) is inside the construction of. The stand-in is the one wave 0
         // measured: the station stands inside a bog's radius on the same face.
         java.util.List<PeatBogs.Bog> peatBogs = heatFields && PEAT_INPUT ? model.peatBogs().bogs() : java.util.List.of();
+        StationFields sites = geyser.isEmpty() && peatBogs.isEmpty() ? null : new StationFields(geyser, peatBogs);
         Set<Integer> deltaMouths = new HashSet<>();
         // Deltas also records drowned mouths to route their channels through the coast.
         // A starved mouth builds no plain. Keep the slope and supply tests in RiverTypeLaw.
@@ -228,22 +273,14 @@ public final class RiverTypeStations {
                 }
                 boolean trough = Glaciation.accumulation(temperature, moisture, Glaciation.MAXIMUM_COOLING) >= TROUGH_ACCUMULATION;
                 double floorWidth = slot >= 0 ? rho * Wi : Double.NaN;
-                boolean basin = false;
                 for (var f : sulfur) {
                     if (f.face() != face) continue;
                     double d = Math.hypot(x - f.x(), z - f.z());
                     if (d <= f.radius()) heat = Math.max(heat, f.heat());
                 }
-                for (var f : geyser) {
-                    if (f.face() != face) continue;
-                    if (Math.hypot(x - f.x(), z - f.z()) - f.radius() <= 96) { basin = true; break; }
-                }
-                double peat = 0;
-                if (!peatBogs.isEmpty()) {
-                    for (var b : peatBogs) {
-                        if (b.face() == face && Math.hypot(x - b.x(), z - b.z()) <= b.radius()) { peat = 1; break; }
-                    }
-                }
+                var band = sites == null ? null : sites.at(x);
+                boolean basin = band != null && band.basin(face, x, z);
+                double peat = band != null && band.peat(face, x, z) ? 1 : 0;
                 int falls1 = 0, lakes3 = 0;
                 boolean glacialBetween = false, hanging = false;
                 for (double[] f : falls) {
