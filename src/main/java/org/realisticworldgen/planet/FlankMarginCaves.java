@@ -131,13 +131,18 @@ public final class FlankMarginCaves {
         State state=waterLevel<level-vertical?State.DRY:waterLevel>=level+vertical?State.FLOODED:State.MIXED;
         body=new Body(id,cell,stage,level,host,waterLevel,mouthX,mouthZ,centreX,centreZ,nx,nz,neck,lobes,state,
                 minX,minY,minZ,maxX,maxY,maxZ);
-        return contained(body)&&valid(body)?body:null;
+        var spans=new ValidationSpans(body);
+        return contained(body,spans)&&valid(body,spans)?body:null;
     }
 
     private Outlet outlet(Body body) {
         int floor=Integer.MAX_VALUE,dryAir=Integer.MAX_VALUE,waterMin=Integer.MAX_VALUE,waterMax=Integer.MIN_VALUE;
         for(int z=body.minZ;z<=body.maxZ;z++) for(int x=body.minX;x<=body.maxX;x++) {
-            if(along(body,x,z)>=.20) continue;var sample=model.column(x,z);int[] spans=span(body,x,z);
+            if(along(body,x,z)>=.20) continue;
+            // The box includes the space around the neck. Only an actual opening
+            // can contribute a floor or an exterior water level.
+            int[] spans=span(body,x,z);if(spans.length==0) continue;
+            var sample=model.column(x,z);
             for(int i=0;i<spans.length;i+=2) for(int y=spans[i];y<spans[i+1];y++) if(outside(sample,y)&&outside(sample,y+1)) {
                 floor=Math.min(floor,y);
                 for(int yy=y;yy<=y+1;yy++) {
@@ -254,12 +259,35 @@ public final class FlankMarginCaves {
         return parts.stream().mapToInt(Integer::intValue).toArray();
     }
 
-    private boolean valid(Body body) {
+    // Containment visits the same neighbor column for every voxel on a wall.
+    // Retain the exact spans only until this one candidate passes both checks.
+    private final class ValidationSpans {
+        private final Body body;
+        private final int width;
+        private final int[][] columns;
+
+        ValidationSpans(Body body) {
+            this.body=body;
+            width=body.maxX-body.minX+1;
+            columns=new int[width*(body.maxZ-body.minZ+1)][];
+        }
+
+        int[] at(int x,int z) {
+            if(x<body.minX||x>body.maxX||z<body.minZ||z>body.maxZ) return CaveRegistry.EMPTY;
+            int i=(z-body.minZ)*width+x-body.minX;
+            int[] held=columns[i];
+            if(held==null) columns[i]=held=span(body,x,z);
+            return held;
+        }
+    }
+
+    private boolean valid(Body body,ValidationSpans check) {
         int sx=body.maxX-body.minX+1,sy=body.maxY-body.minY+1,sz=body.maxZ-body.minZ+1,plane=sx*sz;
         boolean[] feet=new boolean[plane*sy];int[] parent=new int[feet.length];Arrays.fill(parent,-2);
         var queue=new ArrayDeque<Integer>();var target=new HashSet<Integer>();boolean entrance=false,roofed=false;
         for(int z=body.minZ;z<=body.maxZ;z++) for(int x=body.minX;x<=body.maxX;x++) {
-            int[] spans=span(body,x,z);double q=along(body,x,z);var sample=model.column(x,z);
+            int[] spans=check.at(x,z);if(spans.length==0) continue;
+            double q=along(body,x,z);var sample=model.column(x,z);
             boolean lobe=inLobe(body,x+.5,z+.5);
             for(int i=0;i<spans.length;i+=2) {
                 if(lobe&&spans[i+1]<=sample.top(sea)-ROOF) roofed=true;
@@ -291,15 +319,15 @@ public final class FlankMarginCaves {
     }
 
     /** No source-water side/down face may meet final air, including water approaching through the preserved mouth. */
-    private boolean contained(Body body) {
+    private boolean contained(Body body,ValidationSpans check) {
         for(int z=body.minZ;z<=body.maxZ;z++) for(int x=body.minX;x<=body.maxX;x++) {
-            int[] spans=span(body,x,z);
+            int[] spans=check.at(x,z);
             for(int i=0;i<spans.length;i+=2) for(int y=spans[i];y<=spans[i+1];y++) {
                 byte source=finalCode(body,x,y,z);
                 for(int[] d:SIDES) {
                     // WATER flows sideways/down. For AIR, inspect sideways/up because a source there flows into it.
                     if(source==WATER?d[1]>0:d[1]<0) continue;int nx=x+d[0],ny=y+d[1],nz=z+d[2];
-                    if(in(ny,span(body,nx,nz))) {if(finalCode(body,nx,ny,nz)!=source) return false;continue;}
+                    if(in(ny,check.at(nx,nz))) {if(finalCode(body,nx,ny,nz)!=source) return false;continue;}
                     var sample=model.column(nx,nz);
                     if(outside(sample,ny)&&exteriorCode(sample,ny)!=source) return false;
                     // A buried non-hollow neighbour is the deterministic shell emitted by the block adapter.

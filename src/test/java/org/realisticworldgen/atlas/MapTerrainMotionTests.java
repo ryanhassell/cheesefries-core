@@ -14,6 +14,53 @@ class MapTerrainMotionTests {
         return camera;
     }
 
+    @Test void globeStopsAtVisibleLimitAndReversesOnFirstWheelStep() {
+        for(int side:new int[]{16384,65536,1048576}) for(boolean animate:new boolean[]{false,true}) {
+            var camera=new MapCamera(MapProjection.bounded(side));
+            camera.zoom(50,1,animate);
+            for(int i=0;i<90;i++) camera.update(1./60,animate);
+            assertEquals(MapCamera.SWITCH_ZOOM,camera.globeZoom(),1e-12);
+            camera.zoom(1,1,animate);
+            assertFalse(camera.moving());
+            camera.zoom(-1,1,animate);
+            camera.update(1./60,animate);
+            assertTrue(camera.globeZoom()<MapCamera.SWITCH_ZOOM-.001);
+            assertTrue(camera.requestsWholePlanet());
+        }
+    }
+
+    @Test void heldTriggerStopsChangingFrameKeysUntilReversed() {
+        var camera=new MapCamera(MapProjection.wrapped(SIDE));
+        var buttons=new byte[15];
+        float[] axes={0,0,0,0,-1,1};
+        for(int i=0;i<12;i++) camera.gamepad(axes,buttons,buttons,.05,1);
+        var atLimit=MapRaster.Camera.of(camera,63,MapRaster.Layer.RELIEF,STYLE,4);
+        assertEquals(MapCamera.SWITCH_ZOOM,atLimit.zoom(),1e-12);
+        for(int i=0;i<108;i++) {
+            camera.gamepad(axes,buttons,buttons,.05,1);
+            assertEquals(atLimit,MapRaster.Camera.of(camera,63,MapRaster.Layer.RELIEF,STYLE,4));
+        }
+        axes[4]=1;axes[5]=-1;
+        camera.gamepad(axes,buttons,buttons,.05,1);
+        assertTrue(camera.globeZoom()<atLimit.zoom());
+    }
+
+    @Test void globeAndFaceTransitionsStartAtNearestVisibleZoom() {
+        for(boolean face:new boolean[]{false,true}) for(double width:new double[]{64,SIDE}) {
+            var camera=region();
+            camera.zoomTo(width,false);
+            assertEquals(width,camera.span());
+            if(face) camera.selectFace(2,true);
+            else camera.setMode(MapCamera.Mode.GLOBE,true);
+            double edge=camera.globeZoom();
+            camera.update(1./60,true);
+            assertTrue(width==64?camera.globeZoom()<edge:camera.globeZoom()>edge);
+            camera.setMode(MapCamera.Mode.REGION,false);
+            camera.zoom(50,1,false);
+            assertEquals(MapCamera.MIN_SPAN,camera.span());
+        }
+    }
+
     @Test void repeatedWheelInputKeepsGroundAtCursorDuringEasing() {
         var camera=region();
         camera.lookAt(23,-17,false);

@@ -40,6 +40,11 @@ public final class MapCamera {
     public double centerZ() {return centerZ;}
     public double switchSpan() {return SPAN_AT_UNIT_ZOOM*side/SWITCH_ZOOM;}
     public double maxSpan() {return targetMode==Mode.REGION?side:SPAN_AT_UNIT_ZOOM*side/MIN_GLOBE_ZOOM;}
+    // A smaller span cannot enlarge the globe, but would keep producing identical
+    // frames and make the player unwind the hidden zoom before seeing any change.
+    private double clampSpan(double blocks) {
+        return Math.clamp(blocks,targetMode==Mode.GLOBE?switchSpan():MIN_SPAN,maxSpan());
+    }
     public Mode mode() {return mode;}
     public Mode targetMode() {return targetMode;}
     public double globeZoom() {return Math.clamp(SPAN_AT_UNIT_ZOOM*side/span,MIN_GLOBE_ZOOM,SWITCH_ZOOM);}
@@ -84,6 +89,7 @@ public final class MapCamera {
     /** Turns the globe to show one display face whole, and leaves the regional view if it was in one. */
     public void selectFace(int face,boolean animate) {
         mode=targetMode=Mode.GLOBE;
+        span=clampSpan(span);
         var n=MapProjection.faceNormal(face);
         if(Math.abs(n.y())<.5) targetYaw=yaw+angle(-Math.atan2(n.x(),n.z())-yaw);
         targetPitch=Math.clamp(Math.asin(Math.clamp(n.y(),-1,1)),-Math.PI/2,Math.PI/2);
@@ -97,7 +103,7 @@ public final class MapCamera {
     /** Zooms by wheel steps. In the regional view the ground under the pointer (given as a fraction of the view) stays put. */
     public void zoomAt(double steps,double sensitivity,double fx,double fy,boolean animate) {
         zoomStartLevel=atlasLevel();
-        targetSpan=Math.clamp(targetSpan*Math.exp(-steps*.22*sensitivity),MIN_SPAN,maxSpan());
+        targetSpan=clampSpan(targetSpan*Math.exp(-steps*.22*sensitivity));
         if(targetMode()==Mode.REGION&&mode()==Mode.REGION) {
             targetX=fold(centerX+(fx-.5)*(span-targetSpan));
             targetZ=fold(centerZ+(fy-.5)*(span-targetSpan),false);
@@ -108,7 +114,7 @@ public final class MapCamera {
     /** Eases to a given width of ground across the view, keeping the current centre. */
     public void zoomTo(double blocks,boolean animate) {
         zoomStartLevel=atlasLevel();
-        targetSpan=Math.clamp(blocks,MIN_SPAN,maxSpan());
+        targetSpan=clampSpan(blocks);
         if(!animate) snap();
     }
     public void toggleView(boolean animate) {
@@ -119,7 +125,7 @@ public final class MapCamera {
         if(targetMode!=mode) {
             this.mode=targetMode=mode;
             if(mode==Mode.REGION) {targetSpan=side;zoomStartLevel=levelFor(side);}
-            else {targetSpan=SPAN_AT_UNIT_ZOOM*side;orientTargetToCenter();}
+            else {span=clampSpan(span);targetSpan=SPAN_AT_UNIT_ZOOM*side;orientTargetToCenter();}
         }
         if(!animate) snap();
     }
@@ -159,7 +165,7 @@ public final class MapCamera {
                 targetX=centerX;targetZ=centerZ;syncOrientation();targetYaw=yaw;targetPitch=pitch;
             }
         }
-        if(zoomIn!=0) {span=Math.clamp(span*Math.exp(-zoomIn*1.8*dt*sensitivity),MIN_SPAN,maxSpan());targetSpan=span;}
+        if(zoomIn!=0) {span=clampSpan(span*Math.exp(-zoomIn*1.8*dt*sensitivity));targetSpan=span;}
         int[] map={0,1,2,3,4,5,7,6};Action[] meaning={Action.RECENTER,Action.CLOSE,Action.NEXT_LAYER,Action.TOGGLE_VIEW,Action.PREVIOUS_FACE,Action.NEXT_FACE,Action.SETTINGS,Action.ADD_WAYPOINT};
         for(int i=0;i<map.length;i++) if(pressed(buttons,map[i])&&(previous==null||previous.length<=map[i]||previous[map[i]]==0)) actions.add(meaning[i]);
         return actions;

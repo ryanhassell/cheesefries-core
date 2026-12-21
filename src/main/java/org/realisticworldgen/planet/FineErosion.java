@@ -910,11 +910,26 @@ public final class FineErosion {
                 heap.push(n,filled[n]);
             }
         }
-        // Everything reachable: the tile's edge is held, so the flood reaches every cell.
-        for(int q=0;q<popped;q++) {
-            int k=order[q];if(receiver[k]>=0) continue;
-            int i=k%N,j=k/N;double best=0;int to=-1;
-            for(int d=0;d<8;d++) {
+        // The flood reaches the whole connected grid from any seed. Receivers
+        // now read only the completed surface, so visit contiguous rows without
+        // changing the flood order used by runoff and incision.
+        if(popped==0) return;
+        for(int k=0;k<count;k++) {
+            if(receiver[k]>=0) continue;
+            int i=k%N,j=k/N;double best=0,here=filled[k];int to=-1;
+            if(i>0&&j>0&&i<N-1&&j<N-1) {
+                // Ascending neighbor index makes the first strictly best slope win
+                // the original tie. Use the same divisions, including diagonals.
+                int n;double slope;
+                n=k-N-1;slope=(here-filled[n])/DIAG;if(slope>best) {best=slope;to=n;}
+                n=k-N;slope=(here-filled[n])/CELL;if(slope>best) {best=slope;to=n;}
+                n=k-N+1;slope=(here-filled[n])/DIAG;if(slope>best) {best=slope;to=n;}
+                n=k-1;slope=(here-filled[n])/CELL;if(slope>best) {best=slope;to=n;}
+                n=k+1;slope=(here-filled[n])/CELL;if(slope>best) {best=slope;to=n;}
+                n=k+N-1;slope=(here-filled[n])/DIAG;if(slope>best) {best=slope;to=n;}
+                n=k+N;slope=(here-filled[n])/CELL;if(slope>best) {best=slope;to=n;}
+                n=k+N+1;slope=(here-filled[n])/DIAG;if(slope>best) {best=slope;to=n;}
+            } else for(int d=0;d<8;d++) {
                 int ni=i+DX[d],nj=j+DZ[d];
                 if(ni<0||nj<0||ni>=N||nj>=N) continue;
                 int n=nj*N+ni;double s=(filled[k]-filled[n])/DIST[d];
@@ -938,11 +953,18 @@ public final class FineErosion {
             if(seeds[k]) {receiver[k]=k;stack[top++]=k;continue;}
             double best=0,here=z[k];int to=k;
             if(i>0&&j>0&&i<N-1&&j<N-1) {
-                // Only a lower neighbour can beat best (which starts at zero and only rises): a level or higher one has a slope of zero
-                // or less, so it is skipped without the division -- the same answer, since (here-z)/DIST > best >= 0 needs here-z > 0.
-                if(DESCEND_SKIP) for(int d=0;d<8;d++) {
-                    int n=k+OFF[d];double drop=here-z[n];
-                    if(drop>0) {double s=drop/DIST[d];if(s>best) {best=s;to=n;}}
+                // Keep the exact OFF direction order. Equal slopes leave the first
+                // direction in place, unlike the lower-index tie in the flood.
+                if(DESCEND_SKIP) {
+                    int n;double slope;
+                    n=k+1;if(here>z[n]) {slope=(here-z[n])/CELL;if(slope>best) {best=slope;to=n;}}
+                    n=k-1;if(here>z[n]) {slope=(here-z[n])/CELL;if(slope>best) {best=slope;to=n;}}
+                    n=k+N;if(here>z[n]) {slope=(here-z[n])/CELL;if(slope>best) {best=slope;to=n;}}
+                    n=k-N;if(here>z[n]) {slope=(here-z[n])/CELL;if(slope>best) {best=slope;to=n;}}
+                    n=k+N+1;if(here>z[n]) {slope=(here-z[n])/DIAG;if(slope>best) {best=slope;to=n;}}
+                    n=k-N+1;if(here>z[n]) {slope=(here-z[n])/DIAG;if(slope>best) {best=slope;to=n;}}
+                    n=k+N-1;if(here>z[n]) {slope=(here-z[n])/DIAG;if(slope>best) {best=slope;to=n;}}
+                    n=k-N-1;if(here>z[n]) {slope=(here-z[n])/DIAG;if(slope>best) {best=slope;to=n;}}
                 } else for(int d=0;d<8;d++) {
                     int n=k+OFF[d];double s=(here-z[n])/DIST[d];
                     if(s>best) {best=s;to=n;}
@@ -971,11 +993,9 @@ public final class FineErosion {
      *  Why the same order. A cell is pushed with a key that is never under the key of the cell being popped (a neighbour is pushed at
      *  max(its own height, the popped key + 1e-4)), so the keys leave in a non-decreasing sweep. Keys are dealt into buckets by
      *  {@code (key-lo)*scale}, which is monotone in the key, so every key in a lower bucket is no greater than every key in a higher one. The
-     *  lowest bucket is poured into a binary heap ordered exactly as {@link Heap} orders (key, then cell index), and cells pushed while it is
-     *  being emptied go straight into that heap when they belong to its bucket: so the cell popped is always the least (key, index) of
-     *  everything queued, which is what the one big heap pops. Every key is a finite double and a key past the last bucket is clamped into it,
-     *  where the heap still orders it exactly. Chains of cells that share a height (the sea, a held lake) land in one bucket and cost what they
-     *  always did; the saving is the land, where a bucket holds a handful of cells and the heap is a handful deep instead of sixteen thousand. */
+     *  lowest bucket normally goes into a binary heap ordered by key then cell index. A single cell can leave immediately. An equal-height
+     *  bucket already in descending index order can instead be reversed into a sorted run. Arrivals in the active bucket always go into the
+     *  heap. Taking the lesser of its root and the head of the run preserves the same (key, index) order even when new ties arrive. */
     private static final class Frontier {
         private static final int BUCKETS=8192;
         final double[] filled;final int[] head,next;final double lo,scale;
@@ -1004,15 +1024,30 @@ public final class FineErosion {
             if(b==current) {small.push(k,key);return;}
             next[k]=head[b];head[b]=k;
         }
+        // Held sea and lake cells often share a height. The seed scan pushes in
+        // increasing index order, so a bucket with only those ties needs a single
+        // reversal. Other entries in the current bucket still go to the heap.
+        private int run=-1;
         int pop() {
-            if(plain) {size--;return small.pop();}
-            if(small.size==0) {
+            size--;
+            if(plain) return small.pop();
+            if(run<0&&small.size==0) {
                 int b=current+1;while(head[b]<0) b++;
                 current=b;
-                for(int k=head[b];k>=0;k=next[k]) small.push(k,filled[k]);
-                head[b]=-1;
+                int first=head[b];head[b]=-1;
+                if(next[first]<0) return first;
+                int k=first;
+                while(next[k]>=0&&next[k]<k&&filled[next[k]]==filled[first]) k=next[k];
+                if(next[k]<0) {
+                    for(int i=first;i>=0;) {
+                        int following=next[i];next[i]=run;run=i;i=following;
+                    }
+                } else for(int i=first;i>=0;i=next[i]) small.push(i,filled[i]);
             }
-            size--;
+            if(run>=0&&(small.size==0||filled[run]<small.keys[0]||
+                    filled[run]==small.keys[0]&&run<small.items[0])) {
+                int result=run;run=next[run];return result;
+            }
             return small.pop();
         }
     }
