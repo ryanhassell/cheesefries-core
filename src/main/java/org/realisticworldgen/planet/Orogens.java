@@ -791,6 +791,9 @@ public final class Orogens {
      *  step along the crest, while a cosine of a reversed distance is the same cosine (and the sine only flips
      *  sign, which the caller's |phase| cannot see). */
     static double[] wave2(long salt,double x,double z,double ax,double az,double wavelength,int period) {
+        return wave2(salt,x,z,ax,az,wavelength,period,new double[3]);
+    }
+    static double[] wave2(long salt,double x,double z,double ax,double az,double wavelength,int period,double[] out) {
         int cellsPerSide=period>0?Math.max(1,(int)Math.round(period/wavelength)):0;
         double s=period>0?(double)period/cellsPerSide:wavelength;
         double gx=x/s,gz=z/s;int ix=(int)Math.floor(gx),iz=(int)Math.floor(gz);double fx=gx-ix,fz=gz-iz;
@@ -804,10 +807,13 @@ public final class Orogens {
             double phase=((x-ox)*ax+(z-oz)*az)/wavelength*2*Math.PI;
             c+=w*Math.cos(phase);sn+=w*Math.sin(phase);
         }
-        return new double[]{c,sn,Math.sqrt(c*c+sn*sn)};
+        out[0]=c;out[1]=sn;out[2]=Math.sqrt(c*c+sn*sn);return out;
     }
     /** The same on a cube, over the eight nearest points of a volume lattice around the sphere. */
     static double[] wave3(long salt,double x,double y,double z,double ax,double ay,double az,double wavelength) {
+        return wave3(salt,x,y,z,ax,ay,az,wavelength,new double[3]);
+    }
+    static double[] wave3(long salt,double x,double y,double z,double ax,double ay,double az,double wavelength,double[] out) {
         double gx=x/wavelength,gy=y/wavelength,gz=z/wavelength;
         int ix=(int)Math.floor(gx),iy=(int)Math.floor(gy),iz=(int)Math.floor(gz);double fx=gx-ix,fy=gy-iy,fz=gz-iz;
         double c=0,sn=0;
@@ -819,6 +825,6 @@ public final class Orogens {
             double phase=((x-ox)*ax+(y-oy)*ay+(z-oz)*az)/wavelength*2*Math.PI;
             c+=w*Math.cos(phase);sn+=w*Math.sin(phase);
         }
-        return new double[]{c,sn,Math.sqrt(c*c+sn*sn)};
+        out[0]=c;out[1]=sn;out[2]=Math.sqrt(c*c+sn*sn);return out;
     }
 }

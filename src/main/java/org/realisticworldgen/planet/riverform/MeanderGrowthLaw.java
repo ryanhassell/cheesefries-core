@@ -369,8 +369,10 @@ public final class MeanderGrowthLaw {
                     z = c1[1];
                     u = c1[2];
                 }
-                double[][] c2 = bounded ? cutNecksBounded(x,z,u,st,steps,pending,bank,maxNodes)
-                        : cutNecks(x, z, u, st, steps, pending, obs);
+                // Migration is finished for this step. Reuse its private arrays for lengths,
+                // widths and the neck search boxes, even if a chute shortened the line.
+                double[][] c2 = bounded ? cutNecksBounded(x,z,u,st,steps,pending,bank,maxNodes,arc,w,move)
+                        : cutNecks(x, z, u, st, steps, pending, obs, arc, w, move);
                 if (c2 != null) {
                     x = c2[0];
                     z = c2[1];
@@ -461,8 +463,13 @@ public final class MeanderGrowthLaw {
      * live line and the abandoned-loop history untouched; no lake may record a cut that failed. */
     static double[][] cutNecksBounded(double[] x,double[] z,double[] u,Station st,int step,
                                      List<Pending> out,Bank bank,int maxNodes) {
+        return cutNecksBounded(x,z,u,st,step,out,bank,maxNodes,null,null,null);
+    }
+
+    private static double[][] cutNecksBounded(double[] x,double[] z,double[] u,Station st,int step,
+                                              List<Pending> out,Bank bank,int maxNodes,double[] arc,double[] w,double[] boxes) {
         List<Pending> staged=new ArrayList<>();
-        double[][] candidate=cutNecks(x,z,u,st,step,staged,null);
+        double[][] candidate=cutNecks(x,z,u,st,step,staged,null,arc,w,boxes);
         return commitCut(candidate,staged,out,st,bank,maxNodes);
     }
 
@@ -487,26 +494,61 @@ public final class MeanderGrowthLaw {
      * null when nothing was cut. The pinned end nodes (two at each end) are never part of a loop.
      */
     static double[][] cutNecks(double[] x, double[] z, double[] u, Station st, int step, List<Pending> out, CutObserver obs) {
+        return cutNecks(x, z, u, st, step, out, obs, null, null, null);
+    }
+
+    private static double[][] cutNecks(double[] x, double[] z, double[] u, Station st, int step, List<Pending> out,
+                                       CutObserver obs, double[] arc, double[] w, double[] boxes) {
         boolean any = false;
         for (int guard = 0; guard < 64; guard++) {
             int n = x.length;
             if (n < 12) break;
-            double[] arc = new double[n], w = new double[n];
+            // A chute can add nodes. All three arrays came from the same migration step.
+            if (arc == null || arc.length < n) {
+                arc = new double[n];
+                w = new double[n];
+                boxes = new double[n];
+            }
+            arc[0] = 0;
             for (int i = 1; i < n; i++) arc[i] = arc[i - 1] + StrictMath.hypot(x[i] - x[i - 1], z[i] - z[i - 1]);
             for (int i = 0; i < n; i++) w[i] = st.width(u[i]);
             int bi = -1, bj = -1;
             double best = NECK_GAP_W * NECK_GAP_W;
+            // Bound consecutive groups of downstream nodes. Rebuild after every cut and rounding.
+            // Both endpoints stay outside the search. Short lines need no index.
+            int group = n < 48 ? n : 8;
+            int end = n - 1;
+            if (group < n) {
+                for (int start = 2, b = 0; start < end; start += group, b += 4) {
+                    double minX = x[start], maxX = minX, minZ = z[start], maxZ = minZ;
+                    int limit = Math.min(start + group, end);
+                    for (int j = start + 1; j < limit; j++) {
+                        minX = Math.min(minX, x[j]); maxX = Math.max(maxX, x[j]);
+                        minZ = Math.min(minZ, z[j]); maxZ = Math.max(maxZ, z[j]);
+                    }
+                    boxes[b] = minX; boxes[b + 1] = maxX; boxes[b + 2] = minZ; boxes[b + 3] = maxZ;
+                }
+            }
             for (int i = 1; i <= n - 3; i++) {
                 double far = NECK_ARC_W * w[i];
-                for (int j = i + 1; j <= n - 2; j++) {
-                    if (arc[j] - arc[i] <= far) continue;
-                    if(!st.cutoffAllowed(u[i],u[j]))continue;
-                    double dx = x[j] - x[i], dz = z[j] - z[i];
-                    double r = (dx * dx + dz * dz) / (w[i] * w[i]);
-                    if (r < best) {
-                        best = r;
-                        bi = i;
-                        bj = j;
+                int first = (i - 1) / group;
+                double gap = Math.abs(w[i]) * NECK_GAP_W;
+                for (int start = 2 + first * group, b = 4 * first; start < end; start += group, b += 4) {
+                    // Subtract as in the point test. At a gap of one width on either axis the
+                    // squared ratio cannot beat one, including at equality. Keep original tie order.
+                    if (group < n && (boxes[b] - x[i] >= gap || x[i] - boxes[b + 1] >= gap
+                            || boxes[b + 2] - z[i] >= gap || z[i] - boxes[b + 3] >= gap)) continue;
+                    int limit = Math.min(start + group, end);
+                    for (int j = Math.max(i + 1, start); j < limit; j++) {
+                        if (arc[j] - arc[i] <= far) continue;
+                        if (!st.cutoffAllowed(u[i], u[j])) continue;
+                        double dx = x[j] - x[i], dz = z[j] - z[i];
+                        double r = (dx * dx + dz * dz) / (w[i] * w[i]);
+                        if (r < best) {
+                            best = r;
+                            bi = i;
+                            bj = j;
+                        }
                     }
                 }
             }

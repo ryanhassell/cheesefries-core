@@ -158,8 +158,16 @@ public final class RegionalTerrain {
             double hillWeight=lift0*roughness*calm*(.7+.3*age)*(.45+.55*caprock);
             double rollWeight=lift0*roughness*24*calm*(.34+.66*tableTop)*Noise.smooth(Noise.clamp((elevation-6)/18,0,1));
             double foldWeight=lift0*roughness*amplitude0*structure;
-            double[] out=ravines(face,u,v,hillWeight,rollWeight,foldWeight,massif,skew,n520,n230,incision,wet,rugged,envelope,texturing);
-            ravine=out[0];bare=out[1];across=out[2];cut=out[3];broadSlope=out[4];rough=1-out[5];ravineDepth=out[6];
+            var work=RAVINE_WORK.get();
+            if(work.busy) work=new RavineWork();
+            work.busy=true;
+            try {
+                ravines(face,u,v,hillWeight,rollWeight,foldWeight,massif,skew,n520,n230,incision,wet,rugged,envelope,texturing,work);
+                var out=work.result;
+                ravine=out[0];bare=out[1];across=out[2];cut=out[3];broadSlope=out[4];rough=1-out[5];ravineDepth=out[6];
+            } finally {
+                work.busy=false;
+            }
         }
         if(sink!=null) {
             // R413: the position, weighted by the relief each term carries here. The hill octaves span about +-25 m
@@ -522,9 +530,20 @@ public final class RegionalTerrain {
     private static double hillsRaw(double n520,double n230,double skew) {
         return hillProfile(n520,skew)*38+hillProfile(n230,skew)*12;
     }
+    // One fixed-size numeric workspace per sampling thread. No planet, field or
+    // returned sample is retained. A nested evaluation gets its own temporary.
+    private static final class RavineWork {
+        final double[] derivatives=new double[30],pair=new double[12],walls=new double[2*RAVINE_WAVELENGTH.length];
+        final double[] wave=new double[3],result=new double[7];
+        final double[] centre=new double[6],a=new double[6],b=new double[6],c=new double[6],d=new double[6],e=new double[6];
+        boolean busy;
+    }
+    private static final ThreadLocal<RavineWork> RAVINE_WORK=ThreadLocal.withInitial(RavineWork::new);
+
     /** The six components of the relief the ravines follow at a point (see FOLLOWS_RELIEF), each at the weight the
      *  surface gives it, for differences: {smoothed coarse field, swell, folds, 520 m hills, 230 m hills, coarse detail}. */
     private void components(int face,double u,double v,double hillWeight,double rollWeight,double foldWeight,double massif,double skew,double[] out) {
+        out[0]=out[1]=0; // The paired values accumulate. Slots 2..5 are overwritten below.
         grid.bsplinePair(macroSmooth,macroField,face,u,v,out,false);
         double smooth=out[0],whole=out[1];
         out[0]=smooth;out[1]=rollWeight*field(seed+149,config,face,u,v,1750);
@@ -532,10 +551,9 @@ public final class RegionalTerrain {
         out[3]=hillWeight*38*hillProfile(field(seed+113,config,face,u,v,520),skew);out[4]=hillWeight*12*hillProfile(field(seed+131,config,face,u,v,230),skew);
         out[5]=whole-smooth;
     }
-    private double[] componentsAt(Vec3 q,double hillWeight,double rollWeight,double foldWeight,double massif,double skew) {
-        var p=CubeProjection.project(q);double[] out=new double[6];
+    private void componentsAt(double[] out,Vec3 q,double hillWeight,double rollWeight,double foldWeight,double massif,double skew) {
+        var p=CubeProjection.project(q);
         components(p.face(),p.u(),p.v(),hillWeight,rollWeight,foldWeight,massif,skew,out);
-        return out;
     }
     /** Adds a coarse field's slope and curvature at a column into {@code out} (five per component, see ravines)
      *  from its cubic B-spline (PlanetGrid.bsplinePair): C2, so the curvature, and with it the turn a ravine
@@ -566,8 +584,8 @@ public final class RegionalTerrain {
      *  on permeable rock) and the water draining through (the coarse catchment, INTERPOLATED, never read off the cell):
      *  coarse ravines deepen and widen downstream while fine ones give way, and all of them fade onto flats, where a fall
      *  line is undefined, and onto the channel line, where the river's own valley takes over. */
-    private double[] ravines(int face,double u,double v,double hillWeight,double rollWeight,double foldWeight,double massif,double skew,double n520,double n230,
-                             double incision,double wet,double rugged,double envelope,double texturing) {
+    private void ravines(int face,double u,double v,double hillWeight,double rollWeight,double foldWeight,double massif,double skew,double n520,double n230,
+                             double incision,double wet,double rugged,double envelope,double texturing,RavineWork work) {
         double metres=config.side()/2.;
         boolean cube=config.topology()==PlanetConfig.Topology.CUBE,wrapped=config.topology()==PlanetConfig.Topology.WRAPPED;
         int period=wrapped?config.side():0;
@@ -575,14 +593,14 @@ public final class RegionalTerrain {
         // Per component, its slope {g1,g2} and curvature {h11,h12,h22}, metres per metre, in a tangent basis: x and z on a
         // plane, and on a cube a basis e1, e2 that belongs to the point rather than to the face.
         double px,py,pz,e1x=1,e1y=0,e1z=0,e2x=0,e2y=0,e2z=1;
-        double[] d=new double[30];
+        double[] d=work.derivatives;
         if(cube||wrapped) {
             // TOPOLOGY. On a cube a derivative in u and v turns with the face frame, and a difference along each face's own
             // axes reaches different ground from either side of a rotated edge. So every derivative there is a central
             // difference along a basis of the point's own, each offset read on its own canonical face: the same ground
             // gives the same slope and curvature from either face of an edge. A torus takes plain differences, which close
             // across its seam with the fields they are taken of.
-            double s=CUBE_STEP;double[] c0=new double[6],ca,cb,cc,cd,ce;
+            double s=CUBE_STEP;double[] c0=work.centre,ca=work.a,cb=work.b,cc=work.c,cd=work.d,ce=work.e;
             if(cube) {
                 Vec3 n=CubeProjection.direction(face,u,v);
                 px=n.x()*metres;py=n.y()*metres;pz=n.z()*metres;
@@ -593,14 +611,13 @@ public final class RegionalTerrain {
                 e2x=n.y()*e1z-n.z()*e1y;e2y=n.z()*e1x-n.x()*e1z;e2z=n.x()*e1y-n.y()*e1x;
                 double h=s/metres;
                 components(face,u,v,hillWeight,rollWeight,fw,massif,skew,c0);
-                ca=componentsAt(new Vec3(n.x()+e1x*h,n.y()+e1y*h,n.z()+e1z*h),hillWeight,rollWeight,fw,massif,skew);
-                cb=componentsAt(new Vec3(n.x()-e1x*h,n.y()-e1y*h,n.z()-e1z*h),hillWeight,rollWeight,fw,massif,skew);
-                cc=componentsAt(new Vec3(n.x()+e2x*h,n.y()+e2y*h,n.z()+e2z*h),hillWeight,rollWeight,fw,massif,skew);
-                cd=componentsAt(new Vec3(n.x()-e2x*h,n.y()-e2y*h,n.z()-e2z*h),hillWeight,rollWeight,fw,massif,skew);
-                ce=componentsAt(new Vec3(n.x()+(e1x+e2x)*h,n.y()+(e1y+e2y)*h,n.z()+(e1z+e2z)*h),hillWeight,rollWeight,fw,massif,skew);
+                componentsAt(ca,new Vec3(n.x()+e1x*h,n.y()+e1y*h,n.z()+e1z*h),hillWeight,rollWeight,fw,massif,skew);
+                componentsAt(cb,new Vec3(n.x()-e1x*h,n.y()-e1y*h,n.z()-e1z*h),hillWeight,rollWeight,fw,massif,skew);
+                componentsAt(cc,new Vec3(n.x()+e2x*h,n.y()+e2y*h,n.z()+e2z*h),hillWeight,rollWeight,fw,massif,skew);
+                componentsAt(cd,new Vec3(n.x()-e2x*h,n.y()-e2y*h,n.z()-e2z*h),hillWeight,rollWeight,fw,massif,skew);
+                componentsAt(ce,new Vec3(n.x()+(e1x+e2x)*h,n.y()+(e1y+e2y)*h,n.z()+(e1z+e2z)*h),hillWeight,rollWeight,fw,massif,skew);
             } else {
                 px=(u+1)*metres;py=0;pz=(v+1)*metres;double h=s/metres;
-                ca=new double[6];cb=new double[6];cc=new double[6];cd=new double[6];ce=new double[6];
                 components(face,u,v,hillWeight,rollWeight,fw,massif,skew,c0);
                 components(face,u+h,v,hillWeight,rollWeight,fw,massif,skew,ca);components(face,u-h,v,hillWeight,rollWeight,fw,massif,skew,cb);
                 components(face,u,v+h,hillWeight,rollWeight,fw,massif,skew,cc);components(face,u,v-h,hillWeight,rollWeight,fw,massif,skew,cd);
@@ -613,7 +630,10 @@ public final class RegionalTerrain {
         } else {
             px=(u+1)*metres;py=0;pz=(v+1)*metres;
             // The smoothed field, and the detail the whole field carries over it, read once each.
-            double[] pair=new double[12];
+            double[] pair=work.pair;
+            // Both derivative stages accumulate, and a missing fold leaves zeros.
+            java.util.Arrays.fill(pair,0);
+            java.util.Arrays.fill(d,0);
             grid.bsplinePair(macroSmooth,macroField,face,u,v,pair,true);
             macroDerivatives(pair,0,metres,d,0);
             macroDerivatives(pair,6,metres,d,25);
@@ -631,8 +651,13 @@ public final class RegionalTerrain {
                 d[10]=fw*(fa-fb)/(2*s);d[11]=fw*(fc-fd)/(2*s);
             }
         }
-        double b1=0,b2=0;
-        for(int j=0;j<6;j++) {b1+=d[5*j];b2+=d[5*j+1];}
+        // The two finest octaves both use this full gradient and the same
+        // curvature sum. Keep the component order and omit fold curvature.
+        double b1=0,b2=0,b11=0,b12=0,b22=0;
+        for(int j=0;j<6;j++) {
+            b1+=d[5*j];b2+=d[5*j+1];
+            if(j!=2) {b11+=d[5*j+2];b12+=d[5*j+3];b22+=d[5*j+4];}
+        }
         double broadSlope=Math.hypot(b1,b2);
         double water=Noise.smooth(Noise.clamp((grid.interpolate(catchment,face,u,v)-AREA_LOW)/(AREA_HIGH-AREA_LOW),0,1));
         double hu=grid.interpolate(humid,face,u,v),bl=grid.interpolate(badland,face,u,v),soak=grid.interpolate(permeable,face,u,v);
@@ -641,7 +666,8 @@ public final class RegionalTerrain {
         double foot=FOOT+(FOOT_WIDE-FOOT)*water;
         double total=0,pos=0,weight=0,barePos=0,bareWeight=0,fineNominal=0,fineKept=0,depthSum=0;
         // What each coarser ravine adds to the slope a finer one follows: two per octave.
-        double[] walls=new double[2*RAVINE_WAVELENGTH.length];
+        double[] walls=work.walls;
+        java.util.Arrays.fill(walls,0); // A skipped octave contributes no wall.
         for(int k=0;k<RAVINE_WAVELENGTH.length;k++) {
             double wavelength=RAVINE_WAVELENGTH[k];
             double density=Noise.lerp(Noise.lerp(1,HUMID_WEIGHT[k],hu),BADLAND_WEIGHT[k],bl)*(1+CATCHMENT_WEIGHT[k]*(2*water-1));
@@ -657,8 +683,17 @@ public final class RegionalTerrain {
             // difference of a creased stack moves with its slope at three points, about S/1024 a metre over FOLD_STEP, and
             // swung a 64 m ravine's turn by 1.5 a metre on SMALL. The stack's own direction, a difference over 128 m, turns
             // gently enough on its own.
-            for(int j=0;j<6;j++) if((FOLLOWS_RELIEF[k]>>j&1)!=0) {g1+=d[5*j];g2+=d[5*j+1];if(j!=2) {h11+=d[5*j+2];h12+=d[5*j+3];h22+=d[5*j+4];}}
-            double own=Math.hypot(g1,g2),r1=b1-g1,r2=b2-g2;
+            double own;
+            if(FOLLOWS_RELIEF[k]==63) {
+                g1=b1;g2=b2;h11=b11;h12=b12;h22=b22;own=broadSlope;
+            } else {
+                for(int j=0;j<6;j++) if((FOLLOWS_RELIEF[k]>>j&1)!=0) {
+                    g1+=d[5*j];g2+=d[5*j+1];
+                    if(j!=2) {h11+=d[5*j+2];h12+=d[5*j+3];h22+=d[5*j+4];}
+                }
+                own=Math.hypot(g1,g2);
+            }
+            double r1=b1-g1,r2=b2-g2;
             if(own<1e-9) continue;
             // Whether the octave stands here is read off the relief alone, which is smooth: the share of the local slope it
             // explains, and how fast its direction turns, radians per wavelength (the curvature across the slope over the
@@ -679,14 +714,20 @@ public final class RegionalTerrain {
             // joins at an angle and its direction never swings more than about thirty degrees off the relief's.
             double w1=0,w2=0;
             for(int j=0;j<k;j++) if((FOLLOWS_RAVINES[k]>>j&1)!=0) {w1+=walls[2*j];w2+=walls[2*j+1];}
-            double wl=Math.hypot(w1,w2),cap=1/Math.sqrt(1+wl*wl/(FOLLOW_CAP*FOLLOW_CAP*own*own));
-            g1+=w1*cap;g2+=w2*cap;
-            double slope=Math.hypot(g1,g2);
+            double slope;
+            if(w1==0&&w2==0&&Double.isFinite(own)) {
+                // With no wall the cap is exactly one. Preserve signed zero additions.
+                g1+=w1;g2+=w2;slope=own;
+            } else {
+                double wl=Math.hypot(w1,w2),cap=1/Math.sqrt(1+wl*wl/(FOLLOW_CAP*FOLLOW_CAP*own*own));
+                g1+=w1*cap;g2+=w2*cap;
+                slope=Math.hypot(g1,g2);
+            }
             if(slope<1e-9) continue;
             // Across the slope: the wave varies this way, so its crests and floors run downhill.
             double c1=-g2/slope,c2=g1/slope;
-            double[] wave=cube?Orogens.wave3(seed+1361+k*6L,px,py,pz,c1*e1x+c2*e2x,c1*e1y+c2*e2y,c1*e1z+c2*e2z,wavelength)
-                    :Orogens.wave2(seed+1361+k*6L,px,pz,c1,c2,wavelength,period);
+            double[] wave=cube?Orogens.wave3(seed+1361+k*6L,px,py,pz,c1*e1x+c2*e2x,c1*e1y+c2*e2y,c1*e1z+c2*e2z,wavelength,work.wave)
+                    :Orogens.wave2(seed+1361+k*6L,px,pz,c1,c2,wavelength,period,work.wave);
             // The profile on the blended phasor Z: Sum a_n Re(Z^n), the foot widening with the water (PROFILE_NARROW).
             double zr=wave[0],zi=wave[1],pr=zr,pi=zi,shape=0,first=0;
             for(int n=0;n<HARMONICS;n++) {
@@ -713,8 +754,10 @@ public final class RegionalTerrain {
             double wallSlope=-first*zi*2*Math.PI/wavelength*dk;
             walls[2*k]=wallSlope*c1;walls[2*k+1]=wallSlope*c2;
         }
-        return new double[]{total,(barePos+.5*POSITION_FLOOR)/(bareWeight+POSITION_FLOOR),
-                (pos+.5*POSITION_FLOOR)/(weight+POSITION_FLOOR),weight,broadSlope,fineKept/(fineNominal+POSITION_FLOOR),depthSum};
+        double[] out=work.result;
+        out[0]=total;out[1]=(barePos+.5*POSITION_FLOOR)/(bareWeight+POSITION_FLOOR);
+        out[2]=(pos+.5*POSITION_FLOOR)/(weight+POSITION_FLOOR);out[3]=weight;out[4]=broadSlope;
+        out[5]=fineKept/(fineNominal+POSITION_FLOOR);out[6]=depthSum;
     }
     /** The same for a hill octave drawn through {@link #hillProfile}, whose raw value at the point is {@code value}: the
      *  chain rule, slope P'(n)*grad n and curvature P'(n)*hess n + P''(n)*grad n grad n. */
