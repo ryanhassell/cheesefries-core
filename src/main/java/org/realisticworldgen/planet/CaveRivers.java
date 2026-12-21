@@ -1558,7 +1558,15 @@ public final class CaveRivers {
         var rivers=new ArrayList<River>();var bins=new HashMap<Long,long[]>();
         boolean hasOwners=false;
         int bx0=Math.floorDiv(tx*TILE,BIN),bx1=Math.floorDiv((tx+1)*TILE-1,BIN),bz0=Math.floorDiv(tz*TILE,BIN),bz1=Math.floorDiv((tz+1)*TILE-1,BIN);
+        // An owner with no raw resurgence cannot produce a river. Resolve just the
+        // owner square first, in parallel on cold visits. Empty owners never need
+        // their three-tile steering/separation halo here. Do not put them in built:
+        // prepared() requires every published owner to have its entire halo.
+        int width=2*INDEX_TILES+1;
+        java.util.stream.IntStream.range(0,width*width).parallel().forEach(i->
+                raw(face,tx+i%width-INDEX_TILES,tz+i/width-INDEX_TILES));
         for(int dz=-INDEX_TILES;dz<=INDEX_TILES;dz++) for(int dx=-INDEX_TILES;dx<=INDEX_TILES;dx++) {
+            if(raw(face,tx+dx,tz+dz).isEmpty()) continue;
             Tile t=tile(face,tx+dx,tz+dz);
             if(t.rivers().length==0) continue;
             hasOwners=true;

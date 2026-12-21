@@ -726,7 +726,12 @@ public final class SaltCaves {
                         for(int p=0;p<(country[cell]==1?POINTS:POINTS/2);p++) {
                             long pd=Noise.mix(draw^(long)(p+1)*0x9E3779B97F4A7C15L);
                             double[] at=grid.block(face,grid.x(cell)+Noise.unit(pd^2)-.5,grid.z(cell)+Noise.unit(pd^3)-.5);
-                            ahead.add(PlanetModel.packColumn((int)Math.floor(at[0]),(int)Math.floor(at[1])));
+                            // Match the cheap gates in the ordered walk below. Rejected coast
+                            // probes need no fine terrain, even when the batch is prefetched.
+                            int bx=(int)Math.floor(at[0]),bz=(int)Math.floor(at[1]);
+                            if(grid.facePoint(bx+.5,bz+.5).face()!=face) continue;
+                            if(country[cell]==2&&!plain(bx,bz)) continue;
+                            ahead.add(PlanetModel.packColumn(bx,bz));
                         }
                     }
                 }
