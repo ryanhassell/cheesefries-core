@@ -523,7 +523,9 @@ public final class FineErosion {
         long t0=System.nanoTime();
         double[] uncarved=samples(face,tx,tz,x0,z0);
         sampleNanos.addAndGet(System.nanoTime()-t0);
-        System.arraycopy(uncarved,0,z,0,count);
+        // Until the floor pass finishes, z can hold its lift. The row tasks
+        // below sample uncarved directly. Nothing here escapes the tile.
+        Routing work=new Routing(count);
         // Base levels: -1 free, otherwise held at pin[k].
         double[] pin=new double[count];Arrays.fill(pin,Double.NaN);
         double[] floor=new double[count];Arrays.fill(floor,Double.NEGATIVE_INFINITY);
@@ -615,9 +617,9 @@ public final class FineErosion {
             start=new double[count];Arrays.fill(start,Double.POSITIVE_INFINITY);
             // VF-4: the profile P and the supply Phi that hold each planed cell, which the end-of-erosion fill reads
             profile=new double[count];Arrays.fill(profile,Double.NEGATIVE_INFINITY);supply=new double[count];
-            boolean[] skip=new boolean[count];
+            boolean[] skip=work.seen; // overwritten by the first flood
             for(int k=0;k<count;k++) skip[k]=water[k]||held[k]||given[k];
-            planeFloors(face,x0,z0,uncarved,pin,floor,ceiling,skip,start,profile,supply);
+            planeFloors(face,x0,z0,uncarved,pin,floor,ceiling,skip,start,profile,supply,z,work.scratch);
         }
         // A canyon is a river entrenched in rock strong enough to stand in walls: beside one the rock holds far steeper than
         // its open slopes, fading out over the canyon's own width.
@@ -641,6 +643,7 @@ public final class FineErosion {
         // the waterline far inland that the sampler then flooded with the sea (up to 218 samples a MEDIUM planet). The
         // channels keep their own beds (the sampler cuts them after this), and ground already under water is held at it.
         for(int k=0;k<count;k++) if(!water[k]) floor[k]=Math.max(floor[k],sea);
+        System.arraycopy(uncarved,0,z,0,count);
         for(int k=0;k<count;k++) if(!Double.isNaN(pin[k])) z[k]=pin[k];
         // VF-3: the planed floor cells START on their profile and stay free (not fixed): the passes erode and deposit on them.
         if(start!=null) for(int k=0;k<count;k++) if(Double.isNaN(pin[k])&&Double.isFinite(start[k])) z[k]=start[k];
@@ -651,15 +654,16 @@ public final class FineErosion {
         boolean[] outlet=new boolean[count],seed=new boolean[count];
         // R440: a held cell is neither a base level nor an outlet -- water runs across it to whatever is below it.
         for(int k=0;k<count;k++) {int i=k%N,j=k/N;outlet[k]=!fixed[k]&&!held[k]&&(i==0||j==0||i==N-1||j==N-1);seed[k]=fixed[k]||outlet[k];}
-        double[] filled=new double[count],area=new double[count],waterArea=new double[count];
+        // Flood heap keys, geometric area and creep copy are sequential. Each
+        // initializes everything it reads. Water area survives the final flood.
+        double[] filled=new double[count],area=work.scratch,waterArea=new double[count];
         int[] order=new int[count],receiver=new int[count];
-        double[] talus=new double[count],lowest=new double[count],incisionSupply=new double[count];
+        double[] talus=new double[count],lowest=shore,incisionSupply=new double[count];
         System.arraycopy(z,0,lowest,0,count);
         double geometricFill=0;
         for(int k=0;k<count;k++)if(!water[k]&&!held[k])geometricFill+=Math.max(0,z[k]-uncarved[k]);
         double kdt=STREAM/PASSES,creep=CREEP/PASSES/(CELL*CELL);
         int creepSteps=Math.max(1,(int)Math.ceil(creep/.2));double c=creep/creepSteps;
-        Routing work=new Routing(count);
         double[] scratch=work.scratch;
         for(int pass=0;pass<PASSES;pass++) {
             // The full flood every fourth pass, which is what finds a way out of a closed hollow; between, steepest descent on
@@ -701,14 +705,18 @@ public final class FineErosion {
                 CELL*(double)CELL,waterArea);
         if(observeSettling)settlingObserver.accept(new SettlingTrace(face,tx,tz,beforeSettling,z.clone(),filled.clone(),incisionSupply.clone(),
                 waterArea.clone(),order.clone(),receiver.clone(),fixed.clone(),held.clone(),outlet.clone(),sedimentBudget));
-        float[] change=new float[count],deposit=new float[count],shed=new float[count];
+        // Material strengths and gorge weights are dead after erosion. Rewrite
+        // every slot, including positive zero for water and held ground (R440).
+        float[] change=critical,deposit=erodible,shed=gorge;
         for(int k=0;k<count;k++) {
-            if(water[k]||held[k]) continue;// R440: a held cell is the ground the volcano gave it, and holds no sediment
+            if(water[k]||held[k]) {change[k]=deposit[k]=shed[k]=0f;continue;}
             change[k]=(float)(z[k]-uncarved[k]);deposit[k]=(float)Math.max(0,z[k]-lowest[k]);shed[k]=(float)talus[k];
         }
+        Sparse packedShed=Sparse.of(shed);
         float[] planedMark=null;
         if(start!=null) {
-            planedMark=new float[count];
+            planedMark=shed; // Sparse.of copied the retained values.
+            Arrays.fill(planedMark,0f);
             for(int k=0;k<count;k++) {
                 if(water[k]||held[k]||Double.isInfinite(start[k])) continue;
                 double lowered=uncarved[k]-start[k];
@@ -724,7 +732,7 @@ public final class FineErosion {
             watcher.accept(new Probe(face,tx,tz,uncarved.clone(),start==null?null:start.clone(),fixed,change.clone(),floor.clone(),ceiling.clone(),protectedGround,
                     sedimentBudget,geometricFill*CELL*CELL,pin.clone()));
         }
-        return new Tile(window(change),Sparse.of(deposit),Sparse.of(shed),planedMark==null?null:Sparse.of(planedMark));
+        return new Tile(window(change),Sparse.of(deposit),packedShed,planedMark==null?null:Sparse.of(planedMark));
     }
     /** Eligibility depends only on the original face and the final material threshold.
      *  Keep one bit per direction for this tile. How much of the face survives still
@@ -1150,7 +1158,8 @@ public final class FineErosion {
      *  a channel: a free floor cell never erodes below the channel's own base level there. */
     /** The depth, metres, of a closed hollow on a planed floor that the end-of-erosion fill leaves (a swale or a backswamp). */
     static final double SWALE_KEEP=FloorPlaning.SWALE_KEEP;
-    private void planeFloors(int face,double x0,double z0,double[] uncarved,double[] pin,double[] floor,double[] ceiling,boolean[] skip,double[] start,double[] cap,double[] phiAt) {
+    private void planeFloors(int face,double x0,double z0,double[] uncarved,double[] pin,double[] floor,double[] ceiling,boolean[] skip,double[] start,double[] cap,double[] phiAt,
+                             double[] lift,double[] weight) {
         var tables=model.valleyFloors;var rivers=model.rivers;var grid=model.grid;
         double lo=x0-CELL*.5,hi=x0-CELL*.5+N*CELL,loZ=z0-CELL*.5,hiZ=z0-CELL*.5+N*CELL;
         double ox=cube?CubeAtlas.originX(side,face):-side/2.0,oz=cube?CubeAtlas.originZ(side,face):-side/2.0;
@@ -1161,7 +1170,8 @@ public final class FineErosion {
             if(reach!=null) reaches.add(reach);
         }
         if(reaches.isEmpty()) return;
-        double[] lift=new double[N*N],weight=new double[N*N];Arrays.fill(lift,Double.NEGATIVE_INFINITY);
+        // weight is the fresh, zeroed routing scratch. All rows finish before routing.
+        Arrays.fill(lift,Double.NEGATIVE_INFINITY);
         java.util.stream.IntStream.range(0,N).parallel().forEach(j->{
             for(var r:reaches) {
                 int[] w=FloorPlaning.window(r,N,x0,z0,CELL);
