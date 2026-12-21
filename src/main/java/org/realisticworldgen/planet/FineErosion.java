@@ -1134,9 +1134,10 @@ public final class FineErosion {
         if(reaches.isEmpty()) return reaches;
         var ordered=reaches.values();
         java.util.stream.IntStream.range(0,N).parallel().forEach(j->{
-            double[] near=new double[2];
+            double[] near=new double[3];
             for(var r:ordered) {
                 if(j<r.j0()||j>r.j1()) continue;
+                near[2]=-1;
                 for(int i=r.i0();i<=r.i1();i++) pinCell(face,r,i,j,x0,z0,near,pin,floor,ceiling,critical,gorge,uncarved);
             }
         });
@@ -1264,7 +1265,7 @@ public final class FineErosion {
         // The chain of the reach's sample points first: out past the belt it is as good as the reach itself for a
         // floor and a ceiling that change by metres over tens of metres; the exact projection only near the belt,
         // where the held ground has to meet the channel the sampler cuts.
-        if(!r.chain().project(lx,lz,reach,near)) return;
+        if(!r.chain().projectRow(lx,lz,reach,near)) return;
         if(near[0]>reach) return;
         double t,d;
         if(near[0]<widest+SAG) {
@@ -1463,10 +1464,27 @@ public final class FineErosion {
         /** Into out: the distance and the parameter, as the walk gives them; false where the cell lies more than a metre
          *  past the cut-off from the chain's box, which the caller refuses anyway. */
         boolean project(double x,double z,double cutoff,double[] out) {
+            return project(x,z,cutoff,out,false);
+        }
+        /** Slot 2 belongs to one row of one reach. Only the segment id is reused.
+         *  Reprojecting that segment at the new cell gives an upper bound, never a winner.
+         *  The original strict scan still chooses the first nearest, including exact ties. */
+        boolean projectRow(double x,double z,double cutoff,double[] out) {
+            return project(x,z,cutoff,out,true);
+        }
+        private boolean project(double x,double z,double cutoff,double[] out,boolean row) {
             double far=cutoff+1;
             if(box(x,z,boxMinX,boxMaxX,boxMinZ,boxMaxZ)>far*far) return false;
             double best=Double.POSITIVE_INFINITY,limit=best,fraction=0;
             int nearest=-1;
+            if(row&&out[2]>=0) {
+                int s=(int)out[2];
+                double dx=x-ax[s],dz=z-az[s];
+                double t=vv[s]>0?Noise.clamp((dx*vx[s]+dz*vz[s])/vv[s],0,1):0;
+                dx-=vx[s]*t;dz-=vz[s]*t;
+                double d=dx*dx+dz*dz;
+                limit=d+1e-6*(1+d);
+            }
             for(int start=0;start<n;start+=GROUP) {
                 // Every segment box in this group is inside this box. A NaN refuses nothing.
                 if(start>0) {
@@ -1485,7 +1503,7 @@ public final class FineErosion {
                     }
                     double dx=x-ax-vx*t,dz=z-az-vz*t,d=dx*dx+dz*dz;
                     if(d<best) {
-                        best=d;limit=best+1e-6*(1+best);
+                        best=d;limit=Math.min(limit,best+1e-6*(1+best));
                         nearest=s;fraction=t;
                     }
                 }
@@ -1493,6 +1511,7 @@ public final class FineErosion {
             // Only the first strictly closest segment contributes a station.
             double at=nearest<0?0:parameter==null?(nearest+fraction)/n
                     :Noise.lerp(parameter[nearest],parameter[nearest+1],fraction);
+            if(row)out[2]=nearest;
             out[0]=Math.sqrt(best);out[1]=at;
             return true;
         }
