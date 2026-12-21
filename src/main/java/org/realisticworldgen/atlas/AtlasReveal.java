@@ -64,7 +64,12 @@ public final class AtlasReveal {
     public long covered(Region footprint) {
         if(all) return footprint.area();
         var clipped=new ArrayList<Region>();
-        for(var r:regions) {var c=r.clip(footprint);if(c!=null) clipped.add(c);}
+        for(var r:regions) {
+            // Personal and shared grants can overlap. Once this footprint
+            // is covered in full, their union cannot add another chunk.
+            if(r.contains(footprint)) return footprint.area();
+            var c=r.clip(footprint);if(c!=null) clipped.add(c);
+        }
         if(clipped.isEmpty()) return 0;
         if(clipped.size()==1) return clipped.getFirst().area();
         var xs=new TreeSet<Long>();var zs=new TreeSet<Long>();
@@ -120,31 +125,45 @@ public final class AtlasReveal {
         if(grant.isEmpty()) return recorded;
         int size=1<<level,n=(sideChunks+size-1)/size,half=sideChunks/2;
         int[] origin=AtlasStore.viewOrigin(sideChunks,centerX,centerZ,level,wrapped);
-        var byCell=new HashMap<Long,AtlasStore.Cell>();
-        for(var cell:recorded) byCell.put(key((cell.sample().chunkX()+half)>>level,(cell.sample().chunkZ()+half)>>level),cell);
         int width=Math.min(64,n);
         long full=1L<<(2*level);
         var slots=new AtlasStore.Cell[width*width];
+        // Index observations in the output grid itself. The old packed Long
+        // keys hashed a 64 x 64 aligned survey into just 64 collision chains.
+        for(var cell:recorded) {
+            int col=viewSlot((cell.sample().chunkX()+half)>>level,origin[0],n,width);
+            int row=viewSlot((cell.sample().chunkZ()+half)>>level,origin[1],n,width);
+            if(col>=0&&row>=0) slots[row*width+col]=cell;
+        }
         record Want(int slot,int chunkX,int chunkZ,long explored) {}
         var wants=new ArrayList<Want>();
         for(int row=0;row<width;row++) for(int col=0;col<width;col++) {
             int x=AtlasStore.viewIndex(origin[0],n,col),z=AtlasStore.viewIndex(origin[1],n,row);
             int slot=row*width+col;
-            var held=byCell.get(key(x,z));
-            if(held!=null&&held.explored()==full) {slots[slot]=held;continue;}
+            var held=slots[slot];
+            if(held!=null&&held.explored()==full) continue;
             var footprint=new Region(x*size-half,z*size-half,Math.min((x+1)*size,sideChunks)-1-half,Math.min((z+1)*size,sideChunks)-1-half);
             long covered=grant.covered(footprint);
             if(covered>0&&(covered==footprint.area()||held==null)) {
                 int[] at=grant.representative(footprint);
                 wants.add(new Want(slot,at[0],at[1],covered==footprint.area()?full:Math.min(covered,full-1)));
-            } else slots[slot]=held;
+            }
         }
-        wants.parallelStream().forEach(w->slots[w.slot()]=new AtlasStore.Cell(samples.at(w.chunkX(),w.chunkZ()),w.explored()));
+        if(!wants.isEmpty()) wants.parallelStream().forEach(w->slots[w.slot()]=new AtlasStore.Cell(samples.at(w.chunkX(),w.chunkZ()),w.explored()));
         var out=new ArrayList<AtlasStore.Cell>(slots.length);
         for(var cell:slots) if(cell!=null) out.add(cell);
         return List.copyOf(out);
     }
-    private static long key(int x,int z) {return ((long)x<<32)^(z&0xFFFFFFFFL);}
+
+    // Inverse of AtlasStore.viewIndex. The low wrapped prefix precedes the
+    // high tail. Never fold out-of-window observations into an unrelated slot.
+    private static int viewSlot(int axis,int start,int n,int width) {
+        if(axis<0||axis>=n) return -1;
+        int prefix=Math.max(0,start+width-n);
+        if(axis<prefix) return axis;
+        if(axis<start||axis>=start+width) return -1;
+        return prefix+axis-start;
+    }
 
     /** Reads a grant; a missing file is an empty grant, and a damaged one is reported and read as empty, which reveals nothing. */
     public static AtlasReveal read(Path file,Consumer<String> warning) {
