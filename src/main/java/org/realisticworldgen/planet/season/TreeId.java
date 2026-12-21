@@ -44,8 +44,43 @@ public final class TreeId {
         return walked != 0 ? walked : fallback(x, z);
     }
 
+    /**
+     * For one worker walking one immutable snapshot with a fixed readable extent.
+     * Clear on either change. Only the descent from the exact first log is shared.
+     * The leaf path and its position-dependent fallback always belong to the caller.
+     */
+    public static final class TrunkCache {
+        private static final int SIZE = 256;
+        private final int[] xs = new int[SIZE], ys = new int[SIZE], zs = new int[SIZE];
+        private final long[] ids = new long[SIZE];
+
+        public void clear() {
+            java.util.Arrays.fill(ids, 0L);
+        }
+
+        public long of(Access a, int x, int y, int z) {
+            long walked = walk(a, x, y, z, this);
+            return walked != 0 ? walked : fallback(x, z);
+        }
+
+        private long resolve(Access a, int wood, int x, int y, int z) {
+            int i = (73 * x + 31 * y + 151 * z) & (SIZE - 1);
+            if (ids[i] != 0 && xs[i] == x && ys[i] == y && zs[i] == z) return ids[i];
+            long id = descend(a, wood, x, y, z);
+            xs[i] = x;
+            ys[i] = y;
+            zs[i] = z;
+            ids[i] = id;
+            return id;
+        }
+    }
+
     /** The id from the walk, or 0 when it failed. */
     static long walk(Access a, int x, int y, int z) {
+        return walk(a, x, y, z, null);
+    }
+
+    private static long walk(Access a, int x, int y, int z, TrunkCache trunks) {
         if (!a.readable(x, y, z)) return 0;
         int d = a.leafDistance(x, y, z);
         if (d <= 0 || d >= 7) return 0;
@@ -74,6 +109,10 @@ public final class TreeId {
             }
         }
         if (wood == 0) return 0;
+        return trunks == null ? descend(a, wood, cx, cy, cz) : trunks.resolve(a, wood, cx, cy, cz);
+    }
+
+    private static long descend(Access a, int wood, int cx, int cy, int cz) {
         // follow adjacent logs of the same wood to the lowest one: straight down first (one read per trunk log), and
         // only where nothing is straight below, a scan of the eight lower diagonals and the eight level neighbours (a
         // fancy-oak branch runs level for a step or two); at most MAX_LOG_READS logs are entered, never upward
