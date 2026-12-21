@@ -499,7 +499,7 @@ public final class PlanetModel {
      *  screen's count of them. Reads the fields as they stand, from any thread; builds nothing. */
     public List<String> landformsBuilt() {
         Object[] built={sodaLakes,sulfurFlats,blueHoles,brinePools,travertineTerraces,hotSprings,limnicLakes,tiankengs,anchialineCaves,
-                stoneForests,fairyChimneys,patternedGround,thermokarst,beaverColonies,otterHolts,
+                stoneForests,patternedGround,thermokarst,beaverColonies,otterHolts,
                 prairiePotholes!=null&&prairiePotholes.placed()?prairiePotholes:null,termiteMounds,glaciers,
                 mudVolcanoes,crystalCaves,frozenFalls,lavaTubes,obsidianFlows,peatBogs,saltCaves,bioBays,hydrothermalVents,
                 rainbowMountains,geyserBasins,yardangs,gypsumDunes,salars,slotCanyons,volcanoes.lakesWarm()?volcanoes:null};
@@ -510,7 +510,7 @@ public final class PlanetModel {
     /** How many landforms {@link #landformsBuilt} can name. */
     public static int landformCount() {return LANDFORM_NAMES.length;}
     private static final String[] LANDFORM_NAMES={"soda lakes","sulfur flats","blue holes","brine pools","travertine terraces","hot springs",
-            "limnic lakes","tiankengs","anchialine caves","stone forests","fairy chimneys","patterned ground","thermokarst","beaver colonies",
+            "limnic lakes","tiankengs","anchialine caves","stone forests","patterned ground","thermokarst","beaver colonies",
             "otter holts","prairie potholes","termite mounds","glaciers","mud volcanoes","crystal caves","frozen falls","lava tubes",
             "obsidian flows","peat bogs","salt caves","bioluminescent bays","hydrothermal vents","rainbow mountains","geyser basins","yardangs",
             "gypsum dunes","salars","slot canyons","crater lakes"};
@@ -1311,21 +1311,8 @@ public final class PlanetModel {
         }
         return built;
     }
-    /** R219. The fairy chimneys: cones and capped columns cut from a thick tuff sheet where valleys dissect a dry volcanic
-     *  plateau. Lazy for the stone forests' reason, on its own lock: built from finished columns ({@link #column}), never read by
-     *  the sampler; each field's chimneys are laid out on its first touch. */
-    private volatile FairyChimneys fairyChimneys;
-    private final Object fairyChimneyLock=new Object();
-    public FairyChimneys fairyChimneys() {
-        FairyChimneys built=fairyChimneys;
-        if(built==null) synchronized(fairyChimneyLock) {
-            built=fairyChimneys;
-            if(built==null) fairyChimneys=built=timed("FairyChimneys",()->new FairyChimneys(this));
-        }
-        return built;
-    }
     /** R223. The patterned ground and its pingos: the frost-sorted polygons, nets and stripes of a permafrost lowland and the
-     *  ice-cored hills in its drained lake beds. Lazy for the fairy chimneys' reason, on its own lock: built from finished
+     *  ice-cored hills in its drained lake beds. Lazy, on its own lock: built from finished
      *  columns ({@link #column}), never read by the sampler; each field's network and pingos are laid out on its first touch. */
     private volatile PatternedGround patternedGround;
     private final Object patternedGroundLock=new Object();
@@ -1338,7 +1325,7 @@ public final class PlanetModel {
         return built;
     }
     /** R394. Thermokarst: the warm edge of the permafrost R223's patterned ground stands on, slumping as it thaws.
-     *  Lazy for the fairy chimneys' reason, on its own lock: built from finished columns ({@link #column}), never read
+     *  Lazy, on its own lock: built from finished columns ({@link #column}), never read
      *  by the sampler; each field's hollows and leaning trees are laid out on its first touch. */
     private volatile Thermokarst thermokarst;
     private final Object thermokarstLock=new Object();
@@ -1351,7 +1338,7 @@ public final class PlanetModel {
         return built;
     }
     /** R301. The beaver colonies a world starts with: a dam, its pond, its lodge, on a small stream in wooded valley
-     *  country. Lazy for the fairy chimneys' reason, on its own lock: the candidates are drawn from the river network on
+     *  country. Lazy, on its own lock: the candidates are drawn from the river network on
      *  the first touch and each colony is laid out from finished columns ({@link #column}) on its own first touch. */
     private volatile BeaverColonies beaverColonies;
     private final Object beaverColonyLock=new Object();
@@ -1375,8 +1362,7 @@ public final class PlanetModel {
         }
         return built;
     }
-    /** R391. Prairie potholes: the kettle-pocked till plains the ice sheet left behind, under open grass. Lazy for the
-     *  fairy chimneys' reason. The first lookup indexes possible fields. Warm-up or a possible hit resolves
+    /** R391. Prairie potholes: the kettle-pocked till plains the ice sheet left behind, under open grass. Lazy. The first lookup indexes possible fields. Warm-up or a possible hit resolves
      *  their placement from finished columns. Each field's ponds are laid out on its first touch. */
     private volatile PrairiePotholes prairiePotholes;
     private final Object prairiePotholeLock=new Object();
@@ -1389,7 +1375,7 @@ public final class PlanetModel {
         return built;
     }
     /** R274. The termite mounds of the hot dry grassland: clay spires standing in a competition-spaced field over the
-     *  savanna. Lazy for the fairy chimneys' reason, on its own lock: the coarse-cell gate is built on the first touch
+     *  savanna. Lazy, on its own lock: the coarse-cell gate is built on the first touch
      *  and the mounds themselves are drawn per tile from finished columns ({@link #column}), never read by the sampler. */
     private volatile TermiteMounds termiteMounds;
     private final Object termiteMoundLock=new Object();
@@ -1402,7 +1388,7 @@ public final class PlanetModel {
         return built;
     }
     /** R270. The valley glaciers: tongues of ice filling the mountain valleys of the cold, snow-fed ranges, from the snowfield
-     *  that feeds them to the snout they melt out at. Lazy for the fairy chimneys' reason, on its own lock: built from finished
+     *  that feeds them to the snout they melt out at. Lazy, on its own lock: built from finished
      *  columns ({@link #column}) and from the coarse fields, never read by the sampler; a tongue's centreline, crevasses,
      *  moraines, cave, meltwater and bergs are laid out on its first touch. */
     private volatile Glaciers glaciers;
@@ -1416,7 +1402,7 @@ public final class PlanetModel {
         return built;
     }
     /** R224. The mud volcanoes: fields of grey mud cones, mounds and pools in the squeezed soft sediment of compressional
-     *  belts. Lazy for the fairy chimneys' reason, on its own lock: built from finished columns ({@link #column}), never read
+     *  belts. Lazy, on its own lock: built from finished columns ({@link #column}), never read
      *  by the sampler; each field's vents are laid out on its first touch. */
     private volatile MudVolcanoes mudVolcanoes;
     private final Object mudVolcanoLock=new Object();
@@ -1906,7 +1892,7 @@ public final class PlanetModel {
         // Longest first (MEDIUM, seed 847): the hot springs read the geyser basins and the terraces, which start at once
         // beside them rather than inside them.
         java.util.List<Runnable> builds=java.util.List.of(this::geyserBasins,this::travertineTerraces,this::hotSprings,this::saltCaves,
-                this::obsidianFlows,this::crystalCaves,this::peatBogs,this::stoneForests,this::fairyChimneys,
+                this::obsidianFlows,this::crystalCaves,this::peatBogs,this::stoneForests,
                 this::limnicLakes,this::thermokarst,this::patternedGround,this::sulfurFlats,this::lavaTubes,()->prairiePotholes().fields(),
                 this::brinePools,this::hydrothermalVents,this::mudVolcanoes,this::blueHoles,this::bioBays,this::tiankengs,
                 this::anchialineCaves,this::glaciers,this::frozenFalls,this::termiteMounds,this::beaverColonies,this::otterHolts,

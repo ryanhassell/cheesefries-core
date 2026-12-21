@@ -258,7 +258,7 @@ public final class LandBoulders {
         var m=model;
         return BlockFields.of(m).claims(x,y,z)||StonyDesert.of(m).claims(x,y,z)||Hyperarid.of(m).claims(x,y,z)
                 ||StoneForests.of(m).claims(x,y,z)||RainbowMountains.of(m).claims(x,y,z)||Yardangs.of(m).claims(x,y,z)
-                ||SlotCanyons.of(m).claims(x,y,z)||Oases.of(m).claims(x,y,z)||FairyChimneys.of(m).claims(x,y,z)
+                ||SlotCanyons.of(m).claims(x,y,z)||Oases.of(m).claims(x,y,z)
                 ||ObsidianFlows.of(m).claims(x,y,z)||Lomas.of(m).claims(x,y,z)||PatternedGround.of(m).claims(x,y,z)
                 ||Thermokarst.of(m).claims(x,y,z)||MudVolcanoes.of(m).claims(x,y,z)||PeatBogs.of(m).claims(x,y,z)
                 ||Salars.of(m).claims(x,y,z)||GypsumDunes.of(m).claims(x,y,z)||Tiankengs.of(m).claims(x,y,z)

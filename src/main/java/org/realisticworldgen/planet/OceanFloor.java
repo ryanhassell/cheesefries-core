@@ -509,11 +509,19 @@ public final class OceanFloor {
         // player standing on it cannot perceive: measured relief was under 5 m across a 256 m window over
         // four fifths of the deep floor, which still reads as a table. The short terms are what make the
         // floor feel like ground.
+        double shortRelief=RegionalTerrain.field(seed+349,grid.config,face,u,v,78);
         target+=gate*(RegionalTerrain.field(seed+331,grid.config,face,u,v,1500)*7
                 +RegionalTerrain.field(seed+337,grid.config,face,u,v,520)*4
                 +RegionalTerrain.field(seed+347,grid.config,face,u,v,190)*3.5
-                +RegionalTerrain.field(seed+349,grid.config,face,u,v,78)*1.8);
-        target=Math.max(0,target);
+                +shortRelief*1.8);
+        // The final hills and ridges can consume the entire shelf profile, even where the original
+        // seafloor lies over 100 blocks down. Clamping that result to zero makes an exposed plain of
+        // seabed material. Keep some of the local depth after every uplift term, tending to zero at
+        // the waterline and always below the shallowest carbonate platform depth (5 m). Bars, islands,
+        // deltas and intertidal mudflats still build on this floor in the later coastal passes.
+        // Reuse the finer relief to vary the width of the shoaling zone along the coast, rather
+        // than trading the exposed flats for a uniform underwater ledge. Half-depth at 10-30 m.
+        target=Math.max(5*depth/(depth+20-10*shortRelief),target);
         // A soft knee keeps the deepest floor clear of the world clamp without printing a flat cut-off plane.
         if(target>KNEE) target=KNEE+KNEE_RANGE*Math.tanh((target-KNEE)/KNEE_RANGE);
         return ocean*(seaLevel-target-macro);

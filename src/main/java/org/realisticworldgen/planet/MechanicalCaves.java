@@ -275,7 +275,7 @@ public final class MechanicalCaves {
         if(x>=minX&&x<minX+16&&z>=minZ&&z<minZ+16) out.set(x,y,z);
     }
     private List<Body> near(int x,int z) {var b=byChunk.get(key(Math.floorDiv(x,16),Math.floorDiv(z,16)));return b==null?List.of():b;}
-    private record ColumnSample(PlanetModel.Sample column,Lithology.Profile profile,int ground,double head) {}
+    private record Section(int lo,int hi,boolean mouth) {}
     /** Exact, bounded acceptance over the body's final voxels. Terrain and head are sampled once per X/Z column. */
     private Set<RouteCell> connectedFinalVolume(Body b) {
         int sx=b.maxX-b.minX+1,sy=b.maxY-b.minY+1,sz=b.maxZ-b.minZ+1,plane=sx*sz;
@@ -289,9 +289,8 @@ public final class MechanicalCaves {
         }
         int[][] span=new int[plane][];int[] ground=new int[plane];boolean[] feet=new boolean[plane*sy];var queue=new ArrayDeque<Integer>();
         for(int z=b.minZ;z<=b.maxZ;z++) for(int x=b.minX;x<=b.maxX;x++) {
-            int c=(z-b.minZ)*sx+x-b.minX;var column=model.column(x,z);
-            var sample=new ColumnSample(column,model.lithology.profile(x+.5,z+.5),column.top(sea),table.headAt(x+.5,z+.5));
-            int[] s=intervals(b,x,z,sample);span[c]=s;ground[c]=sample.ground;
+            int c=(z-b.minZ)*sx+x-b.minX;
+            span[c]=intervals(b,x,z,ground,c);
         }
         boolean mouth=false;
         for(int z=b.minZ;z<=b.maxZ;z++) for(int x=b.minX;x<=b.maxX;x++) {
@@ -342,22 +341,40 @@ public final class MechanicalCaves {
         if(!b.boundsContain(x,z)) return CaveRegistry.EMPTY;
         int slot=(int)(Noise.mix(b.id^((long)x*0x9E3779B97F4A7C15L)^((long)z*0x632BE59BD9B4E019L))&(resolved.length-1));
         Held held=resolved[slot];if(held!=null&&held.id==b.id&&held.x==x&&held.z==z)return held.spans;
-        var column=model.column(x,z);int[] spans=intervals(b,x,z,
-                new ColumnSample(column,model.lithology.profile(x+.5,z+.5),column.top(sea),table.headAt(x+.5,z+.5)));
+        int[] spans=intervals(b,x,z,null,0);
         resolved[slot]=new Held(b.id,x,z,spans);return spans;
     }
-    private int[] intervals(Body b,int x,int z,ColumnSample sample) {
-        if(!b.boundsContain(x,z)) return CaveRegistry.EMPTY;
-        var column=sample.column;
-        if(Double.isFinite(column.water())||Double.isFinite(column.fallingWater())||column.wetland()>=Wetlands.BIOME_BAR||column.height()<=sea||!Double.isFinite(sample.head)) return CaveRegistry.EMPTY;
-        boolean[] open=new boolean[b.maxY-b.minY+1];
-        for(var member:b.members) addMember(b,member,x,z,sample,open);
+    // A diagonal fissure can occupy very little of its box. Resolve terrain only
+    // once a member reaches this column. Only nonempty spans need a mouth height.
+    private int[] intervals(Body b,int x,int z,int[] groundOut,int slot) {
+        boolean[] open=null;
+        Lithology.Profile profile=null;
+        int ground=0,wet=0;
+        for(var member:b.members) {
+            var section=section(b,member,x,z);
+            if(section==null) continue;
+            if(open==null) {
+                var column=model.column(x,z);
+                if(Double.isFinite(column.water())||Double.isFinite(column.fallingWater())
+                        ||column.wetland()>=Wetlands.BIOME_BAR||column.height()<=sea) return CaveRegistry.EMPTY;
+                profile=model.lithology.profile(x+.5,z+.5);
+                ground=column.top(sea);
+                double head=table.headAt(x+.5,z+.5);
+                if(!Double.isFinite(head)) return CaveRegistry.EMPTY;
+                wet=(int)Math.floor(head-.5);
+                if(groundOut!=null) groundOut[slot]=ground;
+                open=new boolean[b.maxY-b.minY+1];
+            }
+            int lo=Math.max(section.lo,wet+1),hi=Math.min(section.hi,ground-(section.mouth?0:ROOF));
+            for(int y=lo;y<=hi;y++) if(b.type==Type.TALUS||hardUnit(profile.at(y+.5))) open[y-b.minY]=true;
+        }
+        if(open==null) return CaveRegistry.EMPTY;
         int[] out=new int[open.length*2];int n=0;
         for(int i=0;i<open.length;) {while(i<open.length&&!open[i])i++;if(i==open.length)break;int lo=i;while(i+1<open.length&&open[i+1])i++;
             if(i-lo+1>=2) {out[n++]=b.minY+lo;out[n++]=b.minY+i;}i++;}
         return n==0?CaveRegistry.EMPTY:Arrays.copyOf(out,n);
     }
-    private void addMember(Body b,Member member,int x,int z,ColumnSample sample,boolean[] open) {
+    private Section section(Body b,Member member,int x,int z) {
         double ex=member.x1-member.x0,ez=member.z1-member.z0,l2=ex*ex+ez*ez;
         double q=l2<1e-9?.5:Noise.clamp(((x+.5-member.x0)*ex+(z+.5-member.z0)*ez)/l2,0,1);
         double cx=member.x0+ex*q,cz=member.z0+ez*q;
@@ -366,7 +383,8 @@ public final class MechanicalCaves {
             cz+=Noise.value(seed^b.id^0xB01EL,q*7,0,0)*b.halfWidth*.38;
         }
         double d=Math.hypot(x+.5-cx,z+.5-cz),rough=.85+.15*Noise.value(seed^b.id,x/5.0,0,z/5.0);
-        if(d>=member.halfWidth*rough) return;double shape=Math.sqrt(Math.max(0,1-d*d/(member.halfWidth*member.halfWidth)));
+        if(d>=member.halfWidth*rough) return null;
+        double shape=Math.sqrt(Math.max(0,1-d*d/(member.halfWidth*member.halfWidth)));
         double yc=Noise.lerp(member.y0,member.y1,q);
         int lo=Math.max(MIN_Y,(int)Math.ceil((l2<1e-9?Math.min(member.y0,member.y1):yc)-member.halfHeight*shape));
         int hi=(int)Math.floor((l2<1e-9?Math.max(member.y0,member.y1):yc)+member.halfHeight*shape);
@@ -374,15 +392,11 @@ public final class MechanicalCaves {
             long block=Noise.mix(seed^b.id^((long)x*0x9E3779B97F4A7C15L)^((long)z*0x632BE59BD9B4E019L));
             // Contacts remain around the walking slot, while the middle of the apron stays a connected crawl passage.
             if(d>b.halfWidth*.42) {
-                if(Noise.unit(block)<.13) return;
+                if(Noise.unit(block)<.13) return null;
                 lo+=Noise.unit(block^1)<.42?1:0;hi-=Noise.unit(block^2)<.35?1:0;
             }
         }
-        boolean mouth=member.kind==MemberKind.MAIN&&q<.08;
-        int ground=sample.ground;hi=Math.min(hi,ground-(mouth?0:ROOF));
-        double head=sample.head;
-        int wet=(int)Math.floor(head-.5);lo=Math.max(lo,wet+1);
-        for(int y=lo;y<=hi;y++) if(b.type==Type.TALUS||hardUnit(sample.profile.at(y+.5))) open[y-b.minY]=true;
+        return new Section(lo,hi,member.kind==MemberKind.MAIN&&q<.08);
     }
     static boolean hardUnit(Lithology.Unit unit) {return switch(unit) {
         case GRANITE,DIORITE,ANDESITE,GNEISS,DEEPSLATE,BASALT,DOLERITE,SERPENTINITE,PERIDOTITE->true;

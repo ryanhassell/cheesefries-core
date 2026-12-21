@@ -136,4 +136,26 @@ class CoastalShelfTests {
         assertTrue(mud>=.60*deep);
         assertEquals(c.transport.production,c.transport.totalDeposition,1e-7);
     }
+
+    @Test void deepSeafloorCannotBeRaisedToAnExposedMudPlain() {
+        // A steep macro profile entering a broad shelf, as on seed -8017371772679740918 near
+        // 17584,10480. The last relief terms can erase the shallow profile before shore forms run.
+        var c=new Coast(847,111);
+        var g=c.grid;
+        int checked=0;
+        for(int row=4;row<44;row+=2) {
+            double v=g.v(g.index(0,23,row));
+            for(int d=0;d<=420;d+=4) {
+                double x=23.3+d/c.config.cellWidth(),u=2*(x+.5)/g.n-1;
+                double raw=g.interpolateCubic(c.h,0,u,v);
+                if(raw>SEA-8) continue;
+                double bed=c.surface(0,u,v);
+                assertTrue(Math.round(bed)<SEA,"dry seafloor at "+x+","+row);
+                if(raw<SEA-45) assertTrue(SEA-bed>=3,"level shelf at "+x+","+row);
+                checked++;
+            }
+            for(int h=SEA;h<=SEA+3;h++) assertEquals(0,c.floor.relief(0,0,v,h));
+        }
+        assertTrue(checked>1500);
+    }
 }

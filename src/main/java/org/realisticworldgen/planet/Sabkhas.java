@@ -437,12 +437,16 @@ public final class Sabkhas {
     private double wind(int x,int z) {return Winds.heading(model,x,z);}
     /** Whether blown sand covers the column: high on the flat, and down it in streaks drawn out along the wind. */
     boolean sandy(PlanetModel.Sample s,int x,int z,double t) {
-        if(t<SAND_LINE-STREAK-.22) return false;
+        // In the driest desert, windblown sand reaches farther across the dried crust. Keep
+        // the wet and packed tidal bands exposed, even under the longest tongues of sand.
+        double arid=Noise.smooth(Noise.clamp((.3-s.moisture())/.15,0,1));
+        double line=SAND_LINE-.34*arid;
+        if(t<Math.max(PACKED_TOP,line-STREAK-.22)) return false;
         double a=wind(x,z),along=x*Math.cos(a)+z*Math.sin(a),across=-x*Math.sin(a)+z*Math.cos(a);
         double bend=9*Noise.value(model.seed^0x5AB716L,x/29.0,0,z/29.0);
         double streak=Noise.value(model.seed^0x5AB710L,along/27.0,0,(across+bend)/19.0)+.35*Noise.value(model.seed^0x5AB711L,x/9.0,0,z/9.0);
         double sheet=.22*Noise.value(model.seed^0x5AB712L,x/53.0,0,z/53.0);
-        return t+STREAK*Noise.clamp(streak,0,1)+sheet>SAND_LINE;
+        return t+STREAK*Noise.clamp(streak,0,1)+sheet>line;
     }
     /** Blocks of sand heaped on a sandy column: ripples a block high whose crests run across the wind a few blocks apart,
      *  and small dunes of two where the sand lies thickest, highest up the flat. Irregular noise crests, never a sine. */
