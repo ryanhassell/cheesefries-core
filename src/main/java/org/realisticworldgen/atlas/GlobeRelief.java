@@ -27,7 +27,7 @@ final class GlobeRelief {
     private final GlobeChart chart;
     private final double amount;
     private final Vec3[] points;
-    private final byte[] tones;
+    private final byte[] tones,levels;
     private final Tile[] tiles;
     // One bit for each affected quad in an 8 by 8 tile.
     private record Tile(int face,int start,int width,int height,long cells,Vec3 center,double radius) {}
@@ -42,11 +42,12 @@ final class GlobeRelief {
     private GlobeRelief(GlobeChart chart,double amount) {
         this.chart=chart;this.amount=amount;
         if(amount==0||!hasHighGround()) {
-            points=new Vec3[0];tones=new byte[0];tiles=new Tile[0];
+            points=new Vec3[0];tones=levels=new byte[0];tiles=new Tile[0];
             return;
         }
         points=new Vec3[6*STRIDE*STRIDE];
         tones=new byte[points.length];
+        levels=new byte[points.length];
         var patches=new ArrayList<Tile>();
         boolean[] raised=new boolean[STRIDE*STRIDE];
         for(int face=0;face<6;face++) {
@@ -54,11 +55,13 @@ final class GlobeRelief {
             int start=face*STRIDE*STRIDE;
             for(int row=0;row<=STEPS;row++) for(int col=0;col<=STEPS;col++) {
                 var center=normal.add(CubeProjection.tangent(face,2.*col/STEPS-1,2.*row/STEPS-1));
-                double lift=elevation(center);
+                int level=elevation(center);
+                double lift=level*Math.min(.17,.09*amount)/6;
                 for(int y=2*row;y<=2*row+1;y++) for(int x=2*col;x<=2*col+1;x++) {
                     int i=y*STRIDE+x;
                     Vec3 base=normal.add(CubeProjection.tangent(face,GRID[x],GRID[y]));
-                    raised[i]=lift>0;
+                    raised[i]=level>0;
+                    levels[start+i]=(byte)level;
                     points[start+i]=base.scale(1+lift);
                 }
             }
@@ -120,7 +123,7 @@ final class GlobeRelief {
         double south=rise(b+l)*(1-tx)+rise(b+r)*tx;
         return north*(1-ty)+south*ty;
     }
-    private double elevation(Vec3 v) {
+    private int elevation(Vec3 v) {
         double x=v.x(),y=v.y(),z=v.z(),peak=sample(x,y,z);
         if(peak==0) return 0;
         // Filter in object space before snapping the contours so the
@@ -131,7 +134,7 @@ final class GlobeRelief {
         // Six steps from 95 to 275 metres above sea level. Keep a flat
         // field exactly on a contour together despite interpolation error.
         int band=Math.min(6,(int)((h+26+1e-9)/36));
-        return band*Math.min(.17,.09*amount)/6;
+        return band;
     }
 
     private static int interval(double axis) {
@@ -188,7 +191,7 @@ final class GlobeRelief {
     void draw(MapRaster.Camera camera,GlobeChartInk ink,int size,int[] pixels,double[] depth) {
         if(tiles.length==0) return;
         var view=new View(camera,ink,size,pixels,depth);
-        for(Tile tile:tiles) view.draw(tile,points,tones);
+        for(Tile tile:tiles) view.draw(tile,points,tones,levels);
     }
 
     /** Scratch space for one projected tile. Project each vertex once, then
@@ -213,7 +216,7 @@ final class GlobeRelief {
             shaded=camera.style().hillshade();
         }
 
-        void draw(Tile tile,Vec3[] points,byte[] tones) {
+        void draw(Tile tile,Vec3[] points,byte[] tones,byte[] levels) {
             double limit=size*.5/scale+tile.radius;
             if(Math.abs(tile.center.dot(right))>limit||Math.abs(tile.center.dot(down))>limit) return;
             for(int j=0;j<=tile.height;j++) for(int i=0;i<=tile.width;i++) {
@@ -227,12 +230,15 @@ final class GlobeRelief {
                 int cell=Long.numberOfTrailingZeros(cells);
                 int a=cell/TILE*ROW+cell%TILE,i=tile.start+cell/TILE*STRIDE+cell%TILE;
                 double light=shaded?LIGHT[tones[i]]:1;
-                triangle(tile.face,a,a+1,a+ROW+1,light);
-                triangle(tile.face,a,a+ROW+1,a+ROW,light);
+                triangle(tile.face,a,a+1,a+ROW+1,light,levels[i],levels[i+1],levels[i+STRIDE+1]);
+                triangle(tile.face,a,a+ROW+1,a+ROW,light,levels[i],levels[i+STRIDE+1],levels[i+STRIDE]);
             }
         }
 
-        void triangle(int face,int a,int b,int c,double light) {
+        void triangle(int face,int a,int b,int c,double light,int hA,int hB,int hC) {
+            // A cell can contain a flat triangle next to a riser. Use the
+            // triangle's actual vertex heights, never a lighting threshold.
+            boolean wall=hA!=hB||hA!=hC;
             double bx=x[b]-x[a],by=y[b]-y[a],cx=x[c]-x[a],cy=y[c]-y[a];
             double area=bx*cy-by*cx;
             if(area<=1e-11) return;
@@ -252,9 +258,11 @@ final class GlobeRelief {
                     int at=py*size+px;
                     if(d<=depth[at]+1e-11) continue;
                     double sx=(px+.5-size*.5)/scale;
-                    int color=ink.paint(right.x()*sx+down.x()*sy+eye.x()*d,
-                            right.y()*sx+down.y()*sy+eye.y()*d,
-                            right.z()*sx+down.z()*sy+eye.z()*d,face);
+                    double wx=right.x()*sx+down.x()*sy+eye.x()*d;
+                    double wy=right.y()*sx+down.y()*sy+eye.y()*d;
+                    double wz=right.z()*sx+down.z()*sy+eye.z()*d;
+                    int color=wall?ink.cliff(wx,wy,wz,face,hA+wb*(hB-hA)+wc*(hC-hA))
+                            :ink.top(wx,wy,wz,face,hA);
                     depth[at]=d;
                     pixels[at]=light==1?color:MapRaster.shade(color,light);
                 }

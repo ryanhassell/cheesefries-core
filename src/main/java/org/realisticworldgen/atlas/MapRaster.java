@@ -71,7 +71,7 @@ public final class MapRaster {
         if(size<MIN_TEXTURE||size>MAX_TEXTURE) throw new IllegalArgumentException("Map texture size outside budget");
         this.size=size;this.camera=camera;style=camera.style;pixels=reuse!=null&&reuse.length==size*size?reuse:new int[size*size];
         engraving=!camera.regional&&camera.layer==Layer.RELIEF&&style.palette()==MapStyle.Palette.NATURAL&&style.hillshade()
-                ?new GlobeEngraving(camera.side,camera.sea,style,pixelsAcross(chunks()*16.0)):null;
+                ?new GlobeEngraving(camera.side,camera.sea,style,pixelsAcross(chunks()*16.0),camera.zoom>=GlobeChartInk.CLOSE_ZOOM):null;
         double[] spare=SPARE_DEPTH.getAndSet(null);
         depth=spare!=null&&spare.length>=pixels.length?spare:new double[pixels.length];
         Arrays.fill(depth,0,pixels.length,-Double.MAX_VALUE);
@@ -714,11 +714,18 @@ public final class MapRaster {
     }
     private static boolean chartVisible(Camera camera,GlobeRelief terrain,Vec3 point) {
         Vec3 ray=MapCamera.unrotate(new Vec3(0,0,-1),camera.yaw,camera.pitch);
-        return chartDistance(terrain,point.subtract(ray.scale(4)),ray)>=4-1e-8;
+        Vec3 origin=point.subtract(ray.scale(4));
+        double cube=chartCubeLimit(origin,ray),limit=4-1e-8;
+        // Raised triangles can only shorten the hit distance. A pin already behind
+        // the cube is hidden, but a silhouette beyond its edge still needs the mesh.
+        return cube>=limit&&terrain.hit(origin,ray,cube)>=limit;
+    }
+    private static double chartCubeLimit(Vec3 origin,Vec3 ray) {
+        double t=cubeHitDistance(origin.x(),origin.y(),origin.z(),ray.x(),ray.y(),ray.z());
+        return Double.isFinite(t)?t:Double.POSITIVE_INFINITY;
     }
     private static double chartDistance(GlobeRelief terrain,Vec3 origin,Vec3 ray) {
-        double t=cubeHitDistance(origin.x(),origin.y(),origin.z(),ray.x(),ray.y(),ray.z());
-        return terrain.hit(origin,ray,Double.isFinite(t)?t:Double.POSITIVE_INFINITY);
+        return terrain.hit(origin,ray,chartCubeLimit(origin,ray));
     }
     private static final class Probe {
         final int size;final Camera camera;Probe(int size,Camera camera) {this.size=size;this.camera=camera;}
@@ -1074,10 +1081,23 @@ public final class MapRaster {
     }
     /** What each colour on a layer means, for the on-screen legend. */
     public static List<Legend> legend(Layer layer,MapStyle style) {
+        return legend(layer,style,false);
+    }
+    /** Only the painted Globe chart uses GlobePaint. A partial survey, a
+     * regional map and the accessibility palettes keep their own key. */
+    public static List<Legend> legend(Layer layer,MapStyle style,boolean paintedGlobe) {
         var p=style.palette();var list=new ArrayList<Legend>();
         switch(layer) {
-            case RELIEF -> {list.add(new Legend("Land (surface, biome, elevation)",0xff7fa35f));list.add(new Legend("Water",0xff3f76a4));list.add(new Legend("Known depth",BATHYMETRY_RAMPS[p.ordinal()][2]));
-                list.add(new Legend("River / lake",style.river()));list.add(new Legend("Snow / ice",0xfff4f8fb));list.add(new Legend("Coastline",style.coast()));}
+            case RELIEF -> {
+                boolean painted=paintedGlobe&&p==MapStyle.Palette.NATURAL;
+                list.add(new Legend("Land (surface, biome, elevation)",painted?GlobePaint.pigment(1,40):0xff7fa35f));
+                list.add(new Legend("Water",painted?GlobePaint.pigment(0,-32):0xff3f76a4));
+                list.add(new Legend("Known depth",painted?GlobePaint.pigment(0,-100):BATHYMETRY_RAMPS[p.ordinal()][2]));
+                list.add(new Legend("River / lake",painted&&style.river()==PlanetMapPalette.RIVER
+                        ?GlobePaint.pigment(2,0):style.river()));
+                list.add(new Legend("Snow / ice",painted?GlobePaint.pigment(1,275):0xfff4f8fb));
+                list.add(new Legend("Coastline",painted?GlobePaint.strand(false,true,style.coast()):style.coast()));
+            }
             case BIOME -> list.add(new Legend("Client biome tint",0xff7fb238));
             case TEMPERATURE -> {list.add(new Legend("Cold",TEMPERATURE_RAMPS[p.ordinal()][0]));list.add(new Legend("Mild",TEMPERATURE_RAMPS[p.ordinal()][1]));list.add(new Legend("Hot",TEMPERATURE_RAMPS[p.ordinal()][2]));}
             case PRECIPITATION -> {list.add(new Legend("Dry",PRECIPITATION_RAMPS[p.ordinal()][0]));list.add(new Legend("Moderate",PRECIPITATION_RAMPS[p.ordinal()][1]));list.add(new Legend("Wet",PRECIPITATION_RAMPS[p.ordinal()][2]));}

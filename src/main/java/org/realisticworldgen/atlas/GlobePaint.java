@@ -87,25 +87,25 @@ final class GlobePaint {
     // end in pixel steps, with no interpolated colors across a biome edge.
     static int pigment(int kind,int h) {
         if(kind==0) {
-            if(h>=-10) return 0xff7cdbb4;
-            if(h>=-24) return 0xff42c29f;
-            if(h>=-46) return 0xff1f9f91;
-            if(h>=-78) return 0xff117c7c;
-            if(h>=-124) return 0xff155c6a;
-            return 0xff1b4356;
+            if(h>=-10) return 0xff74bdce;
+            if(h>=-24) return 0xff4e98c8;
+            if(h>=-46) return 0xff3676c3;
+            if(h>=-78) return 0xff315da5;
+            if(h>=-124) return 0xff284886;
+            return 0xff213561;
         }
-        if(kind==2) return 0xff38b29d;
-        if(kind==5) return h<40?0xff9cc9bd:h<95?0xffc5dacc:h<167?0xfff4e9c8:0xfffff3d5;
-        if(h>=275) return 0xfffff1c9;
-        if(h>=239) return 0xffd4d6c4;
-        if(h>=203) return 0xffbc7854;
-        if(h>=167) return 0xff9c5443;
-        if(h>=131) return 0xffc87c45;
-        if(h>=95) return 0xffde9d4e;
+        if(kind==2) return 0xff478fd0;
+        if(kind==5) return h<40?0xff97bbba:h<95?0xffbdd6dc:h<167?0xffe1edf6:0xfff7fbff;
+        if(h>=275) return 0xfff1f7ff;
+        if(h>=239) return 0xffc4cfda;
+        if(h>=203) return 0xff989997;
+        if(h>=167) return 0xff827c75;
+        if(h>=131) return 0xff906c51;
+        if(h>=95) return 0xff9c8751;
         return switch(kind) {
-            case 3 -> h<30?0xfff6cf74:h<65?0xffe8ac50:0xffc9803e;
-            case 4 -> h<26?0xff69a858:h<58?0xff498c54:0xff356f50;
-            default -> h<32?0xffc5cd65:h<64?0xffa7bb55:0xffc6ac4c;
+            case 3 -> h<30?0xffe8daa3:h<65?0xffd6bf87:0xffbd925f;
+            case 4 -> h<26?0xff649142:h<58?0xff467c3d:0xff366544;
+            default -> h<32?0xff94bc54:h<64?0xff81ab49:0xff93a64c;
         };
     }
 
@@ -113,38 +113,63 @@ final class GlobePaint {
     // the next square only to choose the stroke, never as a smooth gradient.
     static int slope(int kind,int h,int light) {
         if(light==0||kind==0||kind==2) return pigment(kind,h);
-        if(kind==5||h>=239) return light>0?0xfffff3d1:0xff88a7ac;
+        if(kind==5||h>=239) return light>0?0xfffbfdff:0xff95aecb;
         if(h>=95) {
-            if(light>0) return h>=203?0xfff3be76:0xfff4b85c;
-            if(h>=167) return 0xff744448;
-            return 0xff9d5140;
+            if(light>0) return h>=203?0xffccc9ba:0xffc4a273;
+            if(h>=167) return 0xff545564;
+            return 0xff664d3a;
         }
-        if(kind==4) return light>0?0xff83bd55:0xff276452;
-        if(kind==3) return light>0?0xffffdf87:0xffdb9347;
-        return light>0?0xffdfd36c:0xff839847;
+        if(kind==4) return light>0?0xff77a447:0xff2b543d;
+        if(kind==3) return light>0?0xfff3e1ab:0xffb88c57;
+        return light>0?0xffb1cb67:0xff58823b;
     }
 
     static int strand(boolean water,boolean sun,int coast) {
-        // A golden line of sand with a single contrasting sea-side keyline.
+        // A pale line of sand with a single contrasting sea-side keyline.
         // A custom coastline swatch always takes precedence on land.
-        if(water) return sun?0xff9be8c0:0xff144f59;
+        if(water) return sun?0xffa2dae0:0xff244a7f;
         if(coast!=0xfff3e3b5) return coast;
-        return sun?0xffffdc72:0xffefad44;
+        return sun?0xfff5e5aa:0xffd3be87;
     }
 
-    int decorate(int base,int x,int y,boolean water) {
+    // Rows run along the rock, not down the projected surface. The broad
+    // bands retain their height throughout a spin, including at cube folds.
+    private static final String[] ROCK={
+        "dd..rrr.....dd..", "..dd...rrrr....r",
+        "...r..dd.....r..", "rr.......rr.....",
+        "....dd........rr", "rr.....rr.dd....",
+        "...r.dd.....rr..", "..d.....rr.....d",
+        "r....rr....d..rr", "...d....rr......",
+        "....rrr....dd...", "rr.....dd.....rr"};
+    private static final int[] WALL={
+        0xff76614f,0xff89705b,0xff8f7b69,0xff867974,
+        0xff857d76,0xff9a9187,0xff8e8e8b,0xff999998,
+        0xff929aa3,0xffabb2b8,0xffa6b4c3,0xffc7d5e0};
+    static int cliff(double x,double y,double z,double level) {
+        int row=Math.clamp((int)(level*2),0,WALL.length-1);
+        int col=((int)Math.floor(x*100)+(int)Math.floor(y*100)+(int)Math.floor(z*100))&15;
+        return switch(ROCK[row].charAt(col)) {
+            case 'r' -> MapRaster.shade(WALL[row],1.07);
+            case 'd' -> MapRaster.shade(WALL[row],.91);
+            default -> WALL[row];
+        };
+    }
+
+    int decorate(int base,int x,int y,boolean water,boolean close) {
         byte mark=ink[y*WIDTH+x];
         if(mark==0||mark=='.'||water!=(mark=='f'||mark=='t'||mark=='s')) return base;
+        // Only the dune hatch remains legible on the overview.
+        if(!close && mark!='l' && mark!='g' && mark!='r') return base;
         return switch(mark) {
-            case 'l' -> 0xfff5d78c;
-            case 'g' -> 0xffd49a56;
-            case 'r' -> 0xffa85935;
-            case 'a' -> 0xffd8dc65;
-            case 'e' -> 0xff4c9957;
-            case 'p' -> 0xff174c40;
-            case 'f' -> MapRaster.mix(base,0xffc9f5cf,.82);
-            case 't' -> MapRaster.mix(base,0xff66dcb6,.74);
-            case 's' -> MapRaster.mix(base,0xff13445a,.65);
+            case 'l' -> 0xfffff2bf;
+            case 'g' -> 0xffcfb578;
+            case 'r' -> 0xff99653f;
+            case 'a' -> 0xffafd868;
+            case 'e' -> 0xff5e953f;
+            case 'p' -> 0xff203f2e;
+            case 'f' -> MapRaster.mix(base,0xffbcdeee,.82);
+            case 't' -> MapRaster.mix(base,0xff76b6db,.74);
+            case 's' -> MapRaster.mix(base,0xff19305a,.65);
             default -> base;
         };
     }

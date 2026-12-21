@@ -30,18 +30,25 @@ class IllustratedGlobeTests {
         return new MapRaster.Scene(cells,List.of());
     }
 
-    @Test void flatFieldsCarryTheirOwnMarksThroughAHalfTurn() {
+    private static MapRaster.Camera close(double yaw,double pitch) {
+        return new MapRaster.Camera(false,yaw,pitch,1.75,0,0,SIDE,SIDE,63,MapRaster.Layer.RELIEF,
+                STYLE,LEVEL,MapProjection.wrapped(SIDE));
+    }
+
+    @Test void closeFieldsCarryTheirOwnMarksThroughAHalfTurn() {
         var scene=fields(false,63);
-        int[] front=MapRaster.render(SIZE,view(false,0,0,MapRaster.Layer.RELIEF),scene);
+        int[] far=MapRaster.render(SIZE,view(false,0,0,MapRaster.Layer.RELIEF),scene);
+        int[] front=MapRaster.render(SIZE,close(0,0),scene);
         // This pair of camera angles rolls the visible face by 180 degrees without changing
         // the viewing direction. The same geographic point lands at the opposite pixel.
-        int[] rolled=MapRaster.render(SIZE,view(false,Math.PI,Math.PI,MapRaster.Layer.RELIEF),scene);
+        int[] rolled=MapRaster.render(SIZE,close(Math.PI,Math.PI),scene);
         int[] region=MapRaster.render(SIZE,view(true,0,0,MapRaster.Layer.RELIEF),scene);
         for(int side:new int[]{-1,1}) {
             int changed=0,mismatches=0;
             for(int y=MID-48;y<MID+48;y++) for(int d=36;d<68;d++) {
                 int i=y*SIZE+MID+side*d;
                 // Interior only. Neither slopes, coast ink nor cube edges can supply the variation.
+                assertEquals(far[i],far[i+7*SIZE],"overview should have no trees or waves");
                 if(front[i]!=front[i+7*SIZE]) changed++;
                 if(front[i]!=rolled[front.length-1-i]) mismatches++;
                 assertEquals(region[MID*SIZE+MID+side*48],region[i],"regional field acquired globe ink");

@@ -11,12 +11,14 @@ final class GlobeEngraving {
     private final int side,sea;
     private final MapStyle style;
     private final double nib;
+    private final boolean close;
     private final int[] paint=new int[9],water=new int[9],height=new int[9];
     private int gx=Integer.MIN_VALUE,gz,seed;
     private double left,top,width;
     private boolean wood,ice;
 
-    GlobeEngraving(int side,int sea,MapStyle style,double across) {
+    GlobeEngraving(int side,int sea,MapStyle style,double across,boolean close) {
+        this.close=close;
         this.side=side;
         this.sea=sea;
         this.style=style;
@@ -83,14 +85,14 @@ final class GlobeEngraving {
         if(ocean==1) {
             if(coast<.115) base=mix(base,0xff153f57,.54);
             else if(coast<.235) base=mix(base,0xff87c9c2,.44);
-            else if(!ice) base=waves(ix,iy,base);
+            else if(close&&!ice) base=waves(ix,iy,base);
         } else if(coast<.15) base=mix(base,PEN,.56);
         else if(coast<.24) base=mix(base,PAPER,.48);
         else {
             double h=known?mid*height[4]+wa*height[a]+wb*height[b]+wc*height[c]:height[4];
             if(h>26&&h%42<3) base=mix(base,0xff735130,.36);
             if(h>62&&light<.995&&((ix+2*iy)&7)==0) base=mix(base,PEN,.27);
-            if((seed&3)!=0&&wood) {
+            if(close&&(seed&3)!=0&&wood) {
                 int sx=(int)(u*16)-6-((seed>>>4)&3),sy=(int)(v*8)-3-((seed>>>6)&1);
                 if((seed&8)!=0||Math.abs(sx)<=2) base=grove(sx,sy,base);
             }

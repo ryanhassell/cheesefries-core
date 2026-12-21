@@ -23,6 +23,30 @@ class GlobeChartTests {
         return MapRaster.renderGlobe(257,view,new MapRaster.Scene(List.of(),List.of()),null,chart);
     }
 
+    @Test void onlyThePaintedNaturalReliefKeyUsesChartSwatches() {
+        var relief=MapRaster.Layer.RELIEF;
+        var natural=MapStyle.defaults();
+        var survey=MapRaster.legend(relief,natural);
+        var painted=MapRaster.legend(relief,natural,true);
+        assertEquals(survey.stream().map(MapRaster.Legend::label).toList(),
+                painted.stream().map(MapRaster.Legend::label).toList());
+        assertEquals(0xff3f76a4,survey.get(1).color());
+        assertEquals(GlobePaint.pigment(1,40),painted.get(0).color());
+        assertEquals(GlobePaint.pigment(1,275),painted.get(4).color());
+        assertEquals(GlobePaint.pigment(0,-32),painted.get(1).color());
+        assertEquals(GlobePaint.pigment(0,-100),painted.get(2).color());
+        assertEquals(GlobePaint.pigment(2,0),painted.get(3).color());
+        assertEquals(GlobePaint.strand(false,true,natural.coast()),painted.get(5).color());
+        var custom=natural.withColor("river",0xff104678).withColor("coast",0xffdd9854);
+        assertEquals(custom.river(),MapRaster.legend(relief,custom,true).get(3).color());
+        assertEquals(custom.coast(),MapRaster.legend(relief,custom,true).get(5).color());
+        for(var palette:MapStyle.Palette.values()) for(var layer:MapRaster.Layer.values()) {
+            if(layer==relief&&palette==MapStyle.Palette.NATURAL) continue;
+            var style=MapStyle.defaults(palette);
+            assertEquals(MapRaster.legend(layer,style),MapRaster.legend(layer,style,true));
+        }
+    }
+
     @Test void riversAreCloseInspectionDetailOnlyAndFadeWithZoom() {
         var plain=field(1,false);
         var river=field(1,true);
@@ -49,6 +73,21 @@ class GlobeChartTests {
             var path=new GlobeChart.River(new int[]{-384,0,384},new int[]{0,0,0},weight);
             var chart=new GlobeChart(4096,63,false,64,plain.land(),plain.height(),List.of(path));
             assertEquals(weight==1,Arrays.equals(reference,draw(chart,2.2,0,style)));
+        }
+    }
+
+    @Test void treesAndWavesWaitForTheDetailedSheet() {
+        for(int kind:new int[]{0,4}) {
+            var chart=field(kind,false);
+            for(double zoom:new double[]{1,1.7499,1.75,2.2,1}) {
+                var ink=pen(chart,zoom,MapStyle.defaults());
+                int base=GlobePaint.pigment(kind,kind==0?-38:18);
+                int marks=0;
+                for(int y=112;y<208;y++) for(int x=266;x<374;x++)
+                    if(texel(ink,(x+.5)/640,(y+.5)/320)!=base) marks++;
+                if(zoom<1.75) assertEquals(0,marks);
+                else assertTrue(marks>25,"Missing close marks in field "+kind);
+            }
         }
     }
 
@@ -84,6 +123,28 @@ class GlobeChartTests {
         return ink.paint(Math.sin(lon),Math.tan((.5-v)*Math.PI),Math.cos(lon),4);
     }
 
+    @Test void rockFacesNeverSampleProjectedWaterAndLowlandMarks() {
+        for(double zoom:new double[]{1,2.2}) {
+            var style=MapStyle.defaults();
+            var sea=pen(field(0,false),zoom,style);
+            var grove=pen(field(4,true),zoom,style);
+            var snow=pen(field(6,false),zoom,style);
+            for(int row=0;row<12;row++) {
+                double h=(row+.5)*.5;
+                for(int x=-10;x<=10;x++) {
+                    double wx=x*.01;
+                    int rock=GlobePaint.cliff(wx,0,1,h);
+                    assertEquals(rock,sea.cliff(wx,0,1,4,h));
+                    assertEquals(rock,grove.cliff(wx,0,1,4,h));
+                    assertEquals(rock,snow.cliff(wx,0,1,4,h));
+                }
+            }
+            assertNotEquals(sea.paint(0,0,1,4),sea.top(0,0,1,4,3));
+            assertEquals(GlobePaint.pigment(6,167),sea.top(0,0,1,4,3));
+            assertNotEquals(sea.cliff(0,0,1,4,.4),sea.cliff(0,0,1,4,5.8));
+        }
+    }
+
     @Test void naturalPigmentsStayDiscreteAcrossADeepWaterGradient() {
         var sea=field(0,false);
         for(int i=0;i<sea.height().length;i++) sea.height()[i]=(short)(63-3*(i%64));
@@ -93,7 +154,16 @@ class GlobeChartTests {
         // depth ramp should produce exactly the six sea pigments.
         for(int x=0;x<GlobePaint.WIDTH;x++) colors.add(texel(ink,(x+.5)/GlobePaint.WIDTH,.07));
         assertEquals(6,colors.size());
-        for(int color:colors) assertTrue((color>>8&255)>(color>>16&255));
+        for(int color:colors) {
+            int r=color>>16&255,g=color>>8&255,b=color&255;
+            assertTrue(b>g && g>r,"Overworld blue should dominate every sea band");
+        }
+        int previous=256;
+        for(int h:new int[]{-4,-15,-32,-60,-100,-150}) {
+            int blue=GlobePaint.pigment(0,h)&255;
+            assertTrue(blue<previous,"Deep water must darken");
+            previous=blue;
+        }
     }
 
     @Test void coastlineCanBeRecoloredOrHiddenWithoutChangingTheTerrain() {

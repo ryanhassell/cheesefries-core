@@ -92,4 +92,72 @@ class RiverProjectionOrderTests {
             assertTrue(tested>0,top.name());
         }
     }
+
+    /** Original soft-coordinate scan. Always displace every foot before testing its distance. */
+    private static double fullSoft(RiverNetwork r,int slot,SmallMeanders.Entry e,long p,
+                                   double x,double z,double band,int[] counts) {
+        x=RiverNetwork.unwrap(r.smGrid(),x,r.smX(slot,0));
+        z=RiverNetwork.unwrap(r.smGrid(),z,r.smZ(slot,0));
+        double nearest=Math.sqrt(RiverNetwork.distanceSquared(p)),sum=0,weights=0;
+        double radius=(nearest+band)*1.000001,reject=radius*radius;
+        double reach=radius+e.maxLat*1.01+1e-6;
+        for(int j=0;j<STEPS;j++) {
+            double ax=r.smX(slot,j),az=r.smZ(slot,j),vx=r.smX(slot,j+1)-ax,vz=r.smZ(slot,j+1)-az;
+            double s=Noise.clamp(((x-ax)*vx+(z-az)*vz)/(vx*vx+vz*vz),0,1);
+            double fx=ax+vx*s,fz=az+vz*s,ex=x-fx,ez=z-fz;
+            double lateral=e==SmallMeanders.NONE?r.smLegacyLateral(slot,(j+s)/STEPS):e.lateral((j+s)/STEPS);
+            if(lateral!=0) {
+                if(e!=SmallMeanders.NONE) {double[] n=r.smNormal(slot,j,s);fx+=n[0]*lateral;fz+=n[1]*lateral;}
+                else {double len=Math.sqrt(vx*vx+vz*vz);fx-=vz/len*lateral;fz+=vx/len*lateral;}
+            }
+            double dx=x-fx,dz=z-fz;
+            if(e!=SmallMeanders.NONE) {
+                counts[0]++;
+                if(e.maxLat==0||ex*ex+ez*ez>reach*reach) {
+                    counts[1]++;
+                    if(e.maxLat==0)assertTrue(lateral==0);
+                    else assertTrue(dx*dx+dz*dz>=reject);
+                }
+            }
+            if(dx*dx+dz*dz>=reject)continue;
+            double weight=1-Noise.clamp((Math.hypot(dx,dz)-nearest)/band,0,1);
+            weight*=weight;sum+=weight*(j+s)/STEPS;weights+=weight;
+        }
+        return Noise.clamp(weights>0?sum/weights:RiverNetwork.parameter(p),0,1);
+    }
+
+    @Test void softStationMatchesFullScanAtJoinsBandEdgesAndSeams() {
+        for(var top:new PlanetConfig.Topology[]{PlanetConfig.Topology.BOUNDED,PlanetConfig.Topology.WRAPPED}) {
+            var grid=new PlanetGrid(new PlanetConfig(4096,32,8,.7,1,.45,63,top,true));
+            int start=top==PlanetConfig.Topology.BOUNDED?12:0;
+            var r=network(847,grid,start,start);
+            int[] counts=new int[2];
+            for(boolean legacy:new boolean[]{false,true}) {
+                if(legacy)r.clearSmallMeanders();
+                for(int slot=0;slot<r.smSlots();slot++) {
+                    int cell=r.smCell(slot);
+                    if(r.migrated(cell))continue;
+                    var e=legacy?SmallMeanders.NONE:r.smallMeanders().entry(slot);
+                    double spread=1+.9*r.smBraid(slot)+1.1*r.smAnastomosis(slot);
+                    double band=Math.max(.5,r.width(cell)*spread*.25)/r.smCellWidth();
+                    for(int j=0;j<=STEPS;j++) {
+                        double x=r.smX(slot,j),z=r.smZ(slot,j);
+                        for(double offset:new double[]{0,band,-band,2*band,-2*band,.25,-.25}) {
+                            double u=x+offset;
+                            for(double gx:new double[]{Math.nextDown(u),u,Math.nextUp(u)}) {
+                                double gz=z-offset*.5;
+                                if(top==PlanetConfig.Topology.WRAPPED&&offset!=0) {gx+=grid.n;gz-=grid.n;}
+                                long p=r.project(cell,gx,gz);
+                                double expected=fullSoft(r,slot,e,p,gx,gz,band,counts);
+                                assertEquals(Double.doubleToRawLongBits(expected),
+                                             Double.doubleToRawLongBits(r.softParameter(cell,p,gx,gz)));
+                            }
+                        }
+                    }
+                }
+            }
+            assertTrue(counts[1]>0,top.name());
+            System.out.printf("%s soft station: %d/%d cached lateral lookups avoidable%n",top,counts[1],counts[0]);
+        }
+    }
 }

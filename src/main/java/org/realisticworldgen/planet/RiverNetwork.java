@@ -1476,14 +1476,23 @@ public final class RiverNetwork {
         // A segment a full band further away than the nearest one weighs exactly zero, and zero adds nothing
         // to either sum, so the same squared-distance rejection as valley() applies — with the same one part
         // in a million of margin, so nothing borderline is rejected without being measured properly.
-        double reject=(nearest+band)*1.000001;reject*=reject;
+        double radius=(nearest+band)*1.000001,reject=radius*radius;
+        // A unit normal moves the foot by at most the largest interpolated knot or the
+        // legacy swing (the two sine weights sum to one). Pad as in project() for rounding.
+        double swing=served!=null?served.maxLat:Math.abs(amp[r]);
+        double reach=radius+swing*1.01+1e-6,limit=reach*reach;
         for(int j=0;j<STEPS;j++) {
             double ax=x[base+j],az=z[base+j],vx=x[base+j+1]-ax,vz=z[base+j+1]-az;
             double s=Noise.clamp(((gx-ax)*vx+(gz-az)*vz)/(vx*vx+vz*vz),0,1);
-            double fx=ax+vx*s,fz=az+vz*s,lateral=served!=null?served.lateral((j+s)/STEPS):legacyLateral(r,(j+s)/STEPS);
-            if(lateral!=0) {
-                if(served!=null) {double[] n=smoothNormal(base,j,s);fx+=n[0]*lateral;fz+=n[1]*lateral;}
-                else {double len=Math.sqrt(vx*vx+vz*vz);fx-=vz/len*lateral;fz+=vx/len*lateral;}
+            double fx=ax+vx*s,fz=az+vz*s;
+            if(swing!=0) {
+                double ex=gx-fx,ez=gz-fz;
+                if(ex*ex+ez*ez>limit)continue;
+                double lateral=served!=null?served.lateral((j+s)/STEPS):legacyLateral(r,(j+s)/STEPS);
+                if(lateral!=0) {
+                    if(served!=null) {double[] n=smoothNormal(base,j,s);fx+=n[0]*lateral;fz+=n[1]*lateral;}
+                    else {double len=Math.sqrt(vx*vx+vz*vz);fx-=vz/len*lateral;fz+=vx/len*lateral;}
+                }
             }
             double dx=gx-fx,dz=gz-fz;
             if(dx*dx+dz*dz>=reject) continue;

@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.70
+# Cheesefries’ Core 0.14.71
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -6,13 +6,13 @@ A shared library for finite planet worlds. Core builds the terrain model that Wo
 
 Core by itself leaves the vanilla world picker unchanged. Add World Generator to create a planet.
 
-The relief globe holds its 640×320 artwork through ordinary zoom levels. Close inspection at 1.75× uses a 1280×640 chart. Jade seas meet golden coasts. High ground rises in six steps, with sunlit rock faces and blue shadows. Major rivers fade into the terrain between 1.85× and 2.15× while the landmarks stay in place.
+The relief globe holds its 640×320 artwork through ordinary zoom levels. Close inspection at 1.75× uses a 1280×640 chart. Deep blue seas meet sandy coasts. Grass and spruce give way to stone and snow. Only the close chart shows trees and waves. Cliff faces have their own stone strata. High ground rises in six steps, with sunlit rock faces and blue shadows. Major rivers fade into the terrain between 1.85× and 2.15× while the landmarks stay in place. On the natural relief view, the legend uses the same grass, water, ocean depth, snow and sand colors as the painted Globe.
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.70.
+Core can run alone. To generate planets, add World Generator 0.15.71.
 
-Place `cheesefries-core-0.14.70.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.71.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -20,7 +20,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.70 · World Generator 0.15.70 · Biomes 0.6.70 · Mobs 0.62.70 · Weather & Effects 0.1.70
+Core 0.14.71 · World Generator 0.15.71 · Biomes 0.6.71 · Mobs 0.62.71 · Weather & Effects 0.1.71
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

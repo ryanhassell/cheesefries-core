@@ -78,6 +78,55 @@ class GlobeReliefTests {
         assertNull(MapRaster.unproject(SIZE,view,0,0,chart));
     }
 
+    @Test void rearPinsLeaveRaisedFrontPinsAndPixelsAlone() {
+        byte[] land=new byte[32*32];
+        short[] heights=new short[land.length];
+        Arrays.fill(land,(byte)6);
+        Arrays.fill(heights,(short)(SEA+320));
+        var chart=new GlobeChart(SIDE,SEA,false,32,land,heights,List.of());
+        var view=camera(0,0,1);
+        var front=new java.util.ArrayList<MapRaster.Marker>();
+        var mixed=new java.util.ArrayList<MapRaster.Marker>();
+        for(int z=-336;z<=336;z+=96) for(int x=-336;x<=336;x+=96) {
+            int rear=x<0?x+SIDE/2:x-SIDE/2;
+            assertEquals(1,MapRaster.screen(SIZE,view,x,z,SEA,chart)[3]);
+            assertEquals(0,MapRaster.screen(SIZE,view,rear,z,SEA,chart)[3]);
+            var pin=new MapRaster.Marker(x,z,0xff006699,MapRaster.Marker.Shape.WAYPOINT,0);
+            front.add(pin);
+            mixed.add(pin);
+            mixed.add(new MapRaster.Marker(rear,z,0xffff0044,MapRaster.Marker.Shape.SPAWN,0));
+        }
+        int[] expected=MapRaster.renderGlobe(SIZE,view,new MapRaster.Scene(List.of(),front),null,chart);
+        assertFalse(Arrays.equals(draw(chart,view),expected));
+        assertArrayEquals(expected,MapRaster.renderGlobe(SIZE,view,new MapRaster.Scene(List.of(),mixed),null,chart));
+    }
+
+    @Test void markerProjectionMatchesFullTerraceScanInsideAndBeyondCube() {
+        var chart=ridge(320);
+        var terrain=GlobeRelief.of(chart,1);
+        var ray=new Vec3(0,0,-1);
+        int beyond=0;
+        for(double zoom:new double[]{1,1.75,2.15}) {
+            var view=new MapRaster.Camera(false,0,0,zoom,0,0,SIDE,SIDE,SEA,
+                    MapRaster.Layer.RELIEF,MapStyle.defaults().withRelief(1),2,MapProjection.bounded(SIDE));
+            double scale=SIZE*MapCamera.GLOBE_SCALE*zoom;
+            for(int x:new int[]{-2048,-1536,-512,0,448,480,496,512,528,544,576,1536,2047})
+                for(int z:new int[]{-2048,-192,0,192,2047}) {
+                    var point=terrain.point(view.surface().direction(x,z));
+                    var origin=point.subtract(ray.scale(4));
+                    // Looking straight down -Z, the front slab is at Z=1. Run the
+                    // complete pre-shortcut mesh query even for a hidden anchor.
+                    boolean inside=Math.abs(point.x())<=1&&Math.abs(point.y())<=1;
+                    double t=terrain.hit(origin,ray,inside?origin.z()-1:Double.POSITIVE_INFINITY);
+                    boolean visible=t>=4-1e-8;
+                    if(!inside&&visible)beyond++;
+                    assertArrayEquals(new double[]{SIZE*.5+point.x()*scale,SIZE*.5-point.y()*scale,
+                            point.z(),visible?1:0},MapRaster.screen(SIZE,view,x,z,SEA,chart));
+                }
+        }
+        assertTrue(beyond>0);
+    }
+
     @Test void turningAcrossARidgeDoesNotOpenHolesInTheCube() {
         var chart=ridge(320);
         for(double yaw:new double[]{-.36,.01,.66,Math.PI-1e-4}) {
@@ -110,6 +159,6 @@ class GlobeReliefTests {
         Arrays.fill(land,(byte)6);
         var art=new GlobePaint(land,64);
         for(int y=0;y<GlobePaint.WIDTH/2;y++) for(int x=0;x<GlobePaint.WIDTH;x++)
-            assertEquals(0xffe1c68b,art.decorate(0xffe1c68b,x,y,false));
+            assertEquals(0xffe1c68b,art.decorate(0xffe1c68b,x,y,false,true));
     }
 }

@@ -9,7 +9,7 @@ final class GlobeChartInk {
     // One face spans a quarter turn, or 160 painted squares at the equator.
     // Keep these anchored to longitude and latitude while the cube turns.
     private static final int WIDTH=GlobePaint.WIDTH;
-    private static final double CLOSE_ZOOM=1.75;
+    static final double CLOSE_ZOOM=1.75;
     // A replaced chart can finish drawing on another worker. Only make the
     // larger sheet and the river field on a close inspection of this chart.
     private static volatile Plate last;
@@ -167,7 +167,7 @@ final class GlobeChartInk {
         detail=close*close*(3-2*close);
         streams=detail==0||chart.rivers().isEmpty()?null:plate.streams();
         channel=plate.palette==MapStyle.Palette.NATURAL&&style.river()==PlanetMapPalette.RIVER
-                ?0xff156b70:style.river();
+                ?0xff284f97:style.river();
     }
 
     private int channelWash(int base,double u,double v,double above,boolean coast,int kind) {
@@ -181,7 +181,7 @@ final class GlobeChartInk {
         double core=Math.clamp((ink-.28+.16*mouth)*1.65,0,1);
         if(plate.palette!=MapStyle.Palette.NATURAL) return mix(base,channel,strength*core);
         double bank=Math.min(1,ink*3)*(1-core);
-        int paper=mix(base,0xff78ab82,.24*strength*bank);
+        int paper=mix(base,0xff78a372,.24*strength*bank);
         return mix(paper,channel,.72*strength*core);
     }
 
@@ -203,7 +203,22 @@ final class GlobeChartInk {
         if(x<0) t=1-t;
         return Math.copySign(t,y);
     }
+    private int faceLight(int color,int face) {
+        return shade(color,facing[face]>.76?1:facing[face]>.32?.88:.76);
+    }
+
+    // Only exposed rock belongs on terrace sides. Measure courses up the
+    // wall and anchor the flecks in the planet's frame, independent of yaw.
+    int cliff(double x,double y,double z,int face,double level) {
+        if(plate.ornaments==null) return Plate.contrast(6,(int)(95+36*level),plate.palette);
+        return faceLight(GlobePaint.cliff(x,y,z,level),face);
+    }
+
     int paint(double x,double y,double z,int face) {
+        return top(x,y,z,face,0);
+    }
+
+    int top(double x,double y,double z,int face,int level) {
         double u=.5+angle(x,z)*.5;
         double v=.5-angle(y,Math.sqrt(x*x+z*z));
         int sx=Math.min(sheet.width-1,(int)(u*sheet.width));
@@ -211,6 +226,13 @@ final class GlobeChartInk {
         int i=sy*sheet.width+sx,kind=sheet.kinds[i]&127,base=sheet.ground[i];
         boolean shore=sheet.kinds[i]<0,water=wet(kind)==1;
         int above=sheet.above[i];
+        // A raised cap may project over a lower coast at a sampled edge.
+        // No beach, wave, stream or lowland symbol can sit on that lip.
+        if(level>0) {
+            int h=95+(level-1)*36;
+            if(plate.ornaments==null) return water?Plate.contrast(6,h,plate.palette):base;
+            return faceLight(water||above<85?GlobePaint.pigment(6,h):base,face);
+        }
         if(shore&&style.coastlines()) {
             if(plate.ornaments==null) return style.coast();
             base=GlobePaint.strand(water,sheet.litCoast[i],style.coast());
@@ -221,7 +243,7 @@ final class GlobeChartInk {
             base=channelWash(base,(sx+.5)/sheet.width,(sy+.5)/sheet.height,above,shore,kind);
         if(plate.ornaments==null) return base;
         if(sheet.width!=WIDTH) {sx>>=1;sy>>=1;}
-        base=plate.ornaments.decorate(base,sx,sy,water);
-        return shade(base,facing[face]>.76?1:facing[face]>.32?.88:.76);
+        base=plate.ornaments.decorate(base,sx,sy,water,sheet.width!=WIDTH);
+        return faceLight(base,face);
     }
 }
