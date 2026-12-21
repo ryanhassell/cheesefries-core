@@ -271,13 +271,15 @@ public final class MapRaster {
     // HashMap those are twenty-odd boxed-Long hashes a cell, which is most of the frame. On a contiguous grid they are
     // array indices instead. A partly explored atlas is not contiguous, so the map stays as the fallback.
     private Placed[] cells;
+    private Vertex[] projected;
     private double[] cornerCache;
     private boolean[] cornerKnown;
     private int gridX0,gridZ0,gridW,gridH;
     private void buildGrid() {
         if(index.isEmpty()) return;
-        int minX=Integer.MAX_VALUE,maxX=Integer.MIN_VALUE,minZ=Integer.MAX_VALUE,maxZ=Integer.MIN_VALUE;
+        int minX=Integer.MAX_VALUE,maxX=Integer.MIN_VALUE,minZ=Integer.MAX_VALUE,maxZ=Integer.MIN_VALUE,fullCount=0;
         for(var p:index.values()) {
+            if(p.full) fullCount++;
             minX=Math.min(minX,p.gx);maxX=Math.max(maxX,p.gx);
             minZ=Math.min(minZ,p.gz);maxZ=Math.max(maxZ,p.gz);
         }
@@ -286,6 +288,9 @@ public final class MapRaster {
         if(w<=0||h<=0||w*h>(1L<<21)||w*h<index.size()) return;
         gridX0=minX-1;gridZ0=minZ-1;gridW=(int)w;gridH=(int)h;
         cells=new Placed[gridW*gridH];
+        // Only cache dense globe meshes. A sparse survey can span millions of empty slots.
+        if(!camera.regional && cells.length<=2*Math.min(fullCount,AtlasStore.MAX_POINTS))
+            projected=new Vertex[cells.length];
         cornerCache=new double[gridW*gridH];cornerKnown=new boolean[gridW*gridH];
         for(var p:index.values()) cells[(p.gz-gridZ0)*gridW+(p.gx-gridX0)]=p;
     }
@@ -327,6 +332,13 @@ public final class MapRaster {
         return p.x>camera.centerX+reach||p.z>camera.centerZ+reach
                 ||p.x+p.width<camera.centerX-reach||p.z+p.width<camera.centerZ-reach;
     }
+    // Full cells share the same corner height and position for this raster only.
+    // Partial samples, overlay strokes and wall bases have independent heights.
+    private Vertex meshCorner(int slot,double x,double z,double height) {
+        Vertex v=projected[slot];
+        if(v==null) projected[slot]=v=world(x,z,height);
+        return v;
+    }
     private void cell(Placed p) {
         if(camera.regional&&outside(p,camera.span/size)) return;
         var s=p.sample;int color=color(s,camera.layer,style,camera.sea);
@@ -343,7 +355,14 @@ public final class MapRaster {
             }
         }
         double x0=p.x,z0=p.z,x1=p.x+p.width,z1=p.z+p.width;
-        Vertex a=world(x0,z0,h00),b=world(x1,z0,h10),c=world(x1,z1,h11),d=world(x0,z1,h01);
+        Vertex a,b,c,d;
+        if(projected!=null && p.full) {
+            int nw=slot(p.gx,p.gz);
+            a=meshCorner(nw,x0,z0,h00);b=meshCorner(nw+1,x1,z0,h10);
+            c=meshCorner(nw+gridW+1,x1,z1,h11);d=meshCorner(nw+gridW,x0,z1,h01);
+        } else {
+            a=world(x0,z0,h00);b=world(x1,z0,h10);c=world(x1,z1,h11);d=world(x0,z1,h01);
+        }
         if(camera.regional) regionalCell(a,b,c,d,color,s00,s10,s11,s01);
         else {
             // On a globe the shared corners can be far below either cell's peak.
