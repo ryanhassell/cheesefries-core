@@ -49,11 +49,47 @@ public final class FlankMarginCaves {
     private final PaleoBaseLevels paleo;
     private final WaterTable table;
     private final int sea;
-    private final List<Body> bodies;
-    private final Map<Long,List<Body>> index=new HashMap<>();
+    private volatile List<Body> bodies;
     private final Held[] columns=new Held[8192];
-    private final Set<Long> accessRoute=new HashSet<>();
-    private final Map<Long,Set<Long>> validatedRoutes=new HashMap<>();
+    private final int regionShift;
+    private static final int PAD=64;
+    private final Map<Long,District> regions=new HashMap<>();
+    private record Site(int cell,int stage,long id,double level,double[] land,double[] low) {}
+    private record Layout(List<Body> bodies,Map<Long,List<Body>> chunks,Set<Long> routes) {}
+    private static final Layout EMPTY=new Layout(List.of(),Map.of(),Set.of());
+
+    // A district contains every site that can compete for spacing or touch a
+    // chamber in it, transitively. The forest is flattened before publication.
+    private final class District {
+        District parent=this;
+        final List<Site> sites=new ArrayList<>();
+        volatile Layout ready;
+        District root() {
+            District d=this;
+            while(d.parent!=d) {d.parent=d.parent.parent;d=d.parent;}
+            return d;
+        }
+        Layout layout() {
+            var value=ready;
+            if(value!=null)return value;
+            synchronized(this) {
+                if(ready!=null)return ready;
+                var made=new ArrayList<Body>();
+                var routes=new HashSet<Long>();
+                var index=new HashMap<Long,List<Body>>();
+                for(var site:sites) {
+                    var route=new HashSet<Long>();
+                    Body body=build(site,route);
+                    if(body==null||!spaced(body,made))continue;
+                    made.add(body);routes.addAll(route);
+                    for(long chunk:body.chunks())index.computeIfAbsent(chunk,unused->new ArrayList<>()).add(body);
+                }
+                // A failed build leaves no partially published index or routes.
+                ready=made.isEmpty()?EMPTY:new Layout(made,index,routes);
+                return ready;
+            }
+        }
+    }
 
     public static FlankMarginCaves of(PlanetModel model) {
         var held=model.derived(FlankMarginCaves.class);
@@ -62,7 +98,10 @@ public final class FlankMarginCaves {
 
     private FlankMarginCaves(PlanetModel model) {
         this.model=model;paleo=PaleoBaseLevels.of(model);table=WaterTable.of(model);sea=model.config.seaLevel();
-        var made=new ArrayList<Body>();
+        // Keep even the coarsest custom grid bounded to at most 4 x 4 bins
+        // per site: the endpoints are at most two cell widths apart.
+        regionShift=Math.max(7,32-Integer.numberOfLeadingZeros((int)Math.ceil(model.config.cellWidth())-1));
+        var candidates=new ArrayList<Site>();
         for(int cell=0;cell<model.grid.count;cell++) {
             // The height contour must belong to an actual coastal drainage basin. Without this reach test every
             // mountain contour at an old sea elevation could pretend to be a shoreline, including closed basins.
@@ -70,16 +109,34 @@ public final class FlankMarginCaves {
             for(int stage=1;stage<paleo.stageCount();stage++) {
                 long id=Noise.mix(model.seed^SALT^(long)cell*0x9E3779B97F4A7C15L^(long)stage*0xC2B2AE3D27D4EB4FL);
                 if(Noise.unit(id)>.12) continue;
-                Body body=build(cell,stage,id);if(body==null) continue;
-                if(!spaced(body,made)) {validatedRoutes.remove(body.id);continue;}
-                made.add(body);accessRoute.addAll(validatedRoutes.getOrDefault(body.id,Set.of()));validatedRoutes.remove(body.id);
+                var site=site(cell,stage,id);
+                if(site==null)continue;
+                candidates.add(site);
+                // The mouth is within 1.5 of the land-low segment, the centre
+                // within another 24. A lobe shifts by <11, radius <=16, plus
+                // SHELL+2 and rounding. PAD covers both a touching neighbour
+                // (1.5+24+11+16+4+1+1) and spacing (1.5+24+SPACING/2).
+                // The bins align with chunks, so each chunk sees one district.
+                var district=new District();
+                int x0=region(Math.min(site.land[0],site.low[0])-PAD),x1=region(Math.max(site.land[0],site.low[0])+PAD);
+                int z0=region(Math.min(site.land[1],site.low[1])-PAD),z1=region(Math.max(site.land[1],site.low[1])+PAD);
+                for(int z=z0;z<=z1;z++)for(int x=x0;x<=x1;x++) {
+                    var other=regions.putIfAbsent(key(x,z),district);
+                    if(other!=null)other.root().parent=district;
+                }
             }
         }
-        bodies=List.copyOf(made);
-        for(var body:bodies) for(long chunk:body.chunks()) index.computeIfAbsent(chunk,unused->new ArrayList<>()).add(body);
+        regions.replaceAll((k,d)->d.root());
+        // Retain the original global cell/stage order within each independent scan.
+        for(var s:candidates)regions.get(key(region(s.land[0]),region(s.land[1]))).sites.add(s);
+    }
+    private int region(double value) {return (int)Math.floor(value)>>regionShift;}
+    private Layout layout(int x,int z) {
+        var d=regions.get(key(x>>regionShift,z>>regionShift));
+        return d==null?EMPTY:d.layout();
     }
 
-    private Body build(int cell,int stage,long id) {
+    private Site site(int cell,int stage,long id) {
         var grid=model.grid;int face=grid.face(cell);double level=paleo.coastalLevel(cell,stage);
         // A shoreline is a high point beside ground below the old sea on the same unfolded face. The same level is
         // used on both ends: it is the sea surface which cut this particular uplifted piece of rock.
@@ -91,7 +148,11 @@ public final class FlankMarginCaves {
             double[] p=grid.block(face,grid.x(next),grid.z(next));double d=Math.hypot(p[0]-land[0],p[1]-land[1]);
             if(d>model.config.cellWidth()*2||d>=least) continue;least=d;low=p;
         }
-        if(low==null) return null;
+        return low==null?null:new Site(cell,stage,id,level,land,low);
+    }
+    private Body build(Site site,Set<Long> route) {
+        int cell=site.cell,stage=site.stage;long id=site.id;
+        double level=site.level;double[] land=site.land,low=site.low;
         double nx=land[0]-low[0],nz=land[1]-low[1],length=Math.hypot(nx,nz);if(length<1) return null;nx/=length;nz/=length;
         double hx=land[0],hz=land[1],lx=low[0],lz=low[1];
         for(int i=0;i<14;i++) {
@@ -132,7 +193,7 @@ public final class FlankMarginCaves {
         body=new Body(id,cell,stage,level,host,waterLevel,mouthX,mouthZ,centreX,centreZ,nx,nz,neck,lobes,state,
                 minX,minY,minZ,maxX,maxY,maxZ);
         var spans=new ValidationSpans(body);
-        return contained(body,spans)&&valid(body,spans)?body:null;
+        return contained(body,spans)&&valid(body,spans,route)?body:null;
     }
 
     private Outlet outlet(Body body) {
@@ -183,14 +244,23 @@ public final class FlankMarginCaves {
         return false;
     }
 
-    public List<Body> bodies() {return bodies;}
+    public List<Body> bodies() {
+        var all=bodies;
+        if(all==null) {
+            var ordered=new ArrayList<Body>();
+            for(var district:new HashSet<>(regions.values()))ordered.addAll(district.layout().bodies);
+            ordered.sort(Comparator.comparingInt(Body::sourceCell).thenComparingInt(Body::stage));
+            bodies=all=List.copyOf(ordered);
+        }
+        return all;
+    }
     public List<Body> nearChunk(int minX,int minZ) {
         if(Math.floorMod(minX,16)!=0||Math.floorMod(minZ,16)!=0) throw new IllegalArgumentException("not a chunk minimum");
-        var found=index.get(key(Math.floorDiv(minX,16),Math.floorDiv(minZ,16)));return found==null?List.of():List.copyOf(found);
+        var found=layout(minX,minZ).chunks.get(key(Math.floorDiv(minX,16),Math.floorDiv(minZ,16)));return found==null?List.of():List.copyOf(found);
     }
     public boolean touches(int minX,int minZ) {return !nearChunk(minX,minZ).isEmpty();}
     public boolean claims(int x,int y,int z) {return code(x,y,z)!=KEEP;}
-    public boolean accessRoute(int x,int y,int z) {return accessRoute.contains(voxel(x,y,z));}
+    public boolean accessRoute(int x,int y,int z) {return layout(x,z).routes.contains(voxel(x,y,z));}
     public boolean owns(int x,int y,int z) {
         if(claims(x,y,z)) return true;
         // The seaward neighbour of a mouth is the registered physical connection, not missing shell. Preserve its
@@ -281,7 +351,7 @@ public final class FlankMarginCaves {
         }
     }
 
-    private boolean valid(Body body,ValidationSpans check) {
+    private boolean valid(Body body,ValidationSpans check,Set<Long> route) {
         int sx=body.maxX-body.minX+1,sy=body.maxY-body.minY+1,sz=body.maxZ-body.minZ+1,plane=sx*sz;
         boolean[] feet=new boolean[plane*sy];int[] parent=new int[feet.length];Arrays.fill(parent,-2);
         var queue=new ArrayDeque<Integer>();var target=new HashSet<Integer>();boolean entrance=false,roofed=false;
@@ -304,11 +374,11 @@ public final class FlankMarginCaves {
         while(!queue.isEmpty()) {
             int v=queue.removeFirst();
             if(target.contains(v)) {
-                var route=new HashSet<Long>();for(int at=v;at>=0;at=parent[at]) {
+                for(int at=v;at>=0;at=parent[at]) {
                     int yi=at/plane,c=at%plane,zi=c/sx,xi=c%sx;
                     int x=body.minX+xi,y=body.minY+yi,z=body.minZ+zi;route.add(voxel(x,y,z));route.add(voxel(x,y+1,z));
                 }
-                validatedRoutes.put(body.id,Set.copyOf(route));return true;
+                return true;
             }
             int yi=v/plane,c=v%plane,zi=c/sx,xi=c%sx;
             if(xi>0) enqueue(v,v-1,feet,seen,parent,queue);if(xi+1<sx) enqueue(v,v+1,feet,seen,parent,queue);
@@ -355,7 +425,7 @@ public final class FlankMarginCaves {
         for(var l:body.lobes) {double dx=x-l.x,dz=z-l.z,u=(dx*body.inwardX+dz*body.inwardZ)/l.inward,v=(dx*tx+dz*tz)/l.tangent;if(u*u+v*v<.45) return true;}
         return false;
     }
-    private List<Body> at(int x,int z) {var found=index.get(key(Math.floorDiv(x,16),Math.floorDiv(z,16)));return found==null?List.of():found;}
+    private List<Body> at(int x,int z) {var found=layout(x,z).chunks.get(key(Math.floorDiv(x,16),Math.floorDiv(z,16)));return found==null?List.of():found;}
     private static double along(Body b,int x,int z) {
         double ex=b.centreX-b.mouthX,ez=b.centreZ-b.mouthZ;
         return Noise.clamp(((x+.5-b.mouthX)*ex+(z+.5-b.mouthZ)*ez)/(ex*ex+ez*ez),0,1);

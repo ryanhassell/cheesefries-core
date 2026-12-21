@@ -65,9 +65,10 @@ public final class MapRaster {
     private final MapStyle style;
     private final Map<Long,Placed> index=new HashMap<>();
     private int triangles,lines;
-    private MapRaster(int size,Camera camera) {
+    private MapRaster(int size,Camera camera) {this(size,camera,null);}
+    private MapRaster(int size,Camera camera,int[] reuse) {
         if(size<MIN_TEXTURE||size>MAX_TEXTURE) throw new IllegalArgumentException("Map texture size outside budget");
-        this.size=size;this.camera=camera;style=camera.style;pixels=new int[size*size];
+        this.size=size;this.camera=camera;style=camera.style;pixels=reuse!=null&&reuse.length==size*size?reuse:new int[size*size];
         double[] spare=SPARE_DEPTH.getAndSet(null);
         depth=spare!=null&&spare.length>=pixels.length?spare:new double[pixels.length];
         Arrays.fill(depth,0,pixels.length,-Double.MAX_VALUE);
@@ -80,9 +81,17 @@ public final class MapRaster {
         return render(size,camera,new Scene(points,markers));
     }
     public static int[] render(int size,Camera camera,Scene scene) {return prepare(size,camera,scene,AtlasStore.MAX_POINTS).pixels;}
+    /** The caller exclusively owns reuse. A matching array is completely repainted and returned. */
+    public static int[] render(int size,Camera camera,Scene scene,int[] reuse) {
+        return prepare(size,camera,scene,AtlasStore.MAX_POINTS,reuse).pixels;
+    }
     /** R472: the whole planet drawn from its own coarse fields on the loading screen, never sent over the network: up to
      *  {@link #PLANET_POINTS} points, four times a survey's budget, so the map is 128 cells across. */
     public static int[] renderPlanet(int size,Camera camera,Scene scene) {return prepare(size,camera,scene,PLANET_POINTS).pixels;}
+    /** Same ownership as render with a reusable output, retaining the larger planet budget. */
+    public static int[] renderPlanet(int size,Camera camera,Scene scene,int[] reuse) {
+        return prepare(size,camera,scene,PLANET_POINTS,reuse).pixels;
+    }
     public static int[] renderPlanet(int size,Camera camera,Scene scene,int limit) {
         return prepare(size,camera,scene,Math.min(MAX_PLANET_POINTS,limit)).pixels;
     }
@@ -240,9 +249,12 @@ public final class MapRaster {
     public static final int MAX_DENSE_POINTS=512*512;
     public static Stats measure(int size,Camera camera,Scene scene) {var r=prepare(size,camera,scene,AtlasStore.MAX_POINTS);return new Stats(r.index.size(),r.triangles,r.lines);}
     private static MapRaster prepare(int size,Camera camera,Scene scene,int limit) {
+        return prepare(size,camera,scene,limit,null);
+    }
+    private static MapRaster prepare(int size,Camera camera,Scene scene,int limit,int[] reuse) {
         if(scene.points().size()>limit) throw new IllegalArgumentException("Too many map points");
         if(scene.markers().size()>512) throw new IllegalArgumentException("Too many map markers");
-        var raster=new MapRaster(size,camera);
+        var raster=new MapRaster(size,camera,reuse);
         if(camera.regional) raster.regionGrid();else raster.globe();
         raster.place(scene.points());
         raster.buildGrid();
