@@ -307,16 +307,6 @@ public final class WeatherFrame {
         int r = Math.max(0, radiusCells);
         int size = 2 * r + 1;
         int ox = centreX - r, oz = centreZ - r;
-        byte[] g = new byte[size * size * CELL_BYTES];
-        boolean wrapped = f.topology == PlanetConfig.Topology.WRAPPED;
-        for (int j = 0; j < size; j++) {
-            int gz = mapIndex(oz + j, f.cellsZ, wrapped);
-            for (int i = 0; i < size; i++) {
-                int gx = mapIndex(ox + i, f.cellsX, wrapped);
-                System.arraycopy(f.grid, (gz * f.cellsX + gx) * CELL_BYTES, g,
-                        (j * size + i) * CELL_BYTES, CELL_BYTES);
-            }
-        }
         // The window box in blocks: the outer edges of its first and last cells (block x of grid x is (gx + 0.5)·Δ − side/2).
         double side = f.globalCellsX * f.cellWidth;
         double bx0 = (ox + 0.5) * f.cellWidth - side / 2, bx1 = (ox + size - 0.5) * f.cellWidth - side / 2;
@@ -334,10 +324,49 @@ public final class WeatherFrame {
             double margin = v.isCyclone() ? SYSTEM_MARGIN_BLOCKS : CELL_MARGIN_BLOCKS;
             if (inside(v.x(), v.z(), bx0, bx1, bz0, bz1, margin)) vortices.add(v);
         }
-        return new WeatherFrame(f.step, f.tick, f.sourceId, ox, oz, size, size, f.globalCellsX, f.globalCellsZ,
-                f.cellWidth, f.topology, f.health,
-                f.seasonPhase, f.sunFrac, g, cells.toArray(new CellRec[0]), systems.toArray(new SysRec[0]),
-                vortices.toArray(new VortexRec[0]), f.clamped, f.motionScale);
+        return new WeatherFrame(f, ox, oz, size, cells, systems, vortices);
+    }
+
+    /** A window owns its grid and the lists selected for this particular consumer. */
+    private WeatherFrame(WeatherFrame f, int ox, int oz, int size, List<CellRec> cells, List<SysRec> systems,
+                         List<VortexRec> vortices) {
+        step = f.step;
+        tick = f.tick;
+        sourceId = f.sourceId;
+        originX = ox;
+        originZ = oz;
+        cellsX = cellsZ = size;
+        globalCellsX = f.globalCellsX;
+        globalCellsZ = f.globalCellsZ;
+        cellWidth = f.cellWidth;
+        topology = f.topology;
+        health = f.health;
+        seasonPhase = f.seasonPhase;
+        sunFrac = f.sunFrac;
+        clamped = f.clamped;
+        motionScale = f.motionScale;
+        vortexVelocities = null; // The precise wind codec looks these up by id on the full frame.
+        this.cells = cells.toArray(new CellRec[0]);
+        this.systems = systems.toArray(new SysRec[0]);
+        this.vortices = vortices.isEmpty() ? NO_VORTICES : vortices.toArray(new VortexRec[0]);
+
+        grid = new byte[size * size * CELL_BYTES];
+        boolean wrapped = topology == PlanetConfig.Topology.WRAPPED;
+        boolean contiguous = ox >= 0 && ox <= f.cellsX - size;
+        for (int j = 0; j < size; j++) {
+            int gz = mapIndex(oz + j, f.cellsZ, wrapped);
+            if (contiguous) {
+                System.arraycopy(f.grid, (gz * f.cellsX + ox) * CELL_BYTES, grid, j * size * CELL_BYTES,
+                        size * CELL_BYTES);
+            } else {
+                // Clamp or wrap each column, including windows wider than the planet.
+                for (int i = 0; i < size; i++) {
+                    int gx = mapIndex(ox + i, f.cellsX, wrapped);
+                    System.arraycopy(f.grid, (gz * f.cellsX + gx) * CELL_BYTES, grid,
+                            (j * size + i) * CELL_BYTES, CELL_BYTES);
+                }
+            }
+        }
     }
 
     private static boolean inside(double x, double z, double x0, double x1, double z0, double z1, double margin) {
@@ -405,7 +434,7 @@ public final class WeatherFrame {
 
     /** Prefer previously sent cells still within reach. The prior ids must be sorted like the frame's cell list. */
     static WeatherFrame packetWindow(WeatherFrame f, int centreX, int centreZ, boolean vortexSlot, int[] previous) {
-        WeatherFrame w = window(f, centreX, centreZ, NEAR_RADIUS);
+        // Select directly from the full frame. The ordinary window uses a different, uncapped box filter.
         double cx = f.blockX(centreX), cz = f.blockZ(centreZ);
         double side = f.globalCellsX * f.cellWidth;
         boolean wrapped = f.topology == PlanetConfig.Topology.WRAPPED;
@@ -413,7 +442,7 @@ public final class WeatherFrame {
         List<SysRec> systems = nearest(f.systems, cx, cz, side, wrapped, PACKET_SYSTEM_REACH, PACKET_MAX_SYSTEMS);
         cells.sort(java.util.Comparator.comparingInt(CellRec::idLow));
         systems.sort(java.util.Comparator.comparingInt(SysRec::idLow));
-        VortexRec[] vortices = NO_VORTICES;
+        List<VortexRec> vortices = List.of();
         if (vortexSlot && f.vortices.length > 0) {
             List<VortexRec> cyclones = new ArrayList<>(), tornadoes = new ArrayList<>();
             for (VortexRec v : f.vortices) (v.isCyclone() ? cyclones : tornadoes).add(v);
@@ -422,11 +451,10 @@ public final class WeatherFrame {
             picked.addAll(nearest(tornadoes.toArray(new VortexRec[0]), cx, cz, side, wrapped,
                     VortexParams.PACKET_TORNADO_REACH, VortexParams.PACKET_MAX_TORNADOES));
             picked.sort(java.util.Comparator.comparingInt(VortexRec::idLow).thenComparingInt(VortexRec::kind));
-            vortices = picked.toArray(new VortexRec[0]);
+            vortices = picked;
         }
-        return new WeatherFrame(w.step, w.tick, w.sourceId, w.originX, w.originZ, w.cellsX, w.cellsZ, w.globalCellsX,
-                w.globalCellsZ, w.cellWidth, w.topology, w.health, w.seasonPhase, w.sunFrac, w.grid,
-                cells.toArray(new CellRec[0]), systems.toArray(new SysRec[0]), vortices, w.clamped, w.motionScale);
+        return new WeatherFrame(f, centreX - NEAR_RADIUS, centreZ - NEAR_RADIUS, 2 * NEAR_RADIUS + 1,
+                cells, systems, vortices);
     }
 
     private static <T> List<T> nearest(T[] records, double cx, double cz, double side, boolean wrapped, double reach,

@@ -113,18 +113,23 @@ public final class AtlasReveal {
      *  store holds, so a viewer without a grant sees what they saw before. Samples are made in parallel on the calling
      *  pool. */
     public static List<AtlasStore.Cell> window(List<AtlasStore.Cell> recorded,AtlasReveal grant,int sideChunks,int level,int centerX,int centerZ,Samples samples) {
+        return window(recorded,grant,sideChunks,level,centerX,centerZ,false,samples);
+    }
+    public static List<AtlasStore.Cell> window(List<AtlasStore.Cell> recorded,AtlasReveal grant,int sideChunks,int level,
+                                                int centerX,int centerZ,boolean wrapped,Samples samples) {
         if(grant.isEmpty()) return recorded;
         int size=1<<level,n=(sideChunks+size-1)/size,half=sideChunks/2;
-        int[] origin=AtlasStore.viewOrigin(sideChunks,centerX,centerZ,level);
+        int[] origin=AtlasStore.viewOrigin(sideChunks,centerX,centerZ,level,wrapped);
         var byCell=new HashMap<Long,AtlasStore.Cell>();
         for(var cell:recorded) byCell.put(key((cell.sample().chunkX()+half)>>level,(cell.sample().chunkZ()+half)>>level),cell);
-        int x0=origin[0],z0=origin[1],x1=Math.min(n,x0+64),z1=Math.min(n,z0+64);
+        int width=Math.min(64,n);
         long full=1L<<(2*level);
-        var slots=new AtlasStore.Cell[Math.max(0,(x1-x0)*(z1-z0))];
+        var slots=new AtlasStore.Cell[width*width];
         record Want(int slot,int chunkX,int chunkZ,long explored) {}
         var wants=new ArrayList<Want>();
-        for(int z=z0;z<z1;z++) for(int x=x0;x<x1;x++) {
-            int slot=(z-z0)*(x1-x0)+(x-x0);
+        for(int row=0;row<width;row++) for(int col=0;col<width;col++) {
+            int x=AtlasStore.viewIndex(origin[0],n,col),z=AtlasStore.viewIndex(origin[1],n,row);
+            int slot=row*width+col;
             var held=byCell.get(key(x,z));
             if(held!=null&&held.explored()==full) {slots[slot]=held;continue;}
             var footprint=new Region(x*size-half,z*size-half,Math.min((x+1)*size,sideChunks)-1-half,Math.min((z+1)*size,sideChunks)-1-half);

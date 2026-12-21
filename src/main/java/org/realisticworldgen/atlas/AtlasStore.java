@@ -56,6 +56,27 @@ public final class AtlasStore implements AutoCloseable {
         int cz=Math.clamp(Math.floorDiv(centerBlockZ,16)+sideChunks/2,0,sideChunks-1)/size;
         return new int[]{Math.clamp(cx-32,0,Math.max(0,n-64)),Math.clamp(cz-32,0,Math.max(0,n-64))};
     }
+    public static int[] viewOrigin(int sideChunks,int centerBlockX,int centerBlockZ,int level,boolean wrapped) {
+        if(!wrapped) return viewOrigin(sideChunks,centerBlockX,centerBlockZ,level);
+        int size=1<<level,n=(sideChunks+size-1)/size;
+        if(n<=64) return new int[]{0,0};
+        return new int[]{wrappedStart(centerBlockX,sideChunks,size,n),wrappedStart(centerBlockZ,sideChunks,size,n)};
+    }
+    private static int wrappedStart(int block,int chunks,int size,int n) {
+        int offset=Math.floorMod((long)block+chunks*8,chunks*16);
+        int start=offset/(16*size)-32;
+        // A full-width view can intersect 65 cells. At a seam keep the larger
+        // of its two partial edge cells. Leave interior windows unchanged.
+        if((start<0||start>=n-64)&&offset%(16*size)>=8*size) start++;
+        return Math.floorMod(start,n);
+    }
+
+    // Emit the wrapped prefix first so sparse pages retain the canonical
+    // row-major order used by binary search, without sorting or extra reads.
+    static int viewIndex(int start,int n,int index) {
+        int prefix=n<=64?0:Math.max(0,start+64-n);
+        return index<prefix?index:start+index-prefix;
+    }
     public void record(AtlasSample sample) throws IOException {
         int x=sample.chunkX()+sideChunks/2,z=sample.chunkZ()+sideChunks/2;
         if(x<0||z<0||x>=sideChunks||z>=sideChunks) return;
@@ -124,10 +145,15 @@ public final class AtlasStore implements AutoCloseable {
     }
     public long explored() throws IOException {var root=get(levels,0,0);return root==null?0:root.explored;}
     public List<Cell> view(int centerBlockX,int centerBlockZ,int level) throws IOException {
+        return view(centerBlockX,centerBlockZ,level,false);
+    }
+    public List<Cell> view(int centerBlockX,int centerBlockZ,int level,boolean wrapped) throws IOException {
         if(level<0||level>levels) throw new IllegalArgumentException("Invalid atlas LOD");
-        int size=1<<level,n=(sideChunks+size-1)/size;int[] origin=viewOrigin(sideChunks,centerBlockX,centerBlockZ,level);
+        int size=1<<level,n=(sideChunks+size-1)/size,width=Math.min(64,n);
+        int[] origin=viewOrigin(sideChunks,centerBlockX,centerBlockZ,level,wrapped);
         var result=new ArrayList<Cell>();
-        for(int z=origin[1];z<Math.min(n,origin[1]+64);z++) for(int x=origin[0];x<Math.min(n,origin[0]+64);x++) {
+        for(int row=0;row<width;row++) for(int col=0;col<width;col++) {
+            int x=viewIndex(origin[0],n,col),z=viewIndex(origin[1],n,row);
             var cell=get(level,x,z);if(cell!=null) result.add(cell);
         }
         return List.copyOf(result);

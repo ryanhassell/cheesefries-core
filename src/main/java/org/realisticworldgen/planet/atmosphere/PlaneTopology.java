@@ -49,13 +49,13 @@ final class PlaneTopology implements AtmosTopology {
     @Override public double blockZ(double gz) { return (finite(gz) + 0.5) * cellWidth - half; }
 
     @Override public double[] separation(double ax, double az, double bx, double bz) {
-        double dx = finite(bx) - finite(ax);
-        double dz = finite(bz) - finite(az);
-        if (wrapped) {
-            dx -= side * Math.rint(dx / side);
-            dz -= side * Math.rint(dz / side);
-        }
-        return new double[] {dx, dz};
+        return new double[] {axisDelta(ax, bx), axisDelta(az, bz)};
+    }
+
+    double axisDelta(double from, double to) {
+        double d = finite(to) - finite(from);
+        if (wrapped) d -= side * Math.rint(d / side);
+        return d;
     }
 
     @Override public double[] wrap(double x, double z) {

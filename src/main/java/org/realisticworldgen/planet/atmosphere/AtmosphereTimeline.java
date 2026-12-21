@@ -20,7 +20,8 @@ import java.util.function.Consumer;
  * <h2>Pair, extrapolation, hold</h2>
  * The pair is the two held frames with {@code t_a <= wt < t_b}; before the oldest it is the oldest pair at {@code alpha 0};
  * past the newest it is the newest pair with the grid gather advected upwind by the lateness and the cells dead-reckoning,
- * both for at most {@link WeatherSampler#DEAD_RECKON_TICKS} (1,200). Only a lateness beyond that, or a re-anchor, holds:
+ * both for at most {@link WeatherSampler#DEAD_RECKON_TICKS} (1,200). A confirmed stale snapshot instead holds at
+ * the newest frame once the clock reaches its end. For ordinary lateness beyond the limit or a re-anchor,
  * the view stands still (field, storms and {@link #steeringAt} all read 0 motion) at newest + 1,200 or the pre-jump view
  * until a usable frame arrives. A jump window already in hand starts the blend immediately. The old view fades as a layer
  * (cells, cover and rain glide), {@link #BLEND_TICKS} ticks of the scalar blend run, and {@link #generation()} is bumped.
@@ -294,6 +295,7 @@ public final class AtmosphereTimeline {
     // A healthy point can precede the first post-pause window. Once precipitation
     // has fully faded, neither the held pair nor its outgoing layer can restore it.
     private long expiredThrough = Long.MIN_VALUE;
+    private long recoveryWaitStart = Long.MIN_VALUE;
 
     // display state
     private Probe camProbe, feetProbe;
@@ -405,6 +407,12 @@ public final class AtmosphereTimeline {
         double waterNeutral = waterNeutral();
         FadeSurface next = p.surfaceValid() ? new FadeSurface(p, waterNeutral, held.getLast().frame) : null;
         int stale = p.staleTicks();
+        // A client can drain the final stale points and the first healthy one before
+        // its next advance. Remember the confirmed expiry of the outgoing hold.
+        if (holding && stale >= STALE_FADE_TICKS && (heldHb == null || heldHb.clock == null
+                || p.clock().serverGameTime() >= heldHb.clock.serverGameTime())) {
+            expiredThrough = heldSel.b.tick;
+        }
         correcting(() -> {
             // A paused tick can receive a backlog. Only its final target can have
             // positive weight. Keep at most one blend per tick of the fade window.
@@ -581,9 +589,18 @@ public final class AtmosphereTimeline {
         feetLoss = feetProbe == camProbe ? camLoss : easedLoss(feetProbe, feetLoss, dg);
         if (!layers.isEmpty() && g - fadeStart >= fadeLen) layers.clear();
         Held newest = held.get(held.size() - 1);
-        boolean late = wt - newest.frame.tick > WeatherSampler.DEAD_RECKON_TICKS;
-        boolean entering = !holding && (reanchorHold || late);
+        // A positive stale age means the server has stopped advancing the field. Keep
+        // interpolating through its published bracket, then hold at the same endpoint.
+        // A stale point sent before a newer window cannot certify that window as paused.
+        boolean staleEnd = pointStale > 0 && wt >= newest.frame.tick
+                && (newest.clock == null || lastPoint.clock().serverGameTime() >= newest.clock.serverGameTime());
+        boolean late = staleEnd || wt - newest.frame.tick > WeatherSampler.DEAD_RECKON_TICKS;
+        // A pause can first be reported after the ordinary extrapolation hold began.
+        boolean entering = holding
+                ? staleEnd && !reanchorHold && (heldSel.extrap > 0 || newest.frame.tick > heldSel.b.tick)
+                : reanchorHold || late;
         if (entering) {
+            recoveryWaitStart = Long.MIN_VALUE;
             holding = true;
             layers.clear();
             blendStartGame = Double.NEGATIVE_INFINITY;
@@ -592,7 +609,7 @@ public final class AtmosphereTimeline {
                 // A window carries its own clock. Inserting it may have pruned the entire pre-sleep pair
                 // before this tick. Freeze the pair that actually reached the player.
                 layerSel(heldSel, now.frameA(), now.frameB(), now.weatherTick(), now.extrapolateTicks());
-            } else if (shownValid) {
+            } else if (shownValid && !staleEnd) {
                 select(newest.frame.tick + WeatherSampler.DEAD_RECKON_TICKS, false, heldSel);
             } else {
                 select(wt, true, heldSel);
@@ -617,6 +634,14 @@ public final class AtmosphereTimeline {
         // another packet would freeze the new view for an extra publishing interval.
         boolean resume = holding && !late && newest.frame.tick > heldSel.b.tick
                 && (!reanchorHold || newest.frame.tick >= reanchorBracket);
+        // After a fully faded pause, a usable window can beat its healthy point.
+        // Starting the blend while the stale factor is zero would fade the
+        // incoming shower twice when the healthy point arrives.
+        // Allow one point interval from the first usable window, even on resends.
+        if (resume && pointStale > 0 && heldSel.b.tick <= expiredThrough) {
+            if (recoveryWaitStart == Long.MIN_VALUE) recoveryWaitStart = gameTime;
+            resume = gameTime < recoveryWaitStart || g - recoveryWaitStart >= WindowSchedule.POINT_TICKS;
+        }
         // A sleep clock or its first usable window can arrive after a stall. The
         // jump blend starts from the outgoing view, not the new pair's offsets.
         // Age that view through the missed game ticks only, never the skipped night.
@@ -634,6 +659,10 @@ public final class AtmosphereTimeline {
             blendStartGame = shownValid ? g : Double.NEGATIVE_INFINITY;
             System.arraycopy(shownCam, 0, fromCam, 0, N);
             System.arraycopy(shownFeet, 0, fromFeet, 0, N);
+            if (heldSel.b.tick <= expiredThrough) {
+                clearPrecipitation(fromCam);
+                clearPrecipitation(fromFeet);
+            }
             java.util.Arrays.fill(offCam, 0);
             java.util.Arrays.fill(offFeet, 0);
             if (shownValid) generation++; // a simultaneous teleport already invalidated the view
@@ -900,6 +929,12 @@ public final class AtmosphereTimeline {
     }
 
     private static void fadeDryPhase(float[] truth, float[] shown, float[] offset) {
+        // Pellets are part of the solid intensity. Player.of clips them for display,
+        // but a hidden correction of either sign can reclassify the next snowfall.
+        // Once the incoming solid channel is dry, keep only the visible outgoing part.
+        if (truth[1] == 0 && offset[17] != 0) {
+            shown[17] = offset[17] = Math.min(shown[17], shown[1]);
+        }
         // A late front can leave a full signed freezing fraction even for a weak
         // shower. With no incoming liquid, fade it with the outgoing intensity
         // down to the last rain step. Invert the sampler's intensity curve since

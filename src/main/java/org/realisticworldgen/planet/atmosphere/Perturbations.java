@@ -275,6 +275,27 @@ public final class Perturbations {
 
     // ---- masks and read-only queries -----------------------------------------------------------------------------
 
+    // Callers need the exact distance only within the clamped command radius.
+    // Keep a block of slack around the squared-off rejection test so boundary
+    // rounding, soft edges and inclusive controller footprints still use hypot.
+    private static double distanceWithin(AtmosTopology topo, Perturbation p, double x, double z, double radius) {
+        if (topo instanceof PlaneTopology plane) {
+            double dx = plane.axisDelta(p.x, x);
+            if (Math.abs(dx) > radius + 1) return Double.POSITIVE_INFINITY;
+            double dz = plane.axisDelta(p.z, z);
+            if (Math.abs(dz) > radius + 1) return Double.POSITIVE_INFINITY;
+            return StrictMath.hypot(dx, dz);
+        }
+        double[] sep = topo.separation(p.x, p.z, x, z);
+        return StrictMath.hypot(sep[0], sep[1]);
+    }
+
+    private static double weightAt(AtmosTopology topo, Perturbation p, double x, double z, double radius) {
+        return edgeWeight(distanceWithin(topo, p, x, z, radius) / radius);
+    }
+
+    private static final AtmosMath.Vec2 CALM = new AtmosMath.Vec2(0, 0);
+
     /**
      * The controller's exclusion flags of state {@code state.step} (2.10): every atmos cell within a perturbation's radius
      * while it is active or within one day after its end. Distances are from the perturbation's current centre.
@@ -320,8 +341,7 @@ public final class Perturbations {
             double r = clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M);
             if (out == null) out = new double[state.count()];
             for (int c = 0; c < out.length; c++) {
-                double[] sep = topo.separation(p.x, p.z, topo.blockX(grid.x(c)), topo.blockZ(grid.z(c)));
-                out[c] = Math.max(out[c], edgeWeight(StrictMath.hypot(sep[0], sep[1]) / r));
+                out[c] = Math.max(out[c], weightAt(topo, p, topo.blockX(grid.x(c)), topo.blockZ(grid.z(c)), r));
             }
         }
         return out;
@@ -338,8 +358,7 @@ public final class Perturbations {
         for (Perturbation p : state.perturbations) {
             if (p == null || p.kind != Perturbation.Kind.SANDSTORM || k < p.applyStep || k >= p.endStep) continue;
             double r = clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M);
-            double[] sep = topo.separation(p.x, p.z, x, z);
-            out = Math.max(out, edgeWeight(StrictMath.hypot(sep[0], sep[1]) / r));
+            out = Math.max(out, weightAt(topo, p, x, z, r));
         }
         return out;
     }
@@ -351,12 +370,12 @@ public final class Perturbations {
      */
     public static AtmosMath.Vec2 windAt(AtmosState state, AtmosTopology topo, double x, double z, long tick) {
         double vx = 0, vz = 0;
-        for (Perturbation p : state.perturbations) {
+        for (int j = 0; j < state.perturbations.size(); j++) {
+            Perturbation p = state.perturbations.get(j);
             if (p.kind != Perturbation.Kind.WIND) continue;
             double f = windFactor(p, tick);
             if (f <= 0) continue;
-            double[] sep = topo.separation(p.x, p.z, x, z);
-            double w = edgeWeight(StrictMath.hypot(sep[0], sep[1]) / clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M));
+            double w = weightAt(topo, p, x, z, clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M));
             if (w <= 0) continue;
             double speed = p.parameters.length > P_WIND_SPEED ? p.parameters[P_WIND_SPEED] : 0.0;
             double to = p.parameters.length > P_WIND_TOWARD ? p.parameters[P_WIND_TOWARD] : 0.0;
@@ -365,7 +384,7 @@ public final class Perturbations {
             vx += a * StrictMath.cos(to);
             vz += a * StrictMath.sin(to);
         }
-        return new AtmosMath.Vec2(finiteOr(vx, 0.0), finiteOr(vz, 0.0));
+        return vx == 0 && vz == 0 ? CALM : new AtmosMath.Vec2(finiteOr(vx, 0.0), finiteOr(vz, 0.0));
     }
 
     private static boolean requestsPrecipitation(Perturbation p) {
@@ -378,13 +397,13 @@ public final class Perturbations {
     private static double remainingForcing(AtmosState state, AtmosTopology topo, Perturbation wet,
                                            double x, double z, long tick) {
         double keep = 1;
-        for (Perturbation clear : state.perturbations) {
+        for (int j = 0; j < state.perturbations.size(); j++) {
+            Perturbation clear = state.perturbations.get(j);
             if (clear == null || clear.kind != Perturbation.Kind.CLEAR || !earlier(wet, clear)) continue;
             double strength = ramp(clear, tick);
             if (strength <= 0) continue;
-            double[] sep = topo.separation(clear.x, clear.z, x, z);
             double radius = clamp(clear.radius, RADIUS_MIN_M, RADIUS_MAX_M);
-            keep = Math.min(keep, 1 - strength * edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius));
+            keep = Math.min(keep, 1 - strength * weightAt(topo, clear, x, z, radius));
         }
         return keep;
     }
@@ -392,13 +411,13 @@ public final class Perturbations {
     /** A requested shower can release available water even if the local natural band stays closed. */
     static double rainBandAt(AtmosState state, AtmosTopology topo, double x, double z, long tick) {
         double band = 0;
-        for (Perturbation p : state.perturbations) {
+        for (int j = 0; j < state.perturbations.size(); j++) {
+            Perturbation p = state.perturbations.get(j);
             if (p == null || !requestsPrecipitation(p)) continue;
             double r = ramp(p, tick) * clamp(finiteOr(p.intensity, 0), 0, 1);
             if (r <= 0) continue;
-            double[] sep = topo.separation(p.x, p.z, x, z);
             double radius = clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M);
-            double weight = edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius);
+            double weight = weightAt(topo, p, x, z, radius);
             if (weight > 0) band = Math.max(band, r * weight * remainingForcing(state, topo, p, x, z, tick));
         }
         return band;
@@ -416,8 +435,7 @@ public final class Perturbations {
             if (!(p.parameters.length > P_HERE && p.parameters[P_HERE] > 0.5)) continue;
             double r = ramp(p, tick);
             if (r <= 0) continue;
-            double[] sep = topo.separation(p.x, p.z, x, z);
-            double e = edgeWeight(StrictMath.hypot(sep[0], sep[1]) / clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M));
+            double e = weightAt(topo, p, x, z, clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M));
             if (e <= 0) continue;
             w += RAIN_LIFT_PER_I * clamp(finiteOr(p.intensity, 0.0), 0.0, INTENSITY_MAX) * r * e
                     * remainingForcing(state, topo, p, x, z, tick);
@@ -997,8 +1015,7 @@ public final class Perturbations {
         boolean here = p.parameters.length > P_HERE && p.parameters[P_HERE] > 0.5;
         AtmosGrid grid = topo.grid();
         for (int c = 0; c < n; c++) {
-            double[] sep = topo.separation(p.x, p.z, topo.blockX(grid.x(c)), topo.blockZ(grid.z(c)));
-            double w = edgeWeight(StrictMath.hypot(sep[0], sep[1]) / radius);
+            double w = weightAt(topo, p, topo.blockX(grid.x(c)), topo.blockZ(grid.z(c)), radius);
             if (w <= 0) continue;
             double f = ramp * w;
             // Fade storm moisture and cooling under a newer clear without giving
@@ -1076,8 +1093,7 @@ public final class Perturbations {
         int changed = 0;
         for (ConvectiveCell c : s.cells) {
             if (c.stage == ConvectiveCell.Stage.MERGED) continue;
-            double[] sep = topo.separation(p.x, p.z, c.x, c.z);
-            if (StrictMath.hypot(sep[0], sep[1]) > CLEAR_DISSIPATE_M) continue;
+            if (distanceWithin(topo, p, c.x, c.z, CLEAR_DISSIPATE_M) > CLEAR_DISSIPATE_M) continue;
             long floor = Math.round(DISSIPATING_AGE_FRACTION * c.life);
             if (c.stage != ConvectiveCell.Stage.DISSIPATING || c.age < floor) {
                 c.stage = ConvectiveCell.Stage.DISSIPATING;
@@ -1111,9 +1127,15 @@ public final class Perturbations {
     private static void markWithin(Perturbation p, AtmosTopology topo, boolean[] mask, double radius) {
         AtmosGrid grid = topo.grid();
         double r = clamp(radius, RADIUS_MIN_M, RADIUS_MAX_M);
-        for (int c = 0; c < mask.length; c++) {
-            double[] sep = topo.separation(p.x, p.z, topo.blockX(grid.x(c)), topo.blockZ(grid.z(c)));
-            if (StrictMath.hypot(sep[0], sep[1]) <= r) mask[c] = true;
+        // The controller keeps expired footprints for another day. On the plane
+        // their Z offset is constant across a whole row, including wrapped rows.
+        for (int row = 0; row < mask.length; row += grid.n()) {
+            double z = topo.blockZ(grid.z(row));
+            if (topo instanceof PlaneTopology plane && Math.abs(plane.axisDelta(p.z, z)) > r + 1) continue;
+            int end = Math.min(row + grid.n(), mask.length);
+            for (int c = row; c < end; c++) {
+                if (distanceWithin(topo, p, topo.blockX(grid.x(c)), z, r) <= r) mask[c] = true;
+            }
         }
     }
 

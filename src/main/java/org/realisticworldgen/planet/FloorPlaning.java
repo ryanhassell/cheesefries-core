@@ -80,6 +80,7 @@ final class FloorPlaning {
         final double[] px, pz, held, half, f, eMax, swale;
         final double phi, flood, depMean, fMax;
         final FineErosion.Chain chain;
+        private final double[] radius2 = new double[STATIONS - 1];
         /** VF-5: {@code Z_t} in metres (0 = no tread tier), the terrace reading at the 17 stations (null = none), and the tread field (built by {@link #withTreads}). */
         double tread;
         double[] terrace;
@@ -93,6 +94,19 @@ final class FloorPlaning {
             for (double v : f) m = Math.max(m, v);
             fMax = m;
             chain = new FineErosion.Chain(px, pz);
+            // Each segment interpolates only the four widths at its two ends. Stored
+            // widths are unsigned sixteenths below 4096. One extra block covers all
+            // interpolation rounding. Keep the old box test if reconstructing a foot
+            // at w=1 would put it outside the box, or for non-table widths.
+            for (int s = 0; s < STATIONS - 1; s++) {
+                int k = 2 * s;
+                double local = Math.max(Math.max(f[k], f[k+1]), Math.max(f[k+2], f[k+3]));
+                double radius = fMax;
+                if (local < 4096 && Math.min(Math.min(f[k], f[k+1]), Math.min(f[k+2], f[k+3])) >= 0
+                        && px[s] + chain.vx[s] == px[s+1] && pz[s] + chain.vz[s] == pz[s+1])
+                    radius = Math.min(fMax, local + 1);
+                radius2[s] = radius * radius;
+            }
         }
 
         /** VF-5: the reach with a tread tier of height {@code held + zT} where {@code terrace >= .4}. The ONE method the production planation ({@code FineErosion.floorReach}) and the tests both call. */
@@ -231,11 +245,24 @@ final class FloorPlaning {
                     boolean[] skip,DoubleBinaryOperator deposit,DoubleBinaryOperator overbankSupport,
                     double[] start,double[] weight,double[] lift,double[] cap,double[] phiAt,int n) {
         var c = r.chain;
+        double lz = z0 + j * cell;
+        // All cells in this row share the Z test. Visit surviving segments in
+        // their original order, retaining equality and the full radial test.
+        int segments = 0;
+        for (int s = 0; s < STATIONS - 1; s++) {
+            double dz = Math.max(0, Math.max(c.minZ[s] - lz, lz - c.maxZ[s]));
+            if (dz * dz > r.radius2[s]) continue;
+            segments |= 1 << s;
+        }
+        if (segments == 0) return;
         for (int i = i0; i <= i1; i++) {
             int k = j * n + i;
             if (skip[k] || !Double.isNaN(pin[k])) continue;
-            double lx = x0 + i * cell, lz = z0 + j * cell;
-            double bankSupport=overbankSupport.applyAsDouble(lx,lz);
+            double lx = x0 + i * cell;
+            // Both fields depend on the cell alone. Sample them on the first segment
+            // that reaches it, once even on the inside of a bend.
+            boolean sampled = false;
+            double bankSupport = 0, dep = 0;
             // every segment of the 17-point line, as the design reads it: each segment's own taper reaches the ground at its own F, so the
             // edge never steps where the nearest segment changes. VF-4: a segment offers u + a, with a = (target - u) T. The cell takes the
             // deepest lowering of the segments (the inside of a bend takes the lower start, as in VF-3) PLUS the largest raise: a segment at its
@@ -244,9 +271,10 @@ final class FloorPlaning {
             // filled). Both are continuous in the ground and in the position, and a maximum and a minimum do not depend on the order.
             double lowest = 0, highest = 0;
             boolean claimed = false;
-            for (int s = 0; s < STATIONS - 1; s++) {
+            for (int remaining = segments; remaining != 0; remaining &= remaining - 1) {
+                int s = Integer.numberOfTrailingZeros(remaining);
                 double dxs = Math.max(0, Math.max(c.minX[s] - lx, lx - c.maxX[s])), dzs = Math.max(0, Math.max(c.minZ[s] - lz, lz - c.maxZ[s]));
-                if (dxs * dxs + dzs * dzs > r.fMax * r.fMax) continue;
+                if (dxs * dxs + dzs * dzs > r.radius2[s]) continue;
                 double vx = c.vx[s], vz = c.vz[s], vv = c.vv[s];
                 if (vv <= 0) continue;
                 double tu = ((lx - c.ax[s]) * vx + (lz - c.az[s]) * vz) / vv, w = Math.max(0, Math.min(1, tu));
@@ -270,7 +298,14 @@ final class FloorPlaning {
                 double t = taper(d, f);
                 double p;
                 if (revertProofPinToHeld) p = held;
-                else p = profile(d, half, f, held, r.flood, r.phi, deposit.applyAsDouble(lx, lz) - r.depMean, t,bankSupport);
+                else {
+                    if (!sampled) {
+                        bankSupport = overbankSupport.applyAsDouble(lx, lz);
+                        dep = deposit.applyAsDouble(lx, lz) - r.depMean;
+                        sampled = true;
+                    }
+                    p = profile(d, half, f, held, r.flood, r.phi, dep, t, bankSupport);
+                }
                 // P is kept at or above held - 1 within 2 W (the lift's bound), softly: the start surface never sits on the lift's level, so the
                 // lift is a property of the finished floor (a free cell is never cut under held - 1) and not a clamp that lays a plane there
                 if (!revertProofPinToHeld && d < 6 * half) p += liftMargin(p, held, d, half);

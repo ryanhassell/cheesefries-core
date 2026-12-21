@@ -202,38 +202,14 @@ public final class ValleyFloorLaw {
         double h = st.halfWidth(), held = st.held(), w = st.width();
         double lam = lam(st.slope(), st.phi(), st.uplift(), st.order());
         double lInc = rLv * lam * st.incision();
-        double eBank = eBank(st.depth());
-        // L_dep: the distance over which the coarse deposit stays at DEP_MIN. L_bank: over which the ground stays inside the
-        // bankfull band, capped at REACH_W W. Both are measured on the walk's own grid, so they resolve to one step.
-        double lDep = 0, lBank = 0;
-        boolean depEnded = false, bankEnded = false, bankReach = false;
-        for (double x = h; x - h < opt.lfCap() && (!depEnded || !bankEnded); x += step(w, h, x)) {
-            double stp = step(w, h, x);
-            if (!depEnded) {
-                if (section.deposit(x) >= DEP_MIN) lDep = x - h + stp;
-                else depEnded = true;
-            }
-            if (!bankEnded) {
-                if (x - h >= REACH_W * w) {bankEnded = true; bankReach = true;}
-                else if (Math.max(0, section.ground(x) - held) > eBank) bankEnded = true;
-                else lBank = x - h + stp;
-            }
-        }
-        lBank = Math.min(lBank, REACH_W * w);
-        double lMigration=migrationRoom(st);
-        double room = Math.max(lMigration, Math.max(lInc, Math.max(lDep, lBank)));
-        double lmax = Math.max(h, Math.min(opt.lfCap(), h + room));
-        Stop lmaxReason;
-        if (opt.lfCap() < h + room) lmaxReason = Stop.CAP;
-        else if (bankReach && lBank >= Math.max(lMigration, Math.max(lInc, lDep))) lmaxReason = Stop.REACH;
-        else lmaxReason = Stop.LMAX;
-        double v = lmax * opt.hRef();
+        var room = new RoomScan(st, opt, lInc);
         double bankErod = Math.max(section.erodibility(h), 1e-9);
         double cost = 0, eMax = 0, minU = Double.POSITIVE_INFINITY;
         boolean risen = false;
         double x = h;
         Stop stop;
         while (true) {
+            if (x >= room.limit) room.ensure(section, x, cost);
             double u = section.ground(x), e = Math.max(0, u - held);
             Cover cover = section.cover(x);
             if (cover == Cover.SEA) {stop = Stop.SEA; break;}
@@ -241,17 +217,78 @@ public final class ValleyFloorLaw {
             if (e > opt.eMax()) {stop = Stop.WALL; break;}
             if (u > held + DIVIDE_MARGIN) risen = true;
             if ((risen && u < held - DIVIDE_MARGIN) || !section.drains(x)) {stop = Stop.DIVIDE; break;}
-            if (x >= lmax) {stop = lmaxReason; break;}
+            if (x >= room.limit) {stop = room.reason(); break;}
             double stp = step(w, h, x);
             double b = Math.max(section.erodibility(x) / bankErod, 1e-3);
             cost += stp * e / b;
-            if (cost > v) {stop = Stop.COST; break;}
+            if (cost > room.limit * opt.hRef()) {
+                room.ensure(section, x, cost);
+                if (cost > room.limit * opt.hRef()) {stop = Stop.COST; break;}
+            }
             eMax = Math.max(eMax, e);
             minU = Math.min(minU, u);
             x += stp;
         }
         double swale = Double.isInfinite(minU) ? 0 : Math.max(0, held - minU);
-        return new Side(Math.min(x, lmax), eMax, swale, stop);
+        return new Side(Math.min(x, room.limit), eMax, swale, stop);
+    }
+
+    /**
+     * Deposit and bank room can only increase as their scans advance. A partial limit
+     * therefore suffices while the point is strictly inside it and the work fits its
+     * budget. Resume on either boundary, including ties in extent so the final stop
+     * reason is known. If a wall, divide or water ends the walk first, the unvisited
+     * tail cannot affect either the clipped width or any earlier cost decision.
+     */
+    private static final class RoomScan {
+        private final ValleyFloorOptions opt;
+        private final double h, w, held, eBank, lMigration, lInc;
+        private double next, lDep, lBank, limit;
+        private boolean depEnded, bankEnded, bankReach;
+
+        RoomScan(Station st, ValleyFloorOptions opt, double lInc) {
+            this.opt = opt;
+            h = st.halfWidth();
+            w = st.width();
+            held = st.held();
+            eBank = eBank(st.depth());
+            lMigration = migrationRoom(st);
+            this.lInc = lInc;
+            next = h;
+            updateLimit();
+        }
+
+        private double room() {
+            return Math.max(lMigration, Math.max(lInc, Math.max(lDep, lBank)));
+        }
+
+        private void updateLimit() {
+            limit = Math.max(h, Math.min(opt.lfCap(), h + room()));
+        }
+
+        // Keep the original x += step sequence, even when the walk skips ahead of this scan.
+        void ensure(Section section, double x, double cost) {
+            while ((x >= limit || cost > limit * opt.hRef()) && next - h < opt.lfCap() && (!depEnded || !bankEnded)) {
+                double stp = step(w, h, next);
+                if (!depEnded) {
+                    if (section.deposit(next) >= DEP_MIN) lDep = next - h + stp;
+                    else depEnded = true;
+                }
+                if (!bankEnded) {
+                    if (next - h >= REACH_W * w) {bankEnded = true; bankReach = true;}
+                    else if (Math.max(0, section.ground(next) - held) > eBank) bankEnded = true;
+                    else lBank = Math.min(next - h + stp, REACH_W * w);
+                }
+                next += stp;
+                updateLimit();
+            }
+        }
+
+        Stop reason() {
+            if (opt.lfCap() < h + room()) return Stop.CAP;
+            if (bankReach && lBank >= Math.max(lMigration, Math.max(lInc, lDep))) return Stop.REACH;
+            return Stop.LMAX;
+        }
     }
 
     /** Both sides of one station and the aggradation share, production {@code R_LV}. */
