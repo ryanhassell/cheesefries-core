@@ -3,6 +3,7 @@ package org.realisticworldgen.planet;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.LongAdder;
 
 /** R198-R201: the underground rivers of karst country, and the passages they cut.
@@ -1524,6 +1525,30 @@ public final class CaveRivers {
      *  order-independent as they are. */
     private record Index(River[] rivers,Map<Long,long[]> bins) {}
     private static final Index NO_INDEX=new Index(new River[0],Map.of());
+    // A projected bin can be empty even when a nearby owner supplies a chamber.
+    // Only this distinct result certifies the whole owner window was empty.
+    private static final Index NO_OWNERS=new Index(new River[0],Map.of());
+    // Different workers often scan different regions. Publish each key and answer
+    // together. A slot collision only causes a fresh index lookup.
+    private final AtomicLongArray habitatWindows=new AtomicLongArray(64);
+
+    /** Resolve the shared river tiles before entering the feature monitors. Meanders,
+     *  cascades and rooms must be discoverable within two owner tiles of every
+     *  registered chunk centre, air bells within one. Deltas require a room.
+     *  Use the original path when a chunk can straddle a tile or face boundary. */
+    boolean mayHaveHabitat(int x,int z) {
+        if(model.config.topology()!=PlanetConfig.Topology.BOUNDED||(side&31)!=0||INDEX_TILES<2) return true;
+        int half=side/2;
+        if(x< -half||x>=half||z< -half||z>=half) return true;
+        int tx=(x+half)/TILE,tz=(z+half)/TILE;
+        int slot=(tx+13*tz)&(habitatWindows.length()-1);
+        long window=key(0,tx,tz)+1,last=habitatWindows.get(slot); // zero is uninitialized
+        if((last>>>1)==window) return (last&1)!=0;
+        boolean possible=index(0,tx,tz)!=NO_OWNERS;
+        habitatWindows.set(slot,(window<<1)|(possible?1:0));
+        return possible;
+    }
+
     private final Map<Long,Index> indexes=new ConcurrentHashMap<>();
     private Index index(int face,int tx,int tz) {
         if(tx<0||tz<0||tx>=tiles||tz>=tiles) return NO_INDEX;
@@ -1531,10 +1556,12 @@ public final class CaveRivers {
         Index held=indexes.get(k);if(held!=null) return held;
         if(indexes.size()>1024) indexes.clear();
         var rivers=new ArrayList<River>();var bins=new HashMap<Long,long[]>();
+        boolean hasOwners=false;
         int bx0=Math.floorDiv(tx*TILE,BIN),bx1=Math.floorDiv((tx+1)*TILE-1,BIN),bz0=Math.floorDiv(tz*TILE,BIN),bz1=Math.floorDiv((tz+1)*TILE-1,BIN);
         for(int dz=-INDEX_TILES;dz<=INDEX_TILES;dz++) for(int dx=-INDEX_TILES;dx<=INDEX_TILES;dx++) {
             Tile t=tile(face,tx+dx,tz+dz);
             if(t.rivers().length==0) continue;
+            hasOwners=true;
             int[] merged=new int[t.rivers().length];Arrays.fill(merged,-1);
             // Bins in a fixed order, so the merged numbering is the same whichever thread builds it.
             for(var b:new TreeSet<>(t.bins().keySet())) {
@@ -1548,7 +1575,7 @@ public final class CaveRivers {
                 }
             }
         }
-        var index=rivers.isEmpty()?NO_INDEX:new Index(rivers.toArray(River[]::new),bins);
+        var index=!hasOwners?NO_OWNERS:rivers.isEmpty()?NO_INDEX:new Index(rivers.toArray(River[]::new),bins);
         var raced=indexes.putIfAbsent(k,index);
         return raced!=null?raced:index;
     }

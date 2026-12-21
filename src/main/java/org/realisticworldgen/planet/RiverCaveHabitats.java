@@ -54,6 +54,7 @@ public final class RiverCaveHabitats {
 
     /** Classifies one block in final world coordinates. The lookup uses only the lazy per-chunk feature and river caches. */
     public Habitat at(int x,int y,int z) {
+        if(!rivers.mayHaveHabitat(x,z))return NONE;
         // Classification follows final carve ownership, including supported banks and protective shell.
         var meander=meanderOwner(x,y,z);
         if(meander!=null) {

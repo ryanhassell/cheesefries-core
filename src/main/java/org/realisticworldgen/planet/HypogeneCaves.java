@@ -403,10 +403,15 @@ public final class HypogeneCaves {
  }
 
  public void forEachShielded(int minX, int minZ, Shield output) {
+  // Resolve the sorted union once. Filtering the same body boxes per column
+  // preserves the original Z, X, body, Y visit order, including overlaps.
+  int[] candidates = ids(minX, minZ, minX + 15, minZ + 15);
+  if (candidates.length == 0) return;
   for (int z = minZ; z < minZ + 16; z++) {
    for (int x = minX; x < minX + 16; x++) {
-    for (int i : ids(x, z, x, z)) {
+    for (int i : candidates) {
      Body body = bodies.get(i);
+     if (x < body.minX() || x > body.maxX() || z < body.minZ() || z > body.maxZ()) continue;
      for (int y = body.minY(); y <= body.maxY(); y++) {
       if (volumes.get(i).at(x, y, z) != Code.KEEP) output.set(x, y, z);
      }
@@ -417,6 +422,10 @@ public final class HypogeneCaves {
 
  public interface Shield { void set(int x, int y, int z); }
  int[] ids(int x0, int z0, int x1, int z1) {
+  // Most chunk and shield queries are wholly inside an unoccupied bin.
+  int bx = Math.floorDiv(x0, BIN), bz = Math.floorDiv(z0, BIN);
+  if (bx == Math.floorDiv(x1, BIN) && bz == Math.floorDiv(z1, BIN)
+    && !bins.containsKey(key(bx, bz))) return CaveRegistry.EMPTY;
   var found = new TreeSet<Integer>();
   for (int binZ = Math.floorDiv(z0, BIN); binZ <= Math.floorDiv(z1, BIN); binZ++) {
    for (int binX = Math.floorDiv(x0, BIN); binX <= Math.floorDiv(x1, BIN); binX++) {
