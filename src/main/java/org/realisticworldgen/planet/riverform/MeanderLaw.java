@@ -54,7 +54,12 @@ public final class MeanderLaw {
         double q = -x * x / 4, term = 1, sum = 1;
         for (int k = 1; k < 40; k++) {
             term *= q / ((double) k * k);
+            double previous = sum;
             sum += term;
+            // In the inversion range each following term is at most 1.5/4
+            // as large. Once an addition rounds away, even the smaller gap
+            // on the other side of a power of two cannot be crossed.
+            if (sum == previous && sum > 0 && q >= -1.5) break;
         }
         return sum;
     }
@@ -71,6 +76,8 @@ public final class MeanderLaw {
         double lo = 0, hi = 2.404;
         for (int i = 0; i < 60; i++) {
             double mid = .5 * (lo + hi);
+            // The next bracket would be identical or collapse to this endpoint.
+            if (mid == lo || mid == hi) return mid;
             if (j0(mid) > 1 / k) lo = mid;
             else hi = mid;
         }

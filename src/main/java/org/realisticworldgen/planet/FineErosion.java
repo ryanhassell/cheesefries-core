@@ -644,6 +644,7 @@ public final class FineErosion {
         // VF-3: the planed floor cells START on their profile and stay free (not fixed): the passes erode and deposit on them.
         if(start!=null) for(int k=0;k<count;k++) if(Double.isNaN(pin[k])&&Double.isFinite(start[k])) z[k]=start[k];
         boolean[] fixed=new boolean[count];for(int k=0;k<count;k++) fixed[k]=!Double.isNaN(pin[k]);
+        byte[] cliffs=NO_THRESHOLD?null:cliffFaces(uncarved,critical,fixed,held);
         // The tile's edge is open: water leaves across it, and a channel crossing it goes on cutting as though its bed ran
         // on at the slope it arrives with, so the tile's edge is not a sill every stream crossing it is held up at.
         boolean[] outlet=new boolean[count],seed=new boolean[count];
@@ -681,7 +682,7 @@ public final class FineErosion {
             // and fill (riverPins), so the river is the bottom of its valley.
             geometricFill+=enforceFloors(z,floor,fixed,held);
             // The threshold, from the outlets up so a lowered foot is felt by the slope above it in the same pass.
-            if(!NO_THRESHOLD) failSlopes(z,uncarved,critical,fixed,held,order,talus);
+            if(!NO_THRESHOLD) failSlopes(z,uncarved,critical,fixed,held,order,talus,cliffs);
         }
         // Mandatory river/sea constraints are geometry, not an unlimited source of sediment.
         // Repair them BEFORE routing, including any slope-failure lowering from the last pass.
@@ -724,6 +725,24 @@ public final class FineErosion {
         }
         return new Tile(window(change),Sparse.of(deposit),Sparse.of(shed),planedMark==null?null:Sparse.of(planedMark));
     }
+    /** Eligibility depends only on the original face and the final material threshold.
+     *  Keep one bit per direction for this tile. How much of the face survives still
+     *  depends on the current top, including talus received earlier in the same pass. */
+    static byte[] cliffFaces(double[] uncarved,float[] critical,boolean[] fixed,boolean[] held) {
+        byte[] faces=new byte[uncarved.length];
+        for(int k=0;k<faces.length;k++) if(!fixed[k]&&!held[k]&&!isEdge(k))
+            faces[k]=(byte)cliffFaces(uncarved,k,critical[k]);
+        return faces;
+    }
+    private static int cliffFaces(double[] uncarved,int k,float material) {
+        int mask=0;
+        for(int d=0;d<8;d++) {
+            double slope=(uncarved[k]-uncarved[k+OFF[d]])/DIST[d];
+            if(slope<=CLIFF||slope<=material) continue;
+            mask|=1<<d;
+        }
+        return mask;
+    }
     /** An inherited cliff is the original exposed face, not a permanently stronger rock column.
      *  Keep its exact old allowance when intact, then lose only that extra as its top is removed
      *  toward its original foot. Once erosion cuts below every original foot, geology and canyon
@@ -731,10 +750,14 @@ public final class FineErosion {
      *  when two original slopes tie. No new depth scale is needed: each face supplies its own.
      *  This is used only by failure, after the material thresholds have set pins and boundaries. */
     static double inheritedCritical(double[] uncarved,int k,double top,float material) {
+        return inheritedCritical(uncarved,k,top,material,cliffFaces(uncarved,k,material));
+    }
+    private static double inheritedCritical(double[] uncarved,int k,double top,float material,int mask) {
         double threshold=material,original=uncarved[k];
-        for(int d=0;d<8;d++) {
+        for(;mask!=0;mask&=mask-1) {
+            int d=Integer.numberOfTrailingZeros(mask);
             double foot=uncarved[k+OFF[d]],drop=original-foot,slope=drop/DIST[d];
-            if(slope<=CLIFF||slope<=material||top<=foot) continue;
+            if(top<=foot) continue;
             // Preserve the former float rounding exactly on every intact original face.
             double full=(float)(slope*1.02);
             double retained=top>=original?full:material+(full-material)*Noise.smooth((top-foot)/drop);
@@ -746,13 +769,20 @@ public final class FineErosion {
      *  fail or receive talus. Package access lets tests exercise the production sweep directly. */
     static void failSlopes(double[] z,double[] uncarved,float[] critical,boolean[] fixed,boolean[] held,
                            int[] order,double[] talus) {
+        failSlopes(z,uncarved,critical,fixed,held,order,talus,cliffFaces(uncarved,critical,fixed,held));
+    }
+    static void failSlopes(double[] z,double[] uncarved,float[] critical,boolean[] fixed,boolean[] held,
+                           int[] order,double[] talus,byte[] cliffs) {
         for(int k:order) {
             if(fixed[k]||held[k]||isEdge(k)) continue;
-            double threshold=inheritedCritical(uncarved,k,z[k],critical[k]);
-            double cap=Double.POSITIVE_INFINITY;int foot=-1;
+            double top=z[k];
+            double threshold=cliffs[k]==0?critical[k]:inheritedCritical(uncarved,k,top,critical[k],cliffs[k]&255);
+            // Only a strictly lower cap can cause failure. Keep the first foot on ties.
+            double cap=top;int foot=-1;
             for(int d=0;d<8;d++) {
                 int n=k+OFF[d];
-                if(z[n]<z[k]) {double limit=z[n]+threshold*DIST[d];if(limit<cap) {cap=limit;foot=n;}}
+                double limit=z[n]+threshold*DIST[d];
+                if(limit<cap&&z[n]<top) {cap=limit;foot=n;}
             }
             if(cap<z[k]) {
                 double shed=z[k]-cap;z[k]=cap;

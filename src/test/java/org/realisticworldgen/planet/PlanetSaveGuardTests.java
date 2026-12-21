@@ -68,6 +68,41 @@ class PlanetSaveGuardTests {
         assertArrayEquals(manifest,Files.readAllBytes(manifest()));
     }
 
+    @Test void replacementMustBeCompleteAndMatchTheStagedWriter() throws Exception {
+        byte[] legacy=legacy();
+        long expected=ByteBuffer.wrap(legacy).getLong(legacy.length-8);
+        byte[] original=Files.readAllBytes(snapshot()),settings=Files.readAllBytes(manifest());
+        Path staged=dir.resolve("staged.tmp");
+        PlanetSnapshot.write(staged,MODEL);
+        byte[] compressed=Files.readAllBytes(staged),raw;
+        try(var in=new InflaterInputStream(new ByteArrayInputStream(compressed))) {raw=in.readAllBytes();}
+        long written=ByteBuffer.wrap(raw).getLong(raw.length-8);
+        PlanetSnapshot.verifyUpgrade(snapshot(),staged,MODEL,expected,written);
+
+        byte[] badChecksum=raw.clone();
+        badChecksum[raw.length-1]^=1;
+        for(byte[] broken:new byte[][]{
+                java.util.Arrays.copyOf(compressed,compressed.length-1),
+                java.util.Arrays.copyOf(compressed,compressed.length+1),
+                compress(java.util.Arrays.copyOf(raw,raw.length-8)),
+                compress(badChecksum)}) {
+            Files.write(staged,broken);
+            assertThrows(IOException.class,()->PlanetSnapshot.verifyUpgrade(snapshot(),staged,MODEL,expected,written));
+        }
+
+        // The legacy comparison skips RT-3 load and carry. Even a readable replacement
+        // with its own valid checksum must still agree with the writer for this upgrade.
+        int load=24+54*CONFIG.cells();
+        var fields=ByteBuffer.wrap(raw);
+        fields.putFloat(load,fields.getFloat(load)==0?25:0);
+        check(raw);
+        Files.write(staged,compress(raw));
+        assertEquals(MODEL.fingerprint(),PlanetSnapshot.read(staged,847,CONFIG).fingerprint());
+        assertThrows(IOException.class,()->PlanetSnapshot.verifyUpgrade(snapshot(),staged,MODEL,expected,written));
+        assertArrayEquals(original,Files.readAllBytes(snapshot()));
+        assertArrayEquals(settings,Files.readAllBytes(manifest()));
+    }
+
     @Test void refusesWrongWorldUnsupportedFormatAndDamagedLegacyEntries() throws Exception {
         byte[] good=legacy();
         for(int offset:new int[]{8,12,20}) {

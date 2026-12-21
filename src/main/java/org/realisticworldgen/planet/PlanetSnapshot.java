@@ -27,8 +27,8 @@ public final class PlanetSnapshot {
             progress.accept("Planet snapshot is an older format; rebuilding the planet once");
             PlanetModel model=new PlanetModel(seed,config,progress);
             if(model.fingerprint()!=saved.fingerprint()) throw new IOException("Rebuilt planet fingerprint differs from the world manifest");
-            write(snapshot,model,tmp->{
-                verifyUpgrade(snapshot,tmp,model,legacy);
+            write(snapshot,model,(tmp,checksum)->{
+                verifyUpgrade(snapshot,tmp,model,legacy,checksum);
                 if(!saved.equals(PlanetStore.read(manifest)))
                     throw new IOException("Planet files changed during snapshot upgrade: "+manifest);
                 Files.move(tmp,snapshot,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
@@ -52,7 +52,7 @@ public final class PlanetSnapshot {
         }
         if(saved!=null) progress.accept("Planet snapshot missing. Rebuilding and checking the saved fingerprint");
         PlanetModel model=new PlanetModel(seed,config,progress);
-        write(snapshot,model,tmp->{
+        write(snapshot,model,(tmp,checksum)->{
             if(PlanetStore.present(snapshot)) throw new FileAlreadyExistsException(snapshot.toString());
             if(saved==null) PlanetStore.verifyOrCreate(manifest,model);
             else if(saved.fingerprint()!=model.fingerprint()||!saved.equals(PlanetStore.read(manifest)))
@@ -95,25 +95,31 @@ public final class PlanetSnapshot {
             return crc.getValue();
         }
     }
-    /** Recheck the original stream during publication. Both formats share the same generation
-     * records except for the two RT-3 float arrays. Only the final diagnostic text may differ. */
-    private static void verifyUpgrade(Path path,Path staged,PlanetModel model,long expected) throws IOException {
+    /** Recheck both streams before replacing the original. Shared generation records must
+     * match. The RT-3 arrays and diagnostic text must match what the new writer produced. */
+    static void verifyUpgrade(Path path,Path staged,PlanetModel model,long expected,long written) throws IOException {
         try(var raw=new BufferedInputStream(open(path));var inflater=new Inflater();
             var checked=new CheckedInputStream(new InflaterInputStream(raw,inflater),new CRC32());
             var old=new DataInputStream(checked);
-            var next=new DataInputStream(new InflaterInputStream(new BufferedInputStream(open(staged))))) {
+            var stagedRaw=new BufferedInputStream(open(staged));var stagedInflater=new Inflater();
+            var stagedChecked=new CheckedInputStream(new InflaterInputStream(stagedRaw,stagedInflater),new CRC32());
+            var next=new DataInputStream(stagedChecked)) {
             if(old.readInt()!=MAGIC||old.readInt()!=1||next.readInt()!=MAGIC||next.readInt()!=FORMAT)
                 throw new IOException("Planet snapshot format changed during upgrade: "+path);
             long cells=model.config.cells();
             // Algorithm, seed, cell count and terrain. Then drainage, two counts,
             // 45-byte wonders and 141-byte volcanic edifices. Use only rebuilt sizes.
             compareFields(old,next,16+54*cells,path);
-            next.skipNBytes(8*cells);
+            next.skipNBytes(8*cells); // CheckedInputStream also checksums skipped bytes.
             compareFields(old,next,21*cells+8+45L*model.wonders.size()+141L*model.volcanoes.edifices().size(),path);
             old.readUTF();
             if(checked.getChecksum().getValue()!=expected||old.readLong()!=expected||old.read()!=-1||
                     !inflater.finished()||inflater.getRemaining()!=0||raw.read()!=-1)
                 throw new IOException("Changed or extended legacy planet snapshot: "+path);
+            next.readUTF();
+            if(stagedChecked.getChecksum().getValue()!=written||next.readLong()!=written||next.read()!=-1||
+                    !stagedInflater.finished()||stagedInflater.getRemaining()!=0||stagedRaw.read()!=-1)
+                throw new IOException("Incomplete or changed upgrade. Original planet snapshot preserved: "+path);
         }
     }
 
@@ -146,22 +152,23 @@ public final class PlanetSnapshot {
         }
     }
     public static void write(Path path,PlanetModel model) throws IOException {
-        if(PlanetStore.present(path)) write(path,model,tmp->Files.move(tmp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING));
-        else write(path,model,tmp->Files.move(tmp,path));
+        if(PlanetStore.present(path)) write(path,model,(tmp,checksum)->Files.move(tmp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING));
+        else write(path,model,(tmp,checksum)->Files.move(tmp,path));
     }
-    private interface Publish {void move(Path tmp) throws IOException;}
+    private interface Publish {void move(Path tmp,long checksum) throws IOException;}
     private static void write(Path path,PlanetModel model,Publish publish) throws IOException {
         Files.createDirectories(path.toAbsolutePath().getParent());
         Path temporary=Files.createTempFile(path.toAbsolutePath().getParent(),"planet-fields-",".tmp");
         try {
+            long checksum;
             try(var channel=FileChannel.open(temporary,StandardOpenOption.WRITE);
                 var compressed=new DeflaterOutputStream(Channels.newOutputStream(channel));
                 var checked=new CheckedOutputStream(compressed,new CRC32());var out=new DataOutputStream(checked)) {
                 out.writeInt(MAGIC);out.writeInt(FORMAT);out.writeInt(PlanetModel.ALGORITHM_VERSION);out.writeLong(model.seed);
-                model.writeFields(out);long checksum=checked.getChecksum().getValue();out.writeLong(checksum);
+                model.writeFields(out);checksum=checked.getChecksum().getValue();out.writeLong(checksum);
                 out.flush();compressed.finish();channel.force(true);
             }
-            publish.move(temporary);
+            publish.move(temporary,checksum);
         } finally {Files.deleteIfExists(temporary);}
     }
 }

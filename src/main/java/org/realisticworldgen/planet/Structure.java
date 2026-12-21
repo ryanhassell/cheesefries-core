@@ -38,6 +38,19 @@ public final class Structure {
     }
     public Sample atCell(int cell,double y){return sample(cell,model.grid.face(cell),model.grid.u(cell),model.grid.v(cell),y);}
 
+    /** Fault geometry depends on plate motion and position alone. Scans that never
+     *  use bedding can skip the bed profiles and leave the ground cache intact. */
+    record Fault(int faultEdge,double faultX,double faultZ,double faultIntensity,PlateSystem.Boundary boundary) {
+        boolean faulted(){return faultEdge>=0&&faultIntensity>0;}
+    }
+    Fault faultAtCell(int cell) {
+        return fault(cell,model.grid.face(cell),model.grid.u(cell),model.grid.v(cell));
+    }
+    private Fault fault(int cell,int face,double u,double v) {
+        return fault(model.tectonics,model.config.topology(),face,u,v,model.structuralEdge(cell),
+                PlateSystem.Boundary.values()[model.boundary(cell)]);
+    }
+
     private Sample sample(int cell,int face,double u,double v,double y) {
         double e=DIFFERENCE_BLOCKS*2/model.config.side(),local=LOCAL_BLOCKS*2/model.config.side(),mid=e*.5;
         var centre=profile(face,u,v);
@@ -78,23 +91,17 @@ public final class Structure {
             }
         }
 
-        int edge=model.structuralEdge(cell);double faultX=0,faultZ=0,intensity=0;
-        var boundary=PlateSystem.Boundary.values()[model.boundary(cell)];
-        if(edge>=0&&edge<model.tectonics.edges().size()&&boundary!=PlateSystem.Boundary.PASSIVE) {
-            var fault=model.tectonics.edges().get(edge);intensity=Noise.clamp(Math.max(Math.abs(fault.shear()),Math.abs(fault.convergence())),0,1);
-            double[] axis=faultAxis(face,u,v,fault);faultX=axis[0];faultZ=axis[1];
-            if(Math.hypot(faultX,faultZ)<1e-9){edge=-1;intensity=0;faultX=faultZ=0;}
-        } else edge=-1;
-        double primaryX=edge>=0?faultX:strikeX,primaryZ=edge>=0?faultZ:strikeZ;
+        var fault=fault(cell,face,u,v);
+        double primaryX=fault.faultEdge>=0?fault.faultX:strikeX,primaryZ=fault.faultEdge>=0?fault.faultZ:strikeZ;
         // The second guide is the conjugate structural direction. It is an orientation for consumers, not a claim
         // that a discrete fracture exists; intensity still comes from mapped deformation or folded bedding below.
         double secondaryX=-primaryZ,secondaryZ=primaryX;
         // Folded, visibly bedded rock supplies a weaker flexural-joint guide even away from a mapped plate edge.
         // This is present-day structural geometry, not a reconstructed fracture history.
         double bedJoint=bedValid?Noise.clamp(centre.banding()*Math.sin(Math.atan(slope)),0,1):0;
-        double jointIntensity=Math.max(intensity,bedJoint);
+        double jointIntensity=Math.max(fault.faultIntensity,bedJoint);
         return new Sample(strikeX,strikeZ,dipX,dipZ,Math.atan(slope),bedValid,primaryX,primaryZ,
-                secondaryX,secondaryZ,jointIntensity,edge,faultX,faultZ,intensity,boundary);
+                secondaryX,secondaryZ,jointIntensity,fault.faultEdge,fault.faultX,fault.faultZ,fault.faultIntensity,fault.boundary);
     }
 
     private Lithology.Profile profile(int face,double u,double v) {
@@ -111,18 +118,27 @@ public final class Structure {
         if(model.config.topology()==PlanetConfig.Topology.WRAPPED) {u-=2*Math.floor((u+1)/2);v-=2*Math.floor((v+1)/2);}
         return new double[]{u*model.config.side()*.5,v*model.config.side()*.5};
     }
-    private double[] faultAxis(int face,double u,double v,PlateSystem.Edge edge) {
-        var a=model.tectonics.plates().get(edge.a()).center();var b=model.tectonics.plates().get(edge.b()).center();
+    static Fault fault(PlateSystem tectonics,PlanetConfig.Topology topology,int face,double u,double v,
+                       int index,PlateSystem.Boundary boundary) {
+        if(index<0||index>=tectonics.edges().size()||boundary==PlateSystem.Boundary.PASSIVE)
+            return new Fault(-1,0,0,0,boundary);
+        var edge=tectonics.edges().get(index);
+        double intensity=Noise.clamp(Math.max(Math.abs(edge.shear()),Math.abs(edge.convergence())),0,1);
+        var a=tectonics.plates().get(edge.a()).center();var b=tectonics.plates().get(edge.b()).center();
         double x,z;
-        if(model.config.topology()==PlanetConfig.Topology.CUBE) {
+        if(topology==PlanetConfig.Topology.CUBE) {
             var point=CubeProjection.direction(face,u,v);
             // The great-circle tangent of the plate-centre chord, expressed in this face's local axes.
             var local=CubeProjection.localTangent(face,point.cross(b.subtract(a)));x=local[0];z=local[1];
         } else {
             double nx=b.x()-a.x(),nz=b.z()-a.z();
-            if(model.config.topology()==PlanetConfig.Topology.WRAPPED){nx-=2*Math.rint(nx/2);nz-=2*Math.rint(nz/2);}
+            if(topology==PlanetConfig.Topology.WRAPPED){nx-=2*Math.rint(nx/2);nz-=2*Math.rint(nz/2);}
             x=-nz;z=nx;
         }
-        double n=Math.hypot(x,z);return n<1e-9?new double[]{0,0}:new double[]{x/n,z/n};
+        double n=Math.hypot(x,z);
+        if(n<1e-9)return new Fault(-1,0,0,0,boundary);
+        double ax=x/n,az=z/n;
+        if(Math.hypot(ax,az)<1e-9)return new Fault(-1,0,0,0,boundary);
+        return new Fault(index,ax,az,intensity,boundary);
     }
 }

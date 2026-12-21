@@ -63,7 +63,7 @@ public final class MechanicalCaves {
     private Body creviceCandidate(int cell,Gate g) {return crevice(cell,g.province,g.hard,g.fabric,g.p,g.draw);}
     /** The cheap per-cell gate in front of every body, shared by the constructor and {@link #coarse}: land, hard rock, hardness, and the two seed rolls. Everything
      *  after it (slope, talus, the axis, water, the walking route, spacing) can only remove a candidate, never add one. */
-    private record Gate(double[] p,double hard,Geology.Province province,long draw,boolean talusRoll,boolean creviceRoll,Structure.Sample fabric) {}
+    private record Gate(double[] p,double hard,Geology.Province province,long draw,boolean talusRoll,boolean creviceRoll,Structure.Fault fabric) {}
     private static Gate gate(PlanetModel model,Structure structure,int cell,int sea,long seed) {
         if(model.height(cell)<=sea) return null;
         var province=model.geology.province(cell);
@@ -75,7 +75,7 @@ public final class MechanicalCaves {
         // The roll is independent of the expensive fine-erosion slope/talus samples. Reject the seven eighths that
         // cannot become TALUS before asking FineErosion; evaluation order changes, accepted bodies do not.
         boolean talusRoll=Noise.unit(draw^1)<.13;
-        var fabric=structure.atCell(cell);
+        var fabric=structure.faultAtCell(cell);
         double fractured=fabric.faultIntensity();
         boolean creviceRoll=fabric.faulted()&&fractured>=.12&&Noise.unit(draw^2)<.07+.10*fractured;
         if(!talusRoll&&!creviceRoll) return null;
@@ -178,7 +178,7 @@ public final class MechanicalCaves {
         return build(draw,Type.TALUS,cell,province,hard,slope,talus,model.boundary(cell),-1,
                 x0,z0,y0,x1,z1,y1,hw,hh,List.of(member));
     }
-    private Body crevice(int cell,Geology.Province province,double hard,Structure.Sample fabric,double[] p,long draw) {
+    private Body crevice(int cell,Geology.Province province,double hard,Structure.Fault fabric,double[] p,long draw) {
         if(!fabric.faulted()) return null;
         int ei=fabric.faultEdge(),boundary=fabric.boundary().ordinal();
         double dx=fabric.faultX(),dz=fabric.faultZ();

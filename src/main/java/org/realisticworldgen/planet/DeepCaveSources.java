@@ -18,10 +18,10 @@ public final class DeepCaveSources {
         var candidates=new ArrayList<Source>();var heatCache=new HashMap<Integer,double[]>();var table=WaterTable.of(model);var beds=SolubleBeds.of(model);
         var structure=Structure.of(model);
         for(int cell=0;cell<model.grid.count;cell++) {
-            var fabric=structure.atCell(cell);if(!fabric.faulted()) continue;
+            if(model.height(cell)<=model.config.seaLevel()) continue;
+            var fabric=structure.faultAtCell(cell);if(!fabric.faulted()) continue;
             int edge=fabric.faultEdge();
             double[] p=model.grid.block(model.grid.face(cell),model.grid.x(cell),model.grid.z(cell));
-            if(model.height(cell)<=model.config.seaLevel()) continue;
             double[] hot=SulfurFlats.heat(model,cell,heatCache);double district=model.fumaroles.district(model.grid.face(cell),model.grid.u(cell),model.grid.v(cell));
             if(hot[0]<SulfurFlats.HEAT_BAR||district<SulfurFlats.DISTRICT_BAR) continue;
             double head=table.headAt(p[0],p[1]);
