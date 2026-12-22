@@ -5,7 +5,7 @@ import org.realisticworldgen.planet.*;
 /** Display-only placement of planet surface coordinates on a rotating cube.
  *
  *  BOUNDED and WRAPPED squares use an equirectangular wrap: longitude = 2 pi X / side, latitude = -pi Z / side.
- *  The two angles within each face advance uniformly across the display. The six drawn faces retain
+ *  Angles advance uniformly along the principal axes of each face. The six drawn faces retain
  *  {@link CubeProjection}'s face frames. A six-face planet needs no wrap at all: its samples already carry a face and
  *  face coordinates, so the display places them with {@link CubeProjection#direction} and every edge and corner
  *  inherits the same canonical transforms the terrain sampler uses. That is what keeps markers and rivers aligned. */
@@ -60,15 +60,46 @@ public final class MapProjection {
         double longitude=blockX/side*Math.PI*2,latitude=-blockZ/side*Math.PI;
         double x=Math.sin(longitude)*Math.cos(latitude),y=Math.sin(latitude),z=Math.cos(longitude)*Math.cos(latitude);
         double d=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
-        // Each face spans 90 degrees. Equal steps along a principal arc
-        // should paint equal widths right up to the neighbouring face.
-        return new Vec3(Math.atan(x/d),Math.atan(y/d),Math.atan(z/d)).normalized();
+        double a=Math.atan(x/d)*(4/Math.PI),b=Math.atan(y/d)*(4/Math.PI),c=Math.atan(z/d)*(4/Math.PI);
+        if(Math.abs(y)==d) return invert(a,c,y,1);
+        if(Math.abs(x)==d) return invert(b,c,x,0);
+        return invert(a,b,z,2);
     }
-    /** Recover a geographic ray from an equiangular display ray. Its scale is immaterial. */
+    /** Meridians and the equator on the central face keep their equal angular
+     * steps. Compress the surplus transverse length around the four folds.
+     * Both incident faces use the same varying coordinate at every edge. */
+    static double warp(double x,double y) {
+        double u=x*x,v=y*y,r=1-u;
+        return x*(1+v*r*(.39*(v-u)-.15*r));
+    }
+    /** Solve the two coupled face coordinates when placing markers. */
+    private static Vec3 invert(double a,double b,double normal,int axis) {
+        double x=a,y=b;
+        for(int i=0;i<6;i++) {
+            double u=x*x,v=y*y,r=1-u,s=1-v,t=.39*(v-u),p=t-.15*r,q=-t-.15*s;
+            double dx=x*(1+v*r*p)-a,dy=y*(1+u*s*q)-b;
+            if(Math.max(Math.abs(dx),Math.abs(dy))<=1e-15) break;
+            double xx=1+v*((1-3*u)*p-.48*u*r),xy=2*x*y*r*(p+.39*v);
+            double yy=1+u*((1-3*v)*q-.48*v*s),yx=2*x*y*s*(q+.39*u);
+            double inv=1/(xx*yy-xy*yx);
+            x=Math.clamp(x-(yy*dx-xy*dy)*inv,-1,1);
+            y=Math.clamp(y-(xx*dy-yx*dx)*inv,-1,1);
+        }
+        double n=Math.copySign(1,normal);
+        return (axis==0?new Vec3(n,x,y):axis==1?new Vec3(x,n,y):new Vec3(x,y,n)).normalized();
+    }
+    /** Recover a geographic ray from a display ray. Its scale is immaterial. */
     public static Vec3 geographic(Vec3 display) {
-        double x=display.x(),y=display.y(),z=display.z();
+        return geographic(display.x(),display.y(),display.z());
+    }
+    public static Vec3 geographic(double x,double y,double z) {
         double d=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
-        return new Vec3(geographicAxis(x,d),geographicAxis(y,d),geographicAxis(z,d));
+        if(Math.abs(y)==d) return new Vec3(angle(x/d,z/d),Math.copySign(1,y),angle(z/d,x/d));
+        if(Math.abs(x)==d) return new Vec3(Math.copySign(1,x),angle(y/d,z/d),angle(z/d,y/d));
+        return new Vec3(angle(x/d,y/d),angle(y/d,x/d),Math.copySign(1,z));
+    }
+    private static double angle(double a,double b) {
+        return geographicAxis(warp(a,b),1);
     }
     /** One component of the inverse transform for the allocation-free paint loop.
      * The ninth convergent of Lambert's tangent fraction on [-pi/4,pi/4]

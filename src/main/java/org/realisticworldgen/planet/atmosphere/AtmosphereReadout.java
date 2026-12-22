@@ -330,9 +330,10 @@ public final class AtmosphereReadout {
             case VortexRec.KIND_BAND_TORNADO -> "Band tornado " + efName(v.vmax);
             default -> "Tornado " + efName(v.vmax);
         };
-        String head = String.format(Locale.ROOT, "%s %s %s moving %s %s m/s", name,
-                d >= 1000 ? num(d / 1000.0, "%.1f") + " km" : num(d, "%.0f") + " blocks", where, moving, num(speed, "%.0f"));
-        if (speed < 0.3) return head + ", stationary.";
+        String position = String.format(Locale.ROOT, "%s %s %s", name,
+                d >= 1000 ? num(d / 1000.0, "%.1f") + " km" : num(d, "%.0f") + " blocks", where);
+        if (speed < 0.3) return position + ", stationary.";
+        String head = position + " moving " + moving + " " + num(speed, speed < 1 ? "%.1f" : "%.0f") + " m/s";
         // Closest approach of a straight track: time of the minimum distance, then the distance there.
         double t = -(dx * v.vx + dz * v.vz) / (speed * speed);
         if (t <= 0) return head + ", moving away.";

@@ -33,18 +33,64 @@ class GlobeEdgesTests {
         }
     }
 
-    @Test void everyFaceUsesEquiangularCoordinatesIncludingEdgesAndCorners() {
+    // Expanded angular polynomial in percent of a face half-width. Use the
+    // library tangent and the physical face frames as an independent oracle.
+    private static double tangent(double x, double y) {
+        double a = x * x, b = y * y;
+        double delta = x * b * (-15 - 9 * a + 24 * a * a + 39 * b - 39 * a * b) / 100;
+        return Math.tan((x + delta) * Math.PI / 4);
+    }
+
+    @Test void everyFaceUsesTheSameCorrectionIncludingEdgesAndCorners() {
         double[] values = {-1, -.999, -.73, -.5, 0, .32, .75, .999, 1};
         for (int face = 0; face < 6; face++) {
             for (double u : values) for (double v : values) {
                 var display = CubeProjection.direction(face, u, v);
-                var expected = CubeProjection.direction(face, Math.tan(u * Math.PI / 4), Math.tan(v * Math.PI / 4));
+                var expected = CubeProjection.direction(face, tangent(u, v), tangent(v, u));
                 sameRay(expected, MapProjection.geographic(display));
                 sameRay(expected, MapProjection.geographic(display.scale(1.17)));
                 var world = MapProjection.world(display, SIDE);
                 sameRay(display, MapProjection.direction(world[0], world[1], SIDE));
             }
         }
+    }
+
+    @Test void transverseSpacingStaysWithinSeventeenPercentAllTheWayToTheFold() {
+        // Measure the display height of a fixed geographic latitude increment.
+        // At the fold a radial scale of sqrt(2) is cut by the 31/25 angular slope.
+        double dz = SIDE / 65536.;
+        double center = MapProjection.cube(0, -dz, SIDE, 0).y();
+        for (int i = -128; i <= 128; i++) {
+            double u = i / 128.;
+            double h = MapProjection.cube(u * SIDE / 8, -dz, SIDE, 0).y() / center;
+            assertTrue(h >= .99999 && h < 1.17, "relative height " + h + " at " + u);
+            if (Math.abs(i) == 128) assertEquals(Math.sqrt(2) * 25 / 31, h, 1e-7);
+        }
+    }
+
+    private static Vec3 sphere(double x, double y) {
+        return MapProjection.geographic(new Vec3(x, y, 1)).normalized();
+    }
+
+    @Test void reducingStretchKeepsAreaAndPrincipalScalesInBounds() {
+        // Finite differences inside the face give the solid angle per unit
+        // square and the singular values of the map onto a unit sphere.
+        int n = 64, highRatio = 0;
+        double step = 1e-5, squaredError = 0;
+        for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) {
+            double x = (i + .5) / n, y = (j + .5) / n;
+            var a = sphere(x + step, y).subtract(sphere(x - step, y)).scale(.5 / step);
+            var b = sphere(x, y + step).subtract(sphere(x, y - step)).scale(.5 / step);
+            double area = a.cross(b).dot(sphere(x, y));
+            double relative = area / (Math.PI / 6);
+            assertTrue(relative > .85 && relative < 1.18, "local area " + relative);
+            squaredError += (relative - 1) * (relative - 1);
+            double ratio = (a.dot(a) + b.dot(b) + Math.hypot(a.dot(a) - b.dot(b), 2 * a.dot(b))) / (2 * area);
+            assertTrue(ratio < 1.733, "local scale ratio " + ratio);
+            if (ratio > 1.45) highRatio++;
+        }
+        assertTrue(highRatio < .05 * n * n, "excessively skewed samples " + highRatio);
+        assertTrue(Math.sqrt(squaredError / (n * n)) < .085);
     }
 
     @Test void crossingEveryFoldKeepsTheSameGeographyFromEitherSide() {

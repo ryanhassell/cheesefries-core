@@ -98,6 +98,37 @@ class MapTerrainMotionTests {
         assertEquals(MapCamera.levelFor(SIDE),camera.atlasLevel());
     }
 
+    @Test void faceSelectionKeepsThePlayableCenterOnBothMaps() {
+        int half=SIDE/2;
+        for(var surface:List.of(MapProjection.wrapped(SIDE),MapProjection.bounded(SIDE)))
+            for(boolean animate:new boolean[]{false,true}) for(int face:new int[]{2,3,5}) {
+                var camera=new MapCamera(surface);
+                camera.lookAt(4096,3,false);
+                camera.selectFace(face,animate);
+                camera.update(2,animate);
+                int x=face==5?(surface.wrapsX()?-half:half-1):4096;
+                int z=face==2?-half:face==3?half-1:0;
+                for(int step=0;step<3;step++) {
+                    assertEquals(face,camera.viewFace());
+                    assertEquals(x,(int)Math.floor(camera.centerX()));
+                    assertEquals(z,(int)Math.floor(camera.centerZ()));
+                    camera.toggleView(animate);
+                    camera.update(2,animate);
+                }
+            }
+    }
+
+    @Test void refocusingTheLastWrappedBlockKeepsSouthButFlatPanStillWraps() {
+        var camera=new MapCamera(MapProjection.wrapped(SIDE));
+        double last=Math.nextDown(SIDE*.5);
+        camera.lookAt(last,last,false);
+        assertEquals(3,camera.viewFace());
+        camera.toggleView(false);
+        assertEquals(SIDE/2-1,(int)Math.floor(camera.centerZ()));
+        camera.drag(0,-1,SIDE,1);
+        assertEquals(-SIDE/2+1,camera.centerZ(),1e-8);
+    }
+
     @Test void wrappedNorthSouthPanUsesShortRoute() {
         var camera=new MapCamera(MapProjection.wrapped(SIDE));
         camera.setMode(MapCamera.Mode.REGION,false);

@@ -240,6 +240,33 @@ class AtmosphereReadoutTests {
     }
 
     @Test
+    void slowFunnelsReportOneMotionAndKeepTheirTrack() {
+        for (int kind : new int[]{VortexRec.KIND_TORNADO, VortexRec.KIND_BAND_TORNADO,
+                VortexRec.KIND_WATERSPOUT, VortexRec.KIND_LANDSPOUT}) {
+            VortexView v = new VortexView();
+            v.kind = (byte) kind;
+            v.id = 77;
+            v.cx = 60;
+            v.vmax = 50;
+            v.carryX = -8;
+            for (float travel : new float[]{0, -.2f, -Math.nextDown(.3f)}) {
+                v.vx = travel;
+                String line = AtmosphereReadout.vortexLines(List.of(v), 0, 0, 0, true).getFirst();
+                assertTrue(line.startsWith("#77 ") && line.endsWith("60 blocks E, stationary."), line);
+                assertFalse(line.contains("moving"), line);
+            }
+            v.vx = -.3f;
+            assertTrue(AtmosphereReadout.vortexLine(v, 0, 0, 0).contains("moving W 0.3 m/s, closest"));
+            v.vx = -.4f;
+            assertTrue(AtmosphereReadout.vortexLine(v, 0, 0, 0).contains("moving W 0.4 m/s, closest 0 blocks"));
+            v.vx = .7f;
+            assertTrue(AtmosphereReadout.vortexLine(v, 0, 0, 0).endsWith("moving E 0.7 m/s, moving away."));
+            v.vx = -12;
+            assertTrue(AtmosphereReadout.vortexLine(v, 0, 0, 0).contains("moving W 12 m/s, closest"));
+        }
+    }
+
+    @Test
     void landspoutHasItsOwnName() {
         VortexView v = new VortexView();
         v.kind = VortexRec.KIND_LANDSPOUT;

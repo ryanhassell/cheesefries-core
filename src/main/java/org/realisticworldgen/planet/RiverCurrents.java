@@ -169,7 +169,7 @@ public final class RiverCurrents {
         int slot=(int)Noise.mix(key)&(CACHE_SLOTS-1);
         Entry entry=chunks.get(slot);
         if(entry==null||entry.key!=key) {
-            entry=new Entry(key,build(minX,minZ));
+            entry=new Entry(key,build(minX,minZ,key,flowChunks.get(slot)));
             chunks.set(slot,entry);
         }
         return entry.value.columns[(z-minZ)*16+x-minX];
@@ -189,7 +189,14 @@ public final class RiverCurrents {
         if(entry==null||entry.key!=key) {
             Flow[] values=new Flow[256];
             if(!possibleRiver(minX,minZ))java.util.Arrays.fill(values,Flow.NONE);
-            else for(int dz=0;dz<16;dz++)for(int dx=0;dx<16;dx++)values[dz*16+dx]=resolveFlow(minX+dx,minZ+dz);
+            else {
+                // Both readers have identical eligibility. A fully published same-chunk miss is
+                // definitive, but wet columns still need the independent speed and blending laws.
+                Entry peer=chunks.get(slot);
+                Current[] known=peer!=null&&peer.key==key?peer.value.columns:null;
+                for(int i=0;i<256;i++)
+                    values[i]=known!=null&&!known[i].present()?Flow.NONE:resolveFlow(minX+(i&15),minZ+(i>>4));
+            }
             entry=new FlowEntry(key,values);
             flowChunks.set(slot,entry);
         }
@@ -214,13 +221,16 @@ public final class RiverCurrents {
     int governingReach(int x,int z) {Owner owner=owner(x,z);return owner==null?-1:owner.reach;}
     double governingEnvelope(int x,int z) {Owner owner=owner(x,z);return owner==null?Double.NaN:owner.width;}
 
-    private Chunk build(int minX,int minZ) {
+    private Chunk build(int minX,int minZ,long key,FlowEntry peer) {
         Current[] values=new Current[256];
         // Ocean animals also ask the fluid hook for a current. A whole chunk with no possible river must not
         // sample 256 expensive terrain columns merely to return NONE. The radius covers every cell a block in
         // this chunk can map to, plus the governing-reach scan's maximum three-cell halo.
         if(!possibleRiver(minX,minZ)){java.util.Arrays.fill(values,Current.NONE);return new Chunk(minX,minZ,values);}
-        for(int dz=0;dz<16;dz++)for(int dx=0;dx<16;dx++)values[dz*16+dx]=resolve(minX+dx,minZ+dz);
+        // Keep the snapshot local. Eviction or concurrent publication in the other table is harmless.
+        Flow[] known=peer!=null&&peer.key==key?peer.columns:null;
+        for(int i=0;i<256;i++)
+            values[i]=known!=null&&!known[i].present()?Current.NONE:resolve(minX+(i&15),minZ+(i>>4));
         return new Chunk(minX,minZ,values);
     }
 

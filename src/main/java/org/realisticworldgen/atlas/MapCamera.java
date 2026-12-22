@@ -94,7 +94,9 @@ public final class MapCamera {
         if(Math.abs(n.y())<.5) targetYaw=yaw+angle(-Math.atan2(n.x(),n.z())-yaw);
         targetPitch=Math.clamp(Math.asin(Math.clamp(n.y(),-1,1)),-Math.PI/2,Math.PI/2);
         targetSpan=SPAN_AT_UNIT_ZOOM*side/1.35;
-        var center=surface.world(n);if(center!=null) {targetX=fold(center[0]);targetZ=fold(center[1],false);}
+        // At a pole the bare face normal drops the longitude retained by the camera.
+        // Use the actual target ray, including its choice of side on the closing meridian.
+        syncTargetCenter(surface.latitudeLongitude()?viewDirection(targetYaw,targetPitch):n);
         if(!animate) snap();
     }
     /** The display face nearest the centre of the view. */
@@ -209,11 +211,21 @@ public final class MapCamera {
     }
     private void syncCenter() {
         var world=surface.world(viewDirection(yaw,pitch));
-        if(world!=null) {centerX=fold(world[0]);centerZ=fold(world[1],false);}
+        if(world!=null) {centerX=globeFold(world[0],true);centerZ=globeFold(world[1],false);}
     }
     private void syncTargetCenter() {
-        var world=surface.world(viewDirection(targetYaw,targetPitch));
-        if(world!=null) {targetX=fold(world[0]);targetZ=fold(world[1],false);}
+        syncTargetCenter(viewDirection(targetYaw,targetPitch));
+    }
+    private void syncTargetCenter(Vec3 direction) {
+        var world=surface.world(direction);
+        if(world!=null) {targetX=globeFold(world[0],true);targetZ=globeFold(world[1],false);}
+    }
+    private double globeFold(double value,boolean xAxis) {
+        // Match globe picking. Only longitude wraps here. The south pole and the
+        // positive bounded rim belong to the final playable row or column.
+        if(surface.latitudeLongitude()&&(!xAxis||!wraps))
+            return Math.clamp(value,-side*.5,Math.nextDown(side*.5));
+        return fold(value,xAxis);
     }
     private void syncOrientation() {
         var d=surface.direction(centerX,centerZ);
@@ -227,6 +239,8 @@ public final class MapCamera {
     private double fold(double value) {return fold(value,true);}
     private double fold(double value,boolean xAxis) {
         double half=side/2.0;
+        // Adding half to nextDown(half) can round up to a full period.
+        if(value>=-half&&value<half&&surface.latitudeLongitude()) return value;
         if(wraps&&(xAxis||surface.wrapsZ())) return value-side*Math.floor((value+half)/side);
         return Math.clamp(value,-half,half);
     }

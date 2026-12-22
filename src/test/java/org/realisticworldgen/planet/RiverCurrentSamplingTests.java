@@ -50,5 +50,35 @@ class RiverCurrentSamplingTests {
         assertEquals(47, wet);
         assertEquals(15, excluded);
         assertEquals(1, plans[0]);
+
+        // A dry chunk sharing slot 226 with the wet one must never supply its eligibility.
+        int dryX = -1008, dryZ = 720;
+        assertFalse(currents.mayHaveRiver(dryX >> 4, dryZ >> 4));
+        assertEquals(Noise.mix((long) dryX << 32 ^ (dryZ & 0xffffffffL)) & 255,
+                Noise.mix(704L << 32 ^ (-3984L & 0xffffffffL)) & 255);
+        for (boolean flowFirst : new boolean[]{true, false}) {
+            assertFalse(currents.column(dryX, dryZ).present());
+            assertFalse(currents.flow(dryX, dryZ).present());
+            if (flowFirst) currents.flow(704, -3984);
+            else currents.column(704, -3984);
+            long reads = cache.hits() + cache.misses();
+            int present = 0;
+            for (int i = 0; i < 256; i++) {
+                int u = 704 + i % 16, v = -3984 + i / 16;
+                var current = currents.column(u - 8192, v);
+                var flow = currents.flow(u, v + 8192);
+                assertEquals(current.present(), flow.present());
+                if (!current.present()) continue;
+                present++;
+                assertEquals(current.reach(), flow.channelKey());
+                assertEquals(current.directionX(), flow.dirX());
+                assertEquals(current.directionZ(), flow.dirZ());
+                assertEquals(current.minY(), flow.minY());
+                assertEquals(current.maxY(), flow.maxY());
+            }
+            assertEquals(wet, present);
+            if (ColumnCache.statsEnabled()) assertTrue(cache.hits() + cache.misses() - reads <= wet,
+                    "the second reader visited an excluded column");
+        }
     }
 }

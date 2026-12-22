@@ -238,15 +238,11 @@ final class GlobeChartInk {
         double ax=Math.abs(x),az=Math.abs(z);
         double d=Math.max(ax,az);
         if(Math.abs(y)>=d) return exact(x,y,z);
-        double along,u;
-        if(ax>az) {
-            along=z/d;
-            u=x>0?.75-along*.125:.25+along*.125;
-        } else {
-            along=x/d;
-            u=z>0?.5+along*.125:(x<0?0:1)-along*.125;
-        }
-        double tx=Math.abs(along)*GRID,ty=Math.abs(y)/d*GRID;
+        double t=(ax>az?z:x)/d,h=y/d;
+        double along=MapProjection.warp(t,h),vertical=MapProjection.warp(h,t);
+        double u=ax>az?(x>0?.75-along*.125:.25+along*.125)
+                      :(z>0?.5+along*.125:(x<0?0:1)-along*.125);
+        double tx=Math.abs(along)*GRID,ty=Math.abs(vertical)*GRID;
         int i=Math.min(GRID-1,(int)tx),j=Math.min(GRID-1,(int)ty);
         tx-=i;
         ty-=j;
@@ -266,10 +262,8 @@ final class GlobeChartInk {
     }
 
     private int exact(double x,double y,double z) {
-        double dominant=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
-        x=MapProjection.geographicAxis(x,dominant);
-        y=MapProjection.geographicAxis(y,dominant);
-        z=MapProjection.geographicAxis(z,dominant);
+        var g=MapProjection.geographic(x,y,z);
+        x=g.x();y=g.y();z=g.z();
         double u=.5+angle(x,z)*.5;
         double v=.5-angle(y,Math.sqrt(x*x+z*z));
         int sx=Math.min(sheet.width-1,(int)(u*sheet.width));
