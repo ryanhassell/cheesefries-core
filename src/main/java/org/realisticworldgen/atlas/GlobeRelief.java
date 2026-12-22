@@ -131,6 +131,10 @@ final class GlobeRelief {
         return Math.clamp(chart.height()[i]-chart.sea()-85,0,215);
     }
     private double sample(double vx,double vy,double vz) {
+        double dominant=Math.max(Math.abs(vx),Math.max(Math.abs(vy),Math.abs(vz)));
+        vx=MapProjection.geographicAxis(vx,dominant);
+        vy=MapProjection.geographicAxis(vy,dominant);
+        vz=MapProjection.geographicAxis(vz,dominant);
         int n=chart.size();
         double x=(.5+Math.atan2(vx,vz)/(2*Math.PI))*n-.5;
         double y=(.5-Math.atan2(vy,Math.sqrt(vx*vx+vz*vz))/Math.PI)*n-.5;

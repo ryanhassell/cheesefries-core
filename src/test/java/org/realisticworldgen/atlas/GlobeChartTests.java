@@ -119,8 +119,8 @@ class GlobeChartTests {
     }
 
     private static int texel(GlobeChartInk ink,double u,double v) {
-        double lon=(u-.5)*2*Math.PI;
-        return ink.paint(Math.sin(lon),Math.tan((.5-v)*Math.PI),Math.cos(lon),4);
+        var ray=MapProjection.direction((u-.5)*4096,(v-.5)*4096,4096);
+        return ink.paint(ray.x(),ray.y(),ray.z(),4);
     }
 
     @Test void rockFacesNeverSampleProjectedWaterAndLowlandMarks() {

@@ -5,7 +5,7 @@ import org.realisticworldgen.planet.*;
 /** Display-only placement of planet surface coordinates on a rotating cube.
  *
  *  BOUNDED and WRAPPED squares use an equirectangular wrap: longitude = 2 pi X / side, latitude = -pi Z / side.
- *  The direction is pushed out to the cube along its dominant axis, so the six drawn faces are exactly
+ *  The two angles within each face advance uniformly across the display. The six drawn faces retain
  *  {@link CubeProjection}'s face frames. A six-face planet needs no wrap at all: its samples already carry a face and
  *  face coordinates, so the display places them with {@link CubeProjection#direction} and every edge and corner
  *  inherits the same canonical transforms the terrain sampler uses. That is what keeps markers and rivers aligned. */
@@ -56,9 +56,29 @@ public final class MapProjection {
         @Override public boolean wrapsZ() {return true;}
         @Override public boolean latitudeLongitude() {return false;}
     }
-    public static Vec3 direction(double x,double z,int side) {
-        double longitude=x/side*Math.PI*2,latitude=-z/side*Math.PI;
-        return new Vec3(Math.sin(longitude)*Math.cos(latitude),Math.sin(latitude),Math.cos(longitude)*Math.cos(latitude));
+    public static Vec3 direction(double blockX,double blockZ,int side) {
+        double longitude=blockX/side*Math.PI*2,latitude=-blockZ/side*Math.PI;
+        double x=Math.sin(longitude)*Math.cos(latitude),y=Math.sin(latitude),z=Math.cos(longitude)*Math.cos(latitude);
+        double d=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
+        // Each face spans 90 degrees. Equal steps along a principal arc
+        // should paint equal widths right up to the neighbouring face.
+        return new Vec3(Math.atan(x/d),Math.atan(y/d),Math.atan(z/d)).normalized();
+    }
+    /** Recover a geographic ray from an equiangular display ray. Its scale is immaterial. */
+    public static Vec3 geographic(Vec3 display) {
+        double x=display.x(),y=display.y(),z=display.z();
+        double d=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
+        return new Vec3(geographicAxis(x,d),geographicAxis(y,d),geographicAxis(z,d));
+    }
+    /** One component of the inverse transform for the allocation-free paint loop.
+     * The ninth convergent of Lambert's tangent fraction on [-pi/4,pi/4]
+     * keeps the two faces of every fold identical even at a three-way corner. */
+    public static double geographicAxis(double component,double dominant) {
+        if(Math.abs(component)==dominant) return Math.copySign(1,component);
+        double x=component/dominant*(Math.PI/4),t=x*x;
+        double numerator=34459425+t*(-4729725+t*(135135+t*(-990+t)));
+        double denominator=34459425+t*(-16216200+t*(945945+t*(-13860+45*t)));
+        return x*numerator/denominator;
     }
     /** A direction pushed out to the cube surface, raised by relief in cube half-widths. */
     public static Vec3 onCube(Vec3 direction,double relief) {
@@ -68,7 +88,9 @@ public final class MapProjection {
     }
     public static Vec3 cube(double x,double z,int side,double relief) {return onCube(direction(x,z,side),relief);}
     public static double[] world(Vec3 p,int side) {
-        p=p.normalized();return new double[]{Math.atan2(p.x(),p.z())/(Math.PI*2)*side,-Math.asin(Math.clamp(p.y(),-1,1))/Math.PI*side};
+        p=geographic(p);
+        return new double[]{Math.atan2(p.x(),p.z())/(Math.PI*2)*side,
+                -Math.atan2(p.y(),Math.hypot(p.x(),p.z()))/Math.PI*side};
     }
     /** Unit normal of a display face, in CubeProjection's face order. */
     public static Vec3 faceNormal(int face) {return CubeProjection.direction(face,0,0);}

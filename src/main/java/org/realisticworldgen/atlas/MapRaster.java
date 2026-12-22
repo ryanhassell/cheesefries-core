@@ -588,15 +588,16 @@ public final class MapRaster {
         // angular distance is bounded by half the diagonal in that chart.
         double arc=Math.sqrt(5)*Math.PI*.5*width/camera.side;
         // Radial projection onto each face has operator norm 1/cos(angle)^2,
-        // at most 3 at a cube corner. Rotation and orthographic projection
-        // cannot increase this bound. Mark only the surveyed neighbourhood.
-        double reach=3*arc*size*MapCamera.GLOBE_SCALE*camera.zoom;
+        // at most 3 at a cube corner. The equiangular face transform
+        // scales by at most 4/pi. Rotation cannot increase this bound.
+        double reach=(12/Math.PI)*arc*size*MapCamera.GLOBE_SCALE*camera.zoom;
         double start=camera.side*Math.atan(Math.sqrt(.5))/Math.PI;
         for(var p:index.values()) if(p.full) {
             double x=p.x+width*.5,z=p.z+width*.5;
             if(!cutsMeridian&&(Math.abs(z)+width*.5<start||Math.abs(z)-width*.5>camera.side*.25)) continue;
             var d=camera.surface.direction(x,z);
-            double ax=Math.abs(d.x()),ay=Math.abs(d.y()),az=Math.abs(d.z());
+            var geographic=MapProjection.geographic(d).normalized();
+            double ax=Math.abs(geographic.x()),ay=Math.abs(geographic.y()),az=Math.abs(geographic.z());
             // Two absolute components tie on a fold, with gradient at most sqrt(2).
             if(Math.abs(ay-Math.max(ax,az))>Math.sqrt(2)*arc
                     &&(!cutsMeridian||Math.abs(ax-az)>Math.sqrt(2)*arc)) continue;

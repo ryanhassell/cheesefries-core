@@ -204,7 +204,8 @@ final class GlobeChartInk {
         return Math.copySign(t,y);
     }
     private int faceLight(int color,int face) {
-        return shade(color,facing[face]>.76?1:facing[face]>.32?.88:.76);
+        if(facing[face]>.76) return 0xff000000|color;
+        return shade(color,facing[face]>.32?.88:.76);
     }
 
     // Only exposed rock belongs on terrace sides. Measure courses up the
@@ -218,12 +219,68 @@ final class GlobeChartInk {
         return top(x,y,z,face,0);
     }
 
-    int top(double x,double y,double z,int face,int level) {
+    // Latitude / pi on one quadrant of an equatorial display face, shared by
+    // all four sides and both chart resolutions. The table costs 65 KiB.
+    private static final int GRID=128, STRIDE=GRID+1;
+    private static final float[] LATITUDE=new float[STRIDE*STRIDE];
+    static {
+        double step=Math.PI/(4*GRID);
+        for(int y=0;y<=GRID;y++) {
+            double height=Math.tan(y*step);
+            for(int x=0;x<=GRID;x++)
+                LATITUDE[y*STRIDE+x]=(float)(Math.atan(height*Math.cos(x*step))/Math.PI);
+        }
+    }
+
+    // Each side spans exactly a quarter of the printed longitude. Return the
+    // column in the low 16 bits and the row in the high 16 bits.
+    private int lookup(double x,double y,double z) {
+        double ax=Math.abs(x),az=Math.abs(z);
+        double d=Math.max(ax,az);
+        if(Math.abs(y)>=d) return exact(x,y,z);
+        double along,u;
+        if(ax>az) {
+            along=z/d;
+            u=x>0?.75-along*.125:.25+along*.125;
+        } else {
+            along=x/d;
+            u=z>0?.5+along*.125:(x<0?0:1)-along*.125;
+        }
+        double tx=Math.abs(along)*GRID,ty=Math.abs(y)/d*GRID;
+        int i=Math.min(GRID-1,(int)tx),j=Math.min(GRID-1,(int)ty);
+        tx-=i;
+        ty-=j;
+        int k=j*STRIDE+i;
+        double a=LATITUDE[k],b=LATITUDE[k+STRIDE];
+        double north=a+tx*(LATITUDE[k+1]-a),south=b+tx*(LATITUDE[k+STRIDE+1]-b);
+        double v=.5-Math.copySign(north+ty*(south-north),y);
+        double col=u*sheet.width,row=v*sheet.height;
+        // Preserve the original integer texel at every rounding boundary.
+        // For f=atan(tan(pi*y/4)*cos(pi*x/4))/pi on [0,1]^2, the sum of the
+        // bounds on |fxx| and |fyy| is below 1. Bilinear error is therefore
+        // <= 1/(8*GRID^2), or .00489 rows at height 640. Allow for float
+        // storage and the angle table error (<.000005 texels) on both axes.
+        if(Math.abs(col-Math.rint(col))<.00001||Math.abs(row-Math.rint(row))<.007)
+            return exact(x,y,z);
+        return ((int)row<<16)|(int)col;
+    }
+
+    private int exact(double x,double y,double z) {
+        double dominant=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
+        x=MapProjection.geographicAxis(x,dominant);
+        y=MapProjection.geographicAxis(y,dominant);
+        z=MapProjection.geographicAxis(z,dominant);
         double u=.5+angle(x,z)*.5;
         double v=.5-angle(y,Math.sqrt(x*x+z*z));
         int sx=Math.min(sheet.width-1,(int)(u*sheet.width));
         int sy=Math.min(sheet.height-1,(int)(v*sheet.height));
-        int i=sy*sheet.width+sx,kind=sheet.kinds[i]&127,base=sheet.ground[i];
+        return (sy<<16)|sx;
+    }
+
+    int top(double x,double y,double z,int face,int level) {
+        int uv=lookup(x,y,z);
+        int sx=uv&65535,sy=uv>>>16,i=sy*sheet.width+sx;
+        int kind=sheet.kinds[i]&127,base=sheet.ground[i];
         boolean shore=sheet.kinds[i]<0,water=wet(kind)==1;
         int above=sheet.above[i];
         // A raised cap may project over a lower coast at a sampled edge.
