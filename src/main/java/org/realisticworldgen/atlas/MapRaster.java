@@ -218,21 +218,49 @@ public final class MapRaster {
         if(normal.dot(face)<0) normal=normal.scale(-1);
         return Math.clamp(faceLight+.4*(normal.dot(sun)-face.dot(sun)),.48,1.15);
     }
+    // A parallel slab ignores up to 1e-12 of travel per unit. Allow for that
+    // over the camera ray, including inverse rotation at an exact face turn.
+    // Otherwise even cos(pi/2) can put a rear pin just outside its occluder.
+    // At a grazing fold the entry and exit coincide to the same precision.
+    private static final double PARALLEL=1e-12, HIT_EPS=8*PARALLEL, SLAB_LIMIT=1+HIT_EPS;
+
     /** Orthographic ray against a unit cube in object space. A real face intersection drives both drawing and picking. */
     private static Vec3 cubeHit(Vec3 origin,Vec3 direction) {
         double t=cubeHitDistance(origin.x(),origin.y(),origin.z(),direction.x(),direction.y(),direction.z());
         return Double.isFinite(t)?origin.add(direction.scale(t)):null;
     }
+    // A component this small can magnify a few ulps beyond HIT_EPS.
+    private static final double GRAZING=1e-3;
     private static double cubeHitDistance(double ox,double oy,double oz,double dx,double dy,double dz) {
-        double enter=Double.NEGATIVE_INFINITY,exit=Double.POSITIVE_INFINITY;
+        double enter=Double.NEGATIVE_INFINITY,exit=Double.POSITIVE_INFINITY,stable=enter;
         for(int axis=0;axis<3;axis++) {
             double o=axis==0?ox:axis==1?oy:oz;
             double d=axis==0?dx:axis==1?dy:dz;
-            if(Math.abs(d)<1e-12) {if(Math.abs(o)>1) return Double.NaN;continue;}
+            if(Math.abs(d)<PARALLEL) {if(Math.abs(o)>SLAB_LIMIT) return Double.NaN;continue;}
             double a=(-1-o)/d,b=(1-o)/d;
-            enter=Math.max(enter,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));
+            double near=Math.min(a,b);
+            if(Math.abs(d)>=GRAZING) stable=Math.max(stable,near);
+            enter=Math.max(enter,near);exit=Math.min(exit,Math.max(a,b));
         }
-        return enter>exit||exit<0?Double.NaN:enter>=0?enter:exit;
+        if(exit<0) return Double.NaN;
+        // At a corner both limiting slabs may be almost parallel. Prefer
+        // the entry on the third face only if it lies on the whole cube.
+        if(stable<enter&&onCube(ox,oy,oz,dx,dy,dz,stable)) return stable;
+        if(enter-HIT_EPS>exit) return grazingHit(ox,oy,oz,dx,dy,dz,enter,exit);
+        return enter>=0?enter:exit;
+    }
+    // Dividing by a nearly parallel component can turn a few ulps of
+    // position error into a large time error. At a grazing edge test both
+    // candidate endpoints in cube coordinates, leaving the ray unchanged.
+    private static final double ROUND_LIMIT=1+16*Math.ulp(1.);
+    private static double grazingHit(double ox,double oy,double oz,double dx,double dy,double dz,double enter,double exit) {
+        if(onCube(ox,oy,oz,dx,dy,dz,enter)) return enter;
+        return onCube(ox,oy,oz,dx,dy,dz,exit)?exit:Double.NaN;
+    }
+    private static boolean onCube(double ox,double oy,double oz,double dx,double dy,double dz,double t) {
+        return (Math.abs(dx)<PARALLEL||Math.abs(ox+t*dx)<=ROUND_LIMIT)
+                &&(Math.abs(dy)<PARALLEL||Math.abs(oy+t*dy)<=ROUND_LIMIT)
+                &&(Math.abs(dz)<PARALLEL||Math.abs(oz+t*dz)<=ROUND_LIMIT);
     }
     private static double cubeFaceLight(Vec3 hit,Camera camera) {
         Vec3 normal;
@@ -631,7 +659,8 @@ public final class MapRaster {
         // All orthographic rays share the same slab order. Reuse the Y slab for
         // a scanline and keep exact division for X/Z to preserve edge ties.
         double dx=ray.x(),dy=ray.y(),dz=ray.z();
-        boolean parallelXZ=Math.abs(dx)<1e-12||Math.abs(dz)<1e-12;
+        boolean grazing=Math.abs(dx)<GRAZING||Math.abs(dz)<GRAZING
+                ||(Math.abs(dy)>=PARALLEL&&Math.abs(dy)<GRAZING);
         double nx=dx>0?-1:1,ny=dy>0?-1:1,nz=dz>0?-1:1;
         // Column terms are independent of the row. Keep the original order of
         // operations rather than accumulating a stride, especially at face seams.
@@ -644,20 +673,23 @@ public final class MapRaster {
             double screenY=-(y+.5-size*.5)/scale;
             double oy=screenY*cp+4*sp,z=-screenY*sp+4*cp;
             double nearY=Double.NEGATIVE_INFINITY,farY=Double.POSITIVE_INFINITY;
-            if(Math.abs(dy)<1e-12) {
-                if(Math.abs(oy)>1) continue;
+            if(Math.abs(dy)<PARALLEL) {
+                if(Math.abs(oy)>SLAB_LIMIT) continue;
             } else {
                 nearY=(ny-oy)/dy;farY=(-ny-oy)/dy;
             }
             for(int x=left;x<size-left;x++) {
                 double ox=horizontal[2*x]-z*sn,oz=horizontal[2*x+1]+z*cs;
                 double t;
-                if(parallelXZ) {
+                if(grazing) {
                     t=cubeHitDistance(ox,oy,oz,dx,dy,dz);
                 } else {
                     // The eye plane is four units away, outside the entire cube.
                     t=Math.max(Math.max((nx-ox)/dx,nearY),(nz-oz)/dz);
-                    if(t>farY||t>(-nx-ox)/dx||t>(-nz-oz)/dz) continue;
+                    double limit=t-HIT_EPS;
+                    double farX=(-nx-ox)/dx,farZ=(-nz-oz)/dz;
+                    if(limit>farY||limit>farX||limit>farZ)
+                        t=grazingHit(ox,oy,oz,dx,dy,dz,t,Math.min(farY,Math.min(farX,farZ)));
                 }
                 if(!Double.isFinite(t)) continue;
                 double hx=ox+dx*t,hy=oy+dy*t,hz=oz+dz*t;

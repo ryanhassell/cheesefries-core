@@ -77,8 +77,25 @@ public final class MapProjection {
         double r2=r*r,r4=r2*r2,r8=r4*r4;
         return FOLD*(r8*r8)*r8;
     }
+    // Reduce oblique stretch in the outer tenth of each face. Fit to the two
+    // local angular scales, constraining both solid angle and displacement.
+    // u and v are squared face coordinates. The u*v^2*(1-v) envelope
+    // preserves the centre slopes and every shared edge in the original wrap.
+    private static double shoulder(double u,double v) {
+        return .667+u*(.7455+.1075*u-1.4761*v)+v*(-1.0834+.4253*v);
+    }
     private static double profile(double u,double v,double correction) {
-        return -.22-.13*u+v*(.40-.06*u+.02*v)+correction;
+        return -.22-.13*u+v*(.40-.06*u+.02*v)+correction+u*v*v*(1-v)*shoulder(u,v);
+    }
+    // The inverse uses the derivatives of the same profile. Include the
+    // outer (1-u) in the first one to avoid division near a shared edge.
+    private static double along(double u,double v,double cr) {
+        double ds=.7455+.215*u-1.4761*v;
+        return (1-u)*(-.13-.06*v+v*v*(1-v)*(shoulder(u,v)+u*ds))-24*cr;
+    }
+    private static double across(double u,double v) {
+        double ds=-1.0834+.8506*v-1.4761*u;
+        return .40-.06*u+.04*v+u*v*((2-3*v)*shoulder(u,v)+v*(1-v)*ds);
     }
     static double warp(double x,double y) {
         double u=x*x,v=y*y,r=1-u;
@@ -95,10 +112,10 @@ public final class MapProjection {
             if(Math.max(Math.abs(dx),Math.abs(dy))<=1e-15) break;
             // Analytic derivatives of warp. Fold the r and s factors into
             // the derivatives of the correction so no division at a seam.
-            double xx=1+v*((1-3*u)*p-2*u*(r*(.13+.06*v)+24*cr));
-            double yy=1+u*((1-3*v)*q-2*v*(s*(.13+.06*u)+24*cs));
-            double xy=2*x*y*r*(p+v*(.40-.06*u+.04*v));
-            double yx=2*x*y*s*(q+u*(.40-.06*v+.04*u));
+            double xx=1+v*((1-3*u)*p+2*u*along(u,v,cr));
+            double yy=1+u*((1-3*v)*q+2*v*along(v,u,cs));
+            double xy=2*x*y*r*(p+v*across(u,v));
+            double yx=2*x*y*s*(q+u*across(v,u));
             double inv=1/(xx*yy-xy*yx);
             x=Math.clamp(x-(yy*dx-xy*dy)*inv,-1,1);
             y=Math.clamp(y-(xx*dy-yx*dx)*inv,-1,1);

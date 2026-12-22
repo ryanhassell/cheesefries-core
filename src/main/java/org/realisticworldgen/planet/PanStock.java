@@ -127,6 +127,10 @@ public final class PanStock {
 
     // ------------------------------------------------------------------------------------------ state for the saved data
 
+    /** Last column visited, even when that visit restocked and removed it. */
+    public long sweepCursor() {return cursor;}
+    /** Restore the exclusive starting key for the next round-robin sweep. */
+    public void restoreSweepCursor(long key) {cursor=key;}
     public int size() {return entries.size();}
     public int cap() {return cap;}
     public Entry entry(int x,int z) {return entries.get(key(x,z));}

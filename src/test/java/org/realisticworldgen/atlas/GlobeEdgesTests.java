@@ -39,6 +39,8 @@ class GlobeEdgesTests {
         double a = x * x, b = y * y;
         double base = -22 + 9*a + 13*a*a + b*(40 - 46*a + 6*a*a) + 2*b*b*(1-a);
         double delta = x*b*(base/100 + (Math.sqrt(2)-1.2)*Math.pow(1-a,25));
+        double shoulder = 6670 + 7455*a - 10834*b + 1075*a*a - 14761*a*b + 4253*b*b;
+        delta += x*a*(1-a)*b*b*b*(1-b)*shoulder/10000;
         return Math.tan((x + delta) * Math.PI / 4);
     }
 
@@ -76,7 +78,7 @@ class GlobeEdgesTests {
     @Test void reducingStretchKeepsAreaAndPrincipalScalesInBounds() {
         // Finite differences inside the face give the solid angle per unit
         // square and the singular values of the map onto a unit sphere.
-        int n = 64, highRatio = 0;
+        int n = 128, highRatio = 0, edge = 0, stretched = 0, corner = 0, stretchedCorner = 0;
         double step = 1e-5, squaredError = 0;
         for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) {
             double x = (i + .5) / n, y = (j + .5) / n;
@@ -89,8 +91,18 @@ class GlobeEdgesTests {
             double ratio = (a.dot(a) + b.dot(b) + Math.hypot(a.dot(a) - b.dot(b), 2 * a.dot(b))) / (2 * area);
             assertTrue(ratio < 1.733, "local scale ratio " + ratio);
             if (ratio > 1.45) highRatio++;
+            if (Math.max(x, y) > .9) {
+                edge++;
+                if (ratio > 1.45) stretched++;
+            }
+            if (Math.min(x, y) > .9) {
+                corner++;
+                if (ratio > 1.45) stretchedCorner++;
+            }
         }
-        assertTrue(highRatio < .05 * n * n, "excessively skewed samples " + highRatio);
+        assertTrue(stretched < .025 * edge, "stretched edge samples " + stretched);
+        assertTrue(stretchedCorner < .34 * corner, "stretched corner samples " + stretchedCorner);
+        assertTrue(highRatio < .005 * n * n, "excessively skewed samples " + highRatio);
         assertTrue(Math.sqrt(squaredError / (n * n)) < .085);
     }
 
@@ -167,6 +179,84 @@ class GlobeEdgesTests {
         var terrain = GlobeRelief.of(new GlobeChart(SIDE, SEA, false, n, land, height, List.of()), 1);
         assertTrue(terrain.point(new Vec3(.625, 0, 1)).z() > 1.05);
         assertEquals(1, terrain.point(new Vec3(.53125, 0, 1)).z(), RAY_EPS);
+    }
+
+    @Test void southFaceDoesNotShowARearPinOnItsCorner() {
+        int size = 384;
+        var chart = new GlobeChart(SIDE, SEA, false, 64, new byte[4096], new short[4096], List.of());
+        var camera = new MapCamera(MapProjection.bounded(SIDE));
+        camera.selectFace(3, false);
+        var view = MapRaster.Camera.of(camera, SEA, MapRaster.Layer.RELIEF, MapStyle.defaults(), 4);
+        var rear = MapRaster.screen(size, view, -2048, -2816, SEA, chart);
+        assertEquals(0, rear[3]);
+        var pick = MapRaster.unproject(size, view, rear[0], rear[1], chart);
+        assertNotNull(pick);
+        assertTrue(pick[1] > 0);
+        assertEquals(1, MapRaster.screen(size, view, pick[0], pick[1], SEA, chart)[3]);
+        assertNull(MapRaster.unproject(size, view, rear[0] - .001, rear[1], chart));
+        var pin = new MapRaster.Marker(-2048, -2816, 0xff00ff00, MapRaster.Marker.Shape.WAYPOINT, 0);
+        assertArrayEquals(MapRaster.renderGlobe(size, view, new MapRaster.Scene(List.of(), List.of()), null, chart),
+                MapRaster.renderGlobe(size, view, new MapRaster.Scene(List.of(), List.of(pin)), null, chart));
+    }
+
+    @Test void aVisibleFoldAnchorSurvivesTheInverseTurnNearThePole() {
+        var chart = new GlobeChart(SIDE, SEA, true, 64, new byte[4096], new short[4096], List.of());
+        for (double zoom : new double[]{.6, 1, 1.35}) {
+            var view = new MapRaster.Camera(false, .55, Math.PI / 2 - .03, zoom, 0, 0, SIDE,
+                    SIDE, SEA, MapRaster.Layer.RELIEF, MapStyle.defaults(), 4, MapProjection.wrapped(SIDE));
+            var pin = MapRaster.screen(384, view, -6144, -3004, SEA, chart);
+            assertEquals(1, pin[3]);
+            assertArrayEquals(new double[]{-6144, -3004},
+                    MapRaster.unproject(384, view, pin[0], pin[1], chart), 1e-7);
+        }
+    }
+
+    @Test void aNearlyParallelFaceStillMeetsTheVisibleEdge() {
+        int size = 384;
+        var chart = new GlobeChart(SIDE, SEA, true, 64, new byte[4096], new short[4096], List.of());
+        for (double turn : new double[]{Math.nextDown(1e-12), 1e-12, Math.nextUp(1e-12), 1e-7, 1e-5})
+            for (int sign : new int[]{-1, 1}) {
+                var view = new MapRaster.Camera(false, sign * turn, 0, 1, 0, 0, SIDE, SIDE,
+                        SEA, MapRaster.Layer.RELIEF, MapStyle.defaults(), 4, MapProjection.wrapped(SIDE));
+                // Project the known front corner (sign, 0, 1) independently.
+                double x = 192 + sign * 103.68 * (Math.cos(turn) + Math.sin(turn));
+                double[] expected = {sign * 2048, 0};
+                assertArrayEquals(expected, MapRaster.unproject(size, view, x, 192), 1e-6);
+                assertArrayEquals(expected, MapRaster.unproject(size, view, x, 192, chart), 1e-6);
+                assertNotNull(MapRaster.unproject(size, view, x - sign * .001, 192, chart));
+                assertNull(MapRaster.unproject(size, view, x + sign * .001, 192, chart));
+                assertEquals(1, MapRaster.screen(size, view, sign * 2048, 0, SEA, chart)[3]);
+                assertEquals(0, MapRaster.screen(size, view, sign * 6144, 0, SEA, chart)[3]);
+            }
+    }
+
+    @Test void bothPolarTangentsKeepTheirFrontAnchor() {
+        int size = 384;
+        var chart = new GlobeChart(SIDE, SEA, true, 64, new byte[4096], new short[4096], List.of());
+        for (double turn : new double[]{1e-12, 1.1e-12, 1e-7, 1e-5}) for (int sign : new int[]{-1, 1}) {
+            var view = new MapRaster.Camera(false, 0, sign * (Math.PI / 2 - turn), 1, 0, 0,
+                    SIDE, SIDE, SEA, MapRaster.Layer.RELIEF, MapStyle.defaults(), 4, MapProjection.wrapped(SIDE));
+            double y = 192 - sign * 103.68 * (Math.cos(turn) + Math.sin(turn));
+            var pos = MapRaster.unproject(size, view, 192, y, chart);
+            assertNotNull(pos);
+            sameRay(new Vec3(0, sign, -1), view.surface().direction(pos[0], pos[1]));
+            assertNull(MapRaster.unproject(size, view, 192, y - sign * .001, chart));
+        }
+    }
+
+    @Test void aCornerAtTwoGrazingFacesKeepsItsThirdFaceIntersection() {
+        var chart = new GlobeChart(SIDE, SEA, true, 64, new byte[4096], new short[4096], List.of());
+        var point = new Vec3(1, -1, -1);
+        for (double turn : new double[]{1e-5, 1e-4}) for (double zoom : new double[]{1, 1.35}) {
+            double yaw = -turn, pitch = -Math.PI / 2 + turn;
+            var view = new MapRaster.Camera(false, yaw, pitch, zoom, 0, 0,
+                    SIDE, SIDE, SEA, MapRaster.Layer.RELIEF, MapStyle.defaults(), 4, MapProjection.wrapped(SIDE));
+            var r = MapCamera.rotate(point, yaw, pitch);
+            double scale = 256 * .27 * zoom;
+            var picked = MapRaster.unproject(256, view, 128 + r.x() * scale, 128 - r.y() * scale, chart);
+            assertNotNull(picked);
+            sameRay(point, view.surface().direction(picked[0], picked[1]));
+        }
     }
 
     @Test void aRealCubeLayoutRetainsItsNativeFaceCoordinates() {

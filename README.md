@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.78
+# Cheesefries’ Core 0.14.79
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -10,9 +10,9 @@ The relief globe holds its 640×320 artwork through ordinary zoom levels. Close 
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.78.
+Core can run alone. To generate planets, add World Generator 0.15.79.
 
-Place `cheesefries-core-0.14.78.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.79.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -20,7 +20,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.78 · World Generator 0.15.78 · Biomes 0.6.78 · Mobs 0.62.78 · Weather & Effects 0.1.78
+Core 0.14.79 · World Generator 0.15.79 · Biomes 0.6.79 · Mobs 0.62.79 · Weather & Effects 0.1.79
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>
