@@ -242,6 +242,10 @@ public final class MapRaster {
             if(Math.abs(d)>=GRAZING) stable=Math.max(stable,near);
             enter=Math.max(enter,near);exit=Math.min(exit,Math.max(a,b));
         }
+        return cubeEntry(ox,oy,oz,dx,dy,dz,enter,exit,stable);
+    }
+    private static double cubeEntry(double ox,double oy,double oz,double dx,double dy,double dz,
+                                    double enter,double exit,double stable) {
         if(exit<0) return Double.NaN;
         // At a corner both limiting slabs may be almost parallel. Prefer
         // the entry on the third face only if it lies on the whole cube.
@@ -659,8 +663,9 @@ public final class MapRaster {
         // All orthographic rays share the same slab order. Reuse the Y slab for
         // a scanline and keep exact division for X/Z to preserve edge ties.
         double dx=ray.x(),dy=ray.y(),dz=ray.z();
-        boolean grazing=Math.abs(dx)<GRAZING||Math.abs(dz)<GRAZING
-                ||(Math.abs(dy)>=PARALLEL&&Math.abs(dy)<GRAZING);
+        boolean parallelX=Math.abs(dx)<PARALLEL,parallelZ=Math.abs(dz)<PARALLEL;
+        boolean stableX=Math.abs(dx)>=GRAZING,stableY=Math.abs(dy)>=GRAZING,stableZ=Math.abs(dz)>=GRAZING;
+        boolean grazing=!stableX||!stableZ||(!stableY&&Math.abs(dy)>=PARALLEL);
         double nx=dx>0?-1:1,ny=dy>0?-1:1,nz=dz>0?-1:1;
         // Column terms are independent of the row. Keep the original order of
         // operations rather than accumulating a stride, especially at face seams.
@@ -680,14 +685,20 @@ public final class MapRaster {
             }
             for(int x=left;x<size-left;x++) {
                 double ox=horizontal[2*x]-z*sn,oz=horizontal[2*x+1]+z*cs;
-                double t;
+                // Reuse the scanline Y slab even for near-axis poses. Parallel
+                // slabs constrain the origin only, just as in cubeHitDistance.
+                if((parallelX&&Math.abs(ox)>SLAB_LIMIT)||(parallelZ&&Math.abs(oz)>SLAB_LIMIT)) continue;
+                double nearX=parallelX?Double.NEGATIVE_INFINITY:(nx-ox)/dx;
+                double nearZ=parallelZ?Double.NEGATIVE_INFINITY:(nz-oz)/dz;
+                double farX=parallelX?Double.POSITIVE_INFINITY:(-nx-ox)/dx;
+                double farZ=parallelZ?Double.POSITIVE_INFINITY:(-nz-oz)/dz;
+                double t=Math.max(Math.max(nearX,nearY),nearZ);
                 if(grazing) {
-                    t=cubeHitDistance(ox,oy,oz,dx,dy,dz);
+                    double stable=Math.max(stableX?nearX:Double.NEGATIVE_INFINITY,
+                            Math.max(stableY?nearY:Double.NEGATIVE_INFINITY,stableZ?nearZ:Double.NEGATIVE_INFINITY));
+                    t=cubeEntry(ox,oy,oz,dx,dy,dz,t,Math.min(farY,Math.min(farX,farZ)),stable);
                 } else {
-                    // The eye plane is four units away, outside the entire cube.
-                    t=Math.max(Math.max((nx-ox)/dx,nearY),(nz-oz)/dz);
                     double limit=t-HIT_EPS;
-                    double farX=(-nx-ox)/dx,farZ=(-nz-oz)/dz;
                     if(limit>farY||limit>farX||limit>farZ)
                         t=grazingHit(ox,oy,oz,dx,dy,dz,t,Math.min(farY,Math.min(farX,farZ)));
                 }

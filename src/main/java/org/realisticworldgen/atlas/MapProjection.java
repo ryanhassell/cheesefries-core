@@ -129,9 +129,13 @@ public final class MapProjection {
     }
     public static Vec3 geographic(double x,double y,double z) {
         double d=Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
-        if(Math.abs(y)==d) return new Vec3(angle(x/d,z/d),Math.copySign(1,y),angle(z/d,x/d));
-        if(Math.abs(x)==d) return new Vec3(Math.copySign(1,x),angle(y/d,z/d),angle(z/d,y/d));
-        return new Vec3(angle(x/d,y/d),angle(y/d,x/d),Math.copySign(1,z));
+        // Keep Y/X/Z tie priority. Sharing the two angle calls and one
+        // result lets the cloud raster avoid a temporary vector per pixel.
+        boolean pole=Math.abs(y)==d,side=!pole&&Math.abs(x)==d;
+        double a=(side?y:x)/d,b=(pole||side?z:y)/d;
+        double u=angle(a,b),v=angle(b,a);
+        return new Vec3(side?Math.copySign(1,x):u,pole?Math.copySign(1,y):side?u:v,
+                pole||side?v:Math.copySign(1,z));
     }
     private static double angle(double a,double b) {
         return geographicAxis(warp(a,b),1);

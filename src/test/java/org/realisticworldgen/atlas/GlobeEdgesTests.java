@@ -259,6 +259,23 @@ class GlobeEdgesTests {
         }
     }
 
+    @Test void geographicRetainsAxisOrderAndSignedZeroAtCloudSamples() {
+        double[] values = {-1, -.375, -0.0, 0.0, .5, 1};
+        for (double x : values) for (double y : values) for (double z : values) {
+            double d = Math.max(Math.abs(x), Math.max(Math.abs(y), Math.abs(z)));
+            if (d == 0) continue;
+            Vec3 expected;
+            if (Math.abs(y) == d) expected = new Vec3(axis(x/d, z/d), Math.copySign(1, y), axis(z/d, x/d));
+            else if (Math.abs(x) == d) expected = new Vec3(Math.copySign(1, x), axis(y/d, z/d), axis(z/d, y/d));
+            else expected = new Vec3(axis(x/d, y/d), axis(y/d, x/d), Math.copySign(1, z));
+            assertEquals(expected, MapProjection.geographic(x, y, z));
+        }
+    }
+
+    private static double axis(double a, double b) {
+        return MapProjection.geographicAxis(MapProjection.warp(a, b), 1);
+    }
+
     @Test void aRealCubeLayoutRetainsItsNativeFaceCoordinates() {
         var surface = MapProjection.cube(SIDE, new MapProjection.CubeLayout() {
             public CubeProjection.FacePoint locate(double x, double z) {

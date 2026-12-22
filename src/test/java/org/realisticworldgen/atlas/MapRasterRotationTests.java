@@ -21,6 +21,9 @@ class MapRasterRotationTests {
                     {-2.4,-1.1},{.5,Math.PI/2},{3.7,2.8},
                     // Parallel rows, both sides of the slab epsilon, and opposite face order.
                     {.72,0},{.72,9e-13},{.72,-1.1e-12},{9e-13,.32},{-1.1e-12,.32},
+                    // The grazing scanline uses the stable face when either or both other axes skim an edge.
+                    {1e-7,.32},{-1e-5,-.32},{.7,1e-5},{-.7,-1e-7},{1e-5,1e-7},
+                    {Math.PI/2-1e-5,.21},{.55,Math.PI/2-1e-5},{-.34,-Math.PI/2+1e-7},
                     {Math.PI/2+9e-13,.32},{Math.PI/2-1.1e-12,.32},{-.75*Math.PI,-.7}}) {
                 var view=new MapRaster.Camera(false,pose[0],pose[1],zoom,0,0,16384,
                         16384,63,MapRaster.Layer.RELIEF,style,0,surface);
