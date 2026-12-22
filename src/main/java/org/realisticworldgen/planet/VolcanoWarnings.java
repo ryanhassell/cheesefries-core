@@ -141,6 +141,9 @@ public final class VolcanoWarnings {
      *  {@code (i+1)/(n+1)} of the phase's {@code peak} overpressure, besides its time. So a chamber that stays low shows fewer
      *  cracks than one that is filling fast, and none steams before the pressure has begun to rise. */
     public static int steamingByPressure(List<Crack> cracks, long ticksIn, double overpressure, double peak) {
+        // A capped refill can fizzle without ever crossing the unrest level.
+        // Zero peak would make every fractional opening threshold zero too.
+        if(!Double.isFinite(overpressure) || !Double.isFinite(peak) || overpressure <= 0 || peak <= 0) return 0;
         var sorted = new ArrayList<>(cracks);
         sorted.sort((a, b) -> Long.compare(a.appearsAfter(), b.appearsAfter()));
         int n = sorted.size(), open = 0;
