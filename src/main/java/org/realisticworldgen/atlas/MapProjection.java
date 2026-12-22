@@ -65,22 +65,40 @@ public final class MapProjection {
         if(Math.abs(x)==d) return invert(b,c,x,0);
         return invert(a,b,z,2);
     }
-    /** Meridians and the equator on the central face keep their equal angular
-     * steps. Compress the surplus transverse length around the four folds.
-     * Both incident faces use the same varying coordinate at every edge. */
+    // Meridians and the equator on the central face keep their equal angular
+    // steps. Compress the surplus transverse length around the four folds.
+    // Both incident faces use the same varying coordinate at every edge.
+    // At the middle of a fold, a latitude increment loses a factor of sqrt(2).
+    // The polynomial supplies 1.2 there. A smooth correction supplies the rest
+    // near the principal axes and dies away before the diagonal. The factors
+    // x, y^2 and 1-x^2 leave the axes and the constant edge coordinates exact.
+    private static final double FOLD=Math.sqrt(2)-1.2;
+    private static double correction(double r) {
+        double r2=r*r,r4=r2*r2,r8=r4*r4;
+        return FOLD*(r8*r8)*r8;
+    }
+    private static double profile(double u,double v,double correction) {
+        return -.22-.13*u+v*(.40-.06*u+.02*v)+correction;
+    }
     static double warp(double x,double y) {
         double u=x*x,v=y*y,r=1-u;
-        return x*(1+v*r*(.39*(v-u)-.15*r));
+        return x*(1+v*r*profile(u,v,correction(r)));
     }
     /** Solve the two coupled face coordinates when placing markers. */
     private static Vec3 invert(double a,double b,double normal,int axis) {
         double x=a,y=b;
-        for(int i=0;i<6;i++) {
-            double u=x*x,v=y*y,r=1-u,s=1-v,t=.39*(v-u),p=t-.15*r,q=-t-.15*s;
+        for(int i=0;i<8;i++) {
+            double u=x*x,v=y*y,r=1-u,s=1-v;
+            double cr=correction(r),cs=correction(s);
+            double p=profile(u,v,cr),q=profile(v,u,cs);
             double dx=x*(1+v*r*p)-a,dy=y*(1+u*s*q)-b;
             if(Math.max(Math.abs(dx),Math.abs(dy))<=1e-15) break;
-            double xx=1+v*((1-3*u)*p-.48*u*r),xy=2*x*y*r*(p+.39*v);
-            double yy=1+u*((1-3*v)*q-.48*v*s),yx=2*x*y*s*(q+.39*u);
+            // Analytic derivatives of warp. Fold the r and s factors into
+            // the derivatives of the correction so no division at a seam.
+            double xx=1+v*((1-3*u)*p-2*u*(r*(.13+.06*v)+24*cr));
+            double yy=1+u*((1-3*v)*q-2*v*(s*(.13+.06*u)+24*cs));
+            double xy=2*x*y*r*(p+v*(.40-.06*u+.04*v));
+            double yx=2*x*y*s*(q+u*(.40-.06*v+.04*u));
             double inv=1/(xx*yy-xy*yx);
             x=Math.clamp(x-(yy*dx-xy*dy)*inv,-1,1);
             y=Math.clamp(y-(xx*dy-yx*dx)*inv,-1,1);

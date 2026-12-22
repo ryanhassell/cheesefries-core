@@ -182,9 +182,33 @@ class GlobeReliefTests {
             var mesh=GlobeRelief.of(chart,1);
             int steps=0;
             for(int contour:new int[]{95,131,167,203,239,275}) if(h>=contour) steps++;
-            double radius=1+steps*.015;
-            assertEquals(radius,mesh.point(new Vec3(0,0,1)).z(),1e-9,"height "+h);
-            assertEquals(radius,mesh.point(new Vec3(1,0,1)).x(),1e-9,"fold at "+h);
+            double rise=steps*.015;
+            assertEquals(1+rise,mesh.point(new Vec3(0,0,1)).z(),1e-9,"height "+h);
+            assertEquals(1+rise/Math.sqrt(2),mesh.point(new Vec3(1,0,1)).x(),1e-9,"fold at "+h);
+            assertEquals(1+rise/Math.sqrt(3),mesh.point(new Vec3(1,1,1)).z(),1e-9,"corner at "+h);
+        }
+    }
+
+    @Test void eachCapCentreRisesTheSameDistanceEvenOnFoldsAndAtCorners() {
+        byte[] land=new byte[32*32];
+        short[] heights=new short[land.length];
+        Arrays.fill(land,(byte)6);
+        Arrays.fill(heights,(short)(SEA+320));
+        var chart=new GlobeChart(SIDE,SEA,false,32,land,heights,List.of());
+        for(double amount:new double[]{.5,1,2}) {
+            var mesh=GlobeRelief.of(chart,amount);
+            double expected=Math.min(.17,.09*amount);
+            for(int face=0;face<6;face++) for(int u=-4;u<=4;u++) for(int v=-4;v<=4;v++) {
+                // These exact quarter-face coordinates coincide with terrace centres.
+                var normal=MapProjection.faceNormal(face);
+                var base=normal.add(org.realisticworldgen.planet.CubeProjection.tangent(face,u*.25,v*.25));
+                var displacement=mesh.point(base).subtract(base);
+                assertEquals(expected,Math.sqrt(displacement.dot(displacement)),1e-9);
+                assertEquals(expected,displacement.dot(base.normalized()),1e-9);
+            }
+            // Every point within one cap still lies on its flat top.
+            var mid=new Vec3(.75,0,1);
+            assertEquals(mesh.point(mid).z(),mesh.point(new Vec3(.76,.01,1)).z(),1e-9);
         }
     }
 

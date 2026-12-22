@@ -147,7 +147,13 @@ final class GlobePaint {
         0xff929aa3,0xffabb2b8,0xffa6b4c3,0xffc7d5e0};
     static int cliff(double x,double y,double z,double level) {
         int row=Math.clamp((int)(level*2),0,WALL.length-1);
-        int col=((int)Math.floor(x*100)+(int)Math.floor(y*100)+(int)Math.floor(z*100))&15;
+        // Use the same ray on the unraised cube for every course. Otherwise
+        // the growing radius advances all three coordinates across the rock
+        // pattern at once near a corner, even within one course.
+        double scale=100/Math.max(Math.abs(x),Math.max(Math.abs(y),Math.abs(z)));
+        // Keep exact grid lines on the same side after rescaling a ray.
+        int col=((int)Math.floor(x*scale+1e-10)+(int)Math.floor(y*scale+1e-10)
+                +(int)Math.floor(z*scale+1e-10))&15;
         return switch(ROCK[row].charAt(col)) {
             case 'r' -> MapRaster.shade(WALL[row],1.07);
             case 'd' -> MapRaster.shade(WALL[row],.91);

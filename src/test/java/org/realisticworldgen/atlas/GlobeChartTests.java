@@ -123,6 +123,19 @@ class GlobeChartTests {
         return ink.paint(ray.x(),ray.y(),ray.z(),4);
     }
 
+    @Test void cliffFlecksStayOnTheSameRayAsReliefChangesAtFolds() {
+        var ink=pen(field(6,false),2.2,MapStyle.defaults());
+        for(int row=0;row<12;row++) for(int sign:new int[]{-1,1}) for(double y:new double[]{-.98,0,.98,1}) {
+            double h=(row+.5)*.5;
+            for(double x:new double[]{sign*.9375,sign*.996,sign}) {
+                int color=ink.cliff(x,y,1,4,h);
+                for(double r:new double[]{1.0025,1.015,1.0475,1.09,1.17}) {
+                    assertEquals(color,ink.cliff(x*r,y*r,r,4,h));
+                }
+            }
+        }
+    }
+
     @Test void rockFacesNeverSampleProjectedWaterAndLowlandMarks() {
         for(double zoom:new double[]{1,2.2}) {
             var style=MapStyle.defaults();

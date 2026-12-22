@@ -59,7 +59,10 @@ final class GlobeRelief {
             for(int row=0;row<=STEPS;row++) for(int col=0;col<=STEPS;col++) {
                 var center=normal.add(CubeProjection.tangent(face,2.*col/STEPS-1,2.*row/STEPS-1));
                 int level=elevation(center);
-                double lift=level*Math.min(.17,.09*amount)/6;
+                // A cube corner is sqrt(3) times as far from the origin as a
+                // face centre. Keep the radial travel of each cap centre equal
+                // and its four corners on the same plane.
+                double lift=level*Math.min(.17,.09*amount)/(6*Math.sqrt(center.dot(center)));
                 for(int y=2*row;y<=2*row+1;y++) for(int x=2*col;x<=2*col+1;x++) {
                     int i=y*STRIDE+x;
                     Vec3 base=normal.add(CubeProjection.tangent(face,GRID[x],GRID[y]));
@@ -74,7 +77,9 @@ final class GlobeRelief {
                 for(int j=0;j<h;j++) for(int i=0;i<w;i++) {
                     int a=offset+j*STRIDE+i;
                     if(raised[a]||raised[a+1]||raised[a+STRIDE]||raised[a+STRIDE+1]) {
-                        tones[start+a]=tone(start+a,normal);
+                        int k=start+a;
+                        if(levels[k]!=levels[k+1]||levels[k]!=levels[k+STRIDE]||levels[k]!=levels[k+STRIDE+1])
+                            tones[k]=tone(k,normal);
                         cells|=1L<<(j*TILE+i);
                     }
                 }

@@ -37,7 +37,8 @@ class GlobeEdgesTests {
     // library tangent and the physical face frames as an independent oracle.
     private static double tangent(double x, double y) {
         double a = x * x, b = y * y;
-        double delta = x * b * (-15 - 9 * a + 24 * a * a + 39 * b - 39 * a * b) / 100;
+        double base = -22 + 9*a + 13*a*a + b*(40 - 46*a + 6*a*a) + 2*b*b*(1-a);
+        double delta = x*b*(base/100 + (Math.sqrt(2)-1.2)*Math.pow(1-a,25));
         return Math.tan((x + delta) * Math.PI / 4);
     }
 
@@ -55,16 +56,16 @@ class GlobeEdgesTests {
         }
     }
 
-    @Test void transverseSpacingStaysWithinSeventeenPercentAllTheWayToTheFold() {
+    @Test void transverseSpacingStaysWithinEightPercentAllTheWayToTheFold() {
         // Measure the display height of a fixed geographic latitude increment.
-        // At the fold a radial scale of sqrt(2) is cut by the 31/25 angular slope.
+        // At the fold the slope compensates for the full radial scale of sqrt(2).
         double dz = SIDE / 65536.;
         double center = MapProjection.cube(0, -dz, SIDE, 0).y();
         for (int i = -128; i <= 128; i++) {
             double u = i / 128.;
             double h = MapProjection.cube(u * SIDE / 8, -dz, SIDE, 0).y() / center;
-            assertTrue(h >= .99999 && h < 1.17, "relative height " + h + " at " + u);
-            if (Math.abs(i) == 128) assertEquals(Math.sqrt(2) * 25 / 31, h, 1e-7);
+            assertTrue(h >= .99999 && h < 1.08, "relative height " + h + " at " + u);
+            if (Math.abs(i) == 128) assertEquals(1, h, 1e-7);
         }
     }
 
