@@ -42,8 +42,8 @@ public final class Wonders {
         /** A drowned glacial trough reaching far inland from a mountainous cold coast, its floor well below
          *  sea level between steep walls. */
         FJORD("long fjord"),
-        /** A ring of mountains around an enclosed floor — a circular basin with no way out at ground level. */
-        RING_BASIN("circular mountain basin"),
+        /** An enclosed mountain basin with saddles and spurs along the divide. */
+        RING_BASIN("mountain ring basin"),
         /** A flat-topped plateau standing alone above the country around it on near-vertical walls. */
         TEPUI("isolated tepui plateau"),
         /** A semicircular headwall around a flat floor, open on one side: a natural amphitheatre. */
@@ -66,6 +66,10 @@ public final class Wonders {
     /** Cuts the wonders into {@code height} and returns what it cut, in placement order. */
     public static List<Wonder> carve(long seed,PlanetGrid grid,float[] height,float[] temperature,
                                      float[] uplift,float[] continental,float[] age) {
+        return carve(seed,grid,height,temperature,uplift,continental,age,true);
+    }
+    static List<Wonder> carve(long seed,PlanetGrid grid,float[] height,float[] temperature,
+                               float[] uplift,float[] continental,float[] age,boolean shapeLakes) {
         int count=grid.count,sea=grid.config.seaLevel();
         double cellWidth=grid.config.cellWidth(),n=grid.n;
         // Widely separated, per R125, and measured in CELLS rather than metres so it means the same thing on
@@ -96,6 +100,10 @@ public final class Wonders {
                 if(score<=bestScore) continue;
                 Wonder candidate=shape(kind,seed,grid,i,height,sea,cellWidth,n);
                 if(candidate==null||!fits(candidate,grid,height,sea)) continue;
+                if(shapeLakes) {
+                    var aligned=WonderRelief.align(candidate,grid,height);
+                    if(aligned!=candidate&&fits(aligned,grid,height,sea)) candidate=aligned;
+                }
                 if(pass==0) {
                     if(!clear(candidate,placed,grid,separation)) continue;
                 } else {
@@ -114,10 +122,15 @@ public final class Wonders {
             else if(reserve!=null) placed.add(reserve);
         }
         if(retry) placed.sort(java.util.Comparator.comparing(Wonder::kind));
+        // Choose sites with the original conservative footprint. Narrow the sea across its
+        // outlet axis only after placement, so this cannot displace another landmark.
+        if(shapeLakes) placed.replaceAll(w->w.kind()!=Kind.INLAND_SEA?w:
+                new Wonder(w.kind(),w.cell(),w.halfLength(),w.halfWidth()*(.68+.14*Noise.unit(seed^w.cell())),
+                        w.bearing(),w.drop(),w.rise()));
         // Stamped only once every site is chosen, so each wonder is sited against the ORIGINAL terrain and
         // never against ground an earlier wonder already moved. Craters take the same care for the same
         // reason; here it matters more, because these edits are hundreds of metres rather than tens.
-        for(var wonder:placed) stamp(grid,height,wonder);
+        for(var wonder:placed) stamp(grid,height,wonder,shapeLakes);
         return List.copyOf(placed);
     }
 
@@ -355,6 +368,10 @@ public final class Wonders {
      *  rather than assume a disc. Restating this arithmetic at the call site is how a measurement ends up
      *  describing a region two and a half times too wide and reporting it as fact. */
     public static double displacement(Wonder w,double dx,double dz) {
+        return displacement(w,dx,dz,true);
+    }
+    /** Pass false when reconstructing a planet that predates the new relief. */
+    public static double displacement(Wonder w,double dx,double dz,boolean shapeLakes) {
         double cos=Math.cos(w.bearing()),sin=Math.sin(w.bearing());
         double distance=Math.hypot(dx,dz);
         // An angle is UNDEFINED at the centre, and an angular mask evaluated there returns whatever the
@@ -362,13 +379,27 @@ public final class Wonders {
         // mask that reads this is already zero at the centre; the guard is so that stays true if one of the
         // profiles is ever reshaped.
         double facing=distance<1e-9?0:(dx*cos+dz*sin)/distance;
-        return profile(w,(dx*cos+dz*sin)/w.halfLength(),(-dx*sin+dz*cos)/w.halfWidth(),
-                distance/w.halfWidth(),facing);
+        double along=(dx*cos+dz*sin)/w.halfLength(),across=(-dx*sin+dz*cos)/w.halfWidth();
+        if(shapeLakes&&w.kind()!=Kind.INLAND_SEA) return WonderRelief.displacement(w,along,across);
+        // The two equal radii in earlier snapshots describe the original round stamp.
+        if(shapeLakes&&w.kind()==Kind.INLAND_SEA&&w.halfWidth()!=w.halfLength()) {
+            double radius=Math.hypot(along,across);
+            if(radius>=1.28) return 0;
+            long key=Noise.mix(w.cell()^Double.doubleToLongBits(w.bearing()));
+            // Vary both the position of the shoreline and the height of the enclosing ridges.
+            // Keep the central floor, original outlet direction and outer footprint intact.
+            double bays=Noise.value(key,along*2.1,0,across*2.1);
+            double relief=Noise.value(key+1,along*3.7,0,across*3.7);
+            double inset=.13+.10*bays+.03*relief;
+            double shaped=profile(w,along,across,radius/(1-inset),facing);
+            return shaped<=0?shaped:shaped*Noise.smooth(Noise.clamp((relief+.48)/1.15,0,1));
+        }
+        return profile(w,along,across,distance/w.halfWidth(),facing);
     }
-    private static void stamp(PlanetGrid grid,float[] height,Wonder w) {
+    private static void stamp(PlanetGrid grid,float[] height,Wonder w,boolean shapeLakes) {
         int reach=(int)Math.ceil(w.reach()),face=grid.face(w.cell()),cx=grid.x(w.cell()),cz=grid.z(w.cell());
         for(int dz=-reach;dz<=reach;dz++) for(int dx=-reach;dx<=reach;dx++) {
-            double delta=displacement(w,dx,dz);
+            double delta=displacement(w,dx,dz,shapeLakes);
             if(delta==0) continue;
             int cell=grid.index(face,cx+dx,cz+dz);
             double raised=height[cell]+delta;

@@ -783,6 +783,9 @@ public final class Glaciers {
                 ending=End.PIT;
             }
             surface[0]=(float)Math.max(surface[0],floor[0]+1);
+            // A bedrock step can truncate the trace AFTER the original taper was computed.
+            // Measure the last wedge from the actual end, before siting the cave or crevasses.
+            taperSnout(surface,floor,floor[nodes-1]<=sea+1);
             // Assigned only now: a riegel can cut the tongue short of its own firn line, and an index into the arrays
             // that have just been shortened has to be inside them.
             ela=elaNode<0?nodes-1:Math.min(elaNode,nodes-1);
@@ -1004,6 +1007,31 @@ public final class Glaciers {
             return best;
         }
 
+        /** End a land glacier in a walkable wedge. A front actually reaching the sea can be
+         *  a few blocks steeper. Work upstream so a bedrock hollow never reverses the flow. */
+        static void taperSnout(float[] surface,float[] floor,boolean calving) {
+            double limit=calving?5:1.25;
+            for(int i=surface.length-1;i>=0;i--,limit+=NODE*.72) {
+                double cap=floor[i]+limit;
+                if(i+1<surface.length) cap=Math.max(cap,surface[i+1]);
+                surface[i]=(float)Math.min(surface[i],cap);
+            }
+        }
+
+        /** Only the local ice supply can fill a dip. At bends and ends the cross-flow component
+         *  can be zero hundreds of blocks from the nearest segment. Use the full distance there,
+         *  and round both ends to zero within the margin, independent of the lookup bins. */
+        static double supportedThickness(double sheetAboveGround,double lineThickness,double distance,
+                                         double width,double beyond) {
+            if(sheetAboveGround<=0||lineThickness<=0||distance>=1.3*width) return 0;
+            double endReach=Math.clamp(width*.42,4,20);
+            if(beyond>=endReach) return 0;
+            double end=1-Noise.smooth(beyond/endReach);
+            double edge=1-Noise.smooth(Noise.clamp((distance/width-.65)/.65,0,1));
+            double available=Math.min(THICK_MAX,lineThickness+Math.min(OVERDEEPENING,lineThickness*.25));
+            return Math.min(sheetAboveGround,available)*edge*end;
+        }
+
         /** The glacier's answer at a column, or null where this tongue takes no ground here. */
         public At at(int blockX,int blockZ) {
             if(!valid) return null;
@@ -1030,45 +1058,25 @@ public final class Glaciers {
             double crevasseHere=lerp(crevasse,bestNode,u),seracHere=lerp(serac,bestNode,u);
             int end=nodes-1;
             double ground=model.column(blockX,blockZ).height();
-            double t=Math.abs(bestAcross)/Math.max(1e-6,halfHere);
+            double t=bestDistance/halfHere;
             // The ice is ONE SHEET: a profile down the line, domed across it. Where the sheet stands over the ground
             // there is ice and where the ground comes up through it there is none, so a margin is the line those two
             // surfaces cross -- ragged because the valley wall is -- and never an outline drawn on the map.
             double top=sheet(floorLine,surfaceLine,t,x,z,seracHere);
-            boolean pastSnout=bestNode>=end-1&&bestAlong>=length-NODE*.02;
-            double out=0,side=bestAcross;
-            if(pastSnout) {
-                double[] snout=heading(px,pz,end);
-                out=(x-px[end])*snout[0]+(z-pz[end])*snout[1];
-                side=(x-px[end])*(-snout[1])+(z-pz[end])*snout[0];
-                // The last of the ice is a ramp a few blocks past the last node, unless it calves, where it is a wall.
-                if(out>0) {
-                    double reach=tongue.tidewater()?Math.max(4,halfHere*.20):Math.max(4,halfHere*.42);
-                    double ramp=tongue.tidewater()?(out<reach?1:0):Math.max(0,1-out/reach);
-                    // The snout's ramp is laid on the ground it stands on. A tidewater front is a wall standing in the sea, so there it is
-                    // measured from the last node's floor as it always was; but on land the ground past the snout falls away, and a ramp
-                    // measured from the last node's floor was a flat sheet of ice at the snout's height over all that lower ground,
-                    // which went on for as long as the ground stayed under it (MEDIUM's tongue 221, once its ice thinned to a few
-                    // blocks at the snout: a six-block wedge a hundred blocks down the valley with a straight edge).
-                    double base=tongue.tidewater()?floorLine:ground;
-                    top=base+(surfaceLine-floorLine)*ramp*Math.max(0,1-Math.pow(Math.abs(side)/Math.max(1e-6,halfHere),2)*.9)
-                            +.6*Noise.value(tongue.seed()^0x1CE2L,x/13.0,0,z/13.0);
-                    // Where the ramp has run out there is no ice: the roughness added to it alone stood a column a block over the
-                    // ground now and then, and every one of those was an ICE column (and so the glacier's biome) in a strip
-                    // as wide as the tongue running on down the valley for as long as the noise allowed.
-                    if(ramp<=0&&!tongue.tidewater()) top=Double.NEGATIVE_INFINITY;
-                }
-            }
+            // The nearest point clamps at either end. Recover the part of the offset beyond
+            // that point along the terminal segment, independently of its bearing.
+            double out=bestAlong==0||bestAlong==length
+                    ?Math.sqrt(Math.max(0,bestDistance*bestDistance-bestAcross*bestAcross)):0;
+            double thick=supportedThickness(top-ground,surfaceLine-floorLine,bestDistance,halfHere,out);
             boolean firn=bestAlong<ela*NODE;
-            if(t<=1.3&&top>ground+.4) {
-                double thick=top-ground;
+            if(thick>.4) {
                 double debris=debris(bestNode,u,bestAcross,halfHere,x,z);
                 double cut=crevasseDepth(bestAlong,bestAcross,halfHere,crevasseHere,seracHere,thick,x,z);
                 boolean bridged=firn&&cut>0&&Noise.value(tongue.seed()^0xB41DL,x/17.0,0,z/17.0)>.12;
-                return new At(tongue,Part.ICE,top,ground,bestAlong,bestAcross,t,thick,cut,bridged,firn,debris,
+                return new At(tongue,Part.ICE,ground+thick,ground,bestAlong,bestAcross,t,thick,cut,bridged,firn,debris,
                         medial(bestNode,bestAcross,halfHere,x,z),Double.NaN,null);
             }
-            if(pastSnout&&out>0) return beyond(blockX,blockZ,x,z,out,side,ground);
+            if(bestAlong==length&&out>0) return beyond(blockX,blockZ,x,z,out,bestAcross,ground);
             if(t<=TRIM) return flank(blockX,blockZ,x,z,bestAlong,bestAcross,t,ground,top);
             return water(blockX,blockZ,x,z,bestAlong,bestAcross,ground);
         }
@@ -1198,7 +1206,7 @@ public final class Glaciers {
             double d=Math.hypot(out,side),along=length+out;
             var extra=water(blockX,blockZ,x,z,along,side,ground);
             if(extra!=null&&(extra.part()==Part.BERG||extra.part()==Part.STREAM)) return extra;
-            if(tongue.tidewater()) return null;
+            if(floor[end]<=sea+1) return null;
             // The arc: a glacier drops its load round the front it stood at, so the ridge is a curve about the snout and
             // lobed by its own field rather than a circle struck with a compass.
             double ring=edge*.85+MORAINE_HEIGHT*1.4+edge*.34*Noise.value(tongue.seed()^0x7E41L,x/31.0,0,z/31.0);

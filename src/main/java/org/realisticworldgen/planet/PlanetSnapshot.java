@@ -25,7 +25,7 @@ public final class PlanetSnapshot {
         long legacy=exists?legacyChecksum(snapshot,seed,config):-1;
         if(legacy>=0) {
             progress.accept("Planet snapshot is an older format; rebuilding the planet once");
-            PlanetModel model=new PlanetModel(seed,config,progress);
+            PlanetModel model=generate(seed,config,progress,saved);
             if(model.fingerprint()!=saved.fingerprint()) throw new IOException("Rebuilt planet fingerprint differs from the world manifest");
             write(snapshot,model,(tmp,checksum)->{
                 verifyUpgrade(snapshot,tmp,model,legacy,checksum);
@@ -51,7 +51,7 @@ public final class PlanetSnapshot {
             model.bearDenSidecar(denCache);return model;
         }
         if(saved!=null) progress.accept("Planet snapshot missing. Rebuilding and checking the saved fingerprint");
-        PlanetModel model=new PlanetModel(seed,config,progress);
+        PlanetModel model=generate(seed,config,progress,saved);
         write(snapshot,model,(tmp,checksum)->{
             if(PlanetStore.present(snapshot)) throw new FileAlreadyExistsException(snapshot.toString());
             if(saved==null) PlanetStore.verifyOrCreate(manifest,model);
@@ -61,6 +61,16 @@ public final class PlanetSnapshot {
         });
         model.bearDenSidecar(denCache);return model;
     }
+    /** Missing or legacy snapshots must still match their original manifest before any write. */
+    private static PlanetModel generate(long seed,PlanetConfig config,Consumer<String> progress,PlanetStore.Manifest saved) {
+        {
+            PlanetModel current=new PlanetModel(seed,config,progress);
+            if(saved==null||saved.fingerprint()==current.fingerprint()) return current;
+        }
+        progress.accept("Checking the original lake basins against the saved planet");
+        return new PlanetModel(seed,config,progress,org.realisticworldgen.planet.riverform.RiverFormOptions.PRODUCTION,false);
+    }
+
     private static InputStream open(Path path) throws IOException {
         if(!PlanetStore.present(path)) throw new NoSuchFileException(path.toString());
         if(Files.size(path)>64L*1024*1024) throw new IOException("Planet snapshot exceeds 64 MiB bound");

@@ -24,6 +24,38 @@ class AtlasRecoveryTests {
         for(int lod=0;lod<=store.levels;lod++) for(var cell:store.view(0,0,lod))
             assertTrue(visited.contains(cell.sample().chunkX()+":"+cell.sample().chunkZ()),"LOD "+lod+" revealed an unvisited chunk");
     }
+    @Test void freezeAndThawReplaceOldLandSamplesWithoutLosingDepthOrInventingIceAtCoarseZoom() throws IOException {
+        int water=AtlasSample.WATER|AtlasSample.LAKE;
+        try(var store=new AtlasStore(directory,4096,m->fail(m))) {
+            for(int x=0;x<2;x++) for(int z=0;z<2;z++) store.record(sample(x,z,AtlasSample.SNOW));
+            // These two chunks represented dry snow on old clients. Replace their
+            // observations and keep genuine bathymetry when the ice forms again.
+            for(int x=0;x<2;x++) store.record(sample(x,0,water|AtlasSample.DEPTH_KNOWN));
+            var open=store.view(0,0,1).getFirst().sample();
+            assertTrue(open.has(AtlasSample.WATER));
+            assertFalse(open.has(AtlasSample.SNOW));
+            for(int x=0;x<2;x++) store.record(sample(x,0,water|AtlasSample.SNOW));
+            var frozen=store.view(0,0,1).getFirst().sample();
+            assertTrue(frozen.has(AtlasSample.WATER));
+            assertTrue(frozen.has(AtlasSample.SNOW));
+            assertTrue(frozen.has(AtlasSample.DEPTH_KNOWN));
+            assertEquals(72,frozen.floor());
+        }
+        try(var store=new AtlasStore(directory,4096,m->fail(m))) {
+            assertTrue(store.known(0,0).has(AtlasSample.SNOW));
+            for(int x=0;x<2;x++) store.record(sample(x,0,water));
+            assertFalse(store.view(0,0,1).getFirst().sample().has(AtlasSample.SNOW));
+            assertEquals(4,store.explored());
+        }
+    }
+    @Test void snowyBanksCannotFreezeANarrowOpenChannelOrThawAFrozenOne() {
+        var dry=new AtlasStore.Cell(sample(0,0,0),1);
+        var bank=new AtlasStore.Cell(sample(1,0,AtlasSample.SNOW),1);
+        var stream=new AtlasStore.Cell(sample(0,1,AtlasSample.RIVER),1);
+        var ice=new AtlasStore.Cell(sample(1,1,AtlasSample.RIVER|AtlasSample.SNOW),1);
+        assertFalse(AtlasStore.summary(bank.sample(),List.of(bank,bank,bank,stream),false).has(AtlasSample.SNOW));
+        assertTrue(AtlasStore.summary(dry.sample(),List.of(dry,dry,dry,ice),false).has(AtlasSample.SNOW));
+    }
     @Test void samplesRoundTripBothWireVersionsAndRejectUndefinedFlags() throws IOException {
         var current=sample(5,-6,AtlasSample.WATER|AtlasSample.LAKE|AtlasSample.SNOW);
         var bytes=new ByteArrayOutputStream();current.write(new DataOutputStream(bytes));

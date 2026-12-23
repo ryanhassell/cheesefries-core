@@ -248,6 +248,10 @@ public final class PlanetModel {
     public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress) { this(seed,config,progress,RiverFormOptions.PRODUCTION); }
     /** RR-1: a test builds both river-form variants in one JVM; production uses {@link RiverFormOptions#PRODUCTION}. */
     public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm) {
+        this(seed,config,progress,riverForm,true);
+    }
+    // Snapshot recovery alone may need to reproduce a planet made before the lake shelf pass.
+    PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm,boolean shapeLakes) {
         long start=System.nanoTime();this.seed=seed;this.config=config;this.riverForm=riverForm;grid=new PlanetGrid(config);restored=false;
         tectonics=new PlateSystem(seed,config);int count=grid.count;
         height=new float[count];temperature=new float[count];moisture=new float[count];age=new float[count];
@@ -366,7 +370,7 @@ public final class PlanetModel {
         // solved downstream from the coarse height field. Cut it later and the hydrology never learns any of
         // these places exist.
         progress.accept("Raising the world's great landforms");
-        wonders=Wonders.carve(seed,grid,height,temperature,uplift,continental,age);
+        wonders=Wonders.carve(seed,grid,height,temperature,uplift,continental,age,shapeLakes);
         // --- coasts package: rias, fjords and narrow inlets drowned into the coarse field, and the rare island
         // summit crater deep enough to hold a lake. A lowering, so before hydrology; an elevation change, so
         // before climate is derived again. ---
@@ -398,6 +402,9 @@ public final class PlanetModel {
         // a freshly built one.
         progress.accept("Grinding glacial troughs and dropping moraines");
         glaciation=Glaciation.carve(seed,grid,height,temperature,moisture);
+        // Shape large inland basins before routing water. The resulting shore, climate and drainage
+        // are stored together. Loading an existing snapshot never moves its shoreline.
+        if(shapeLakes) LakeShelves.shape(grid,height,moisture,temperature);
         // Ice was driven by the climate of the ground it found. The climate the rivers and player
         // inherit must instead describe the carved troughs and raised moraines, including their
         // changed lapse and rain shadow. Rebuild the base once, before adding ocean delivery.

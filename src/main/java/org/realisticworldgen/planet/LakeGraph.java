@@ -117,10 +117,22 @@ public final class LakeGraph {
      * Channels subsequently cut their shared graph outlets through these banks. */
     public double contain(PlanetGrid grid,int face,double gx,double gz,double height) {
         int x=(int)Math.round(gx),z=(int)Math.round(gz);
-        if(!nearby[grid.index(face,x,z)])return height;
+        int centre=grid.index(face,x,z);
+        if(!nearby[centre])return height;
+        // At the centre of a square of four lake cells the nearest distance is sqrt(.5).
+        // Starting the bank at .55 there raised a spike at every lattice crossing. Omit that
+        // lake's bank inside the square. Its edges are already within .5 of a wet centre,
+        // so this joins the original shore continuously and keeps other basins' banks.
+        int interior=lakeId[centre];
+        if(interior>=0) {
+            int nx=gx<x?x-1:x+1,nz=gz<z?z-1:z+1;
+            int across=grid.index(face,nx,z),along=grid.index(face,x,nz);
+            if(across==centre||along==centre||lakeId[across]!=interior||lakeId[along]!=interior
+                    ||lakeId[grid.index(face,nx,nz)]!=interior) interior=-1;
+        }
         var scratch=SCRATCH.get();int count=0;
         for(int dz=-2;dz<=2;dz++)for(int dx=-2;dx<=2;dx++) {
-            int id=lakeId[grid.index(face,x+dx,z+dz)];if(id<0)continue;
+            int id=lakeId[grid.index(face,x+dx,z+dz)];if(id<0||id==interior)continue;
             double distance=Math.hypot(gx-x-dx,gz-z-dz);int slot=0;
             while(slot<count&&scratch.ids[slot]!=id)slot++;
             if(slot==count) {scratch.ids[count]=id;scratch.distances[count++]=distance;}

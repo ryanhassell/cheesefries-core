@@ -103,7 +103,8 @@ public final class AtlasStore implements AutoCloseable {
      *  explored parent is drawn over its whole footprint, so one arbitrary child would misdescribe it: its sample
      *  instead summarises the children, still placed at a visited chunk. Water or land is the majority state; height
      *  and floor are the mean of the children in that state; a river or lake anywhere inside is kept, so coastlines
-     *  and rivers survive at coarse zoom; snow is a majority; depth is known only if every water child knew it. */
+     *  and rivers survive at coarse zoom. Only observations of the water itself vote on ice cover.
+     *  Depth is known only if every water child knew it. */
     private void aggregate(int level,int x,int z) throws IOException {
         var children=new ArrayList<Cell>(4);long count=0;
         for(int dz=0;dz<2;dz++) for(int dx=0;dx<2;dx++) {var child=get(level-1,x*2+dx,z*2+dz);if(child!=null) {children.add(child);count+=child.explored;}}
@@ -129,12 +130,17 @@ public final class AtlasStore implements AutoCloseable {
         return best;
     }
     static AtlasSample summary(AtlasSample base,List<Cell> children,boolean wet) {
-        long height=0,floor=0;int same=0,depth=0,snow=0;boolean river=false,lake=false;
+        long height=0,floor=0;int same=0,depth=0,snow=0,waterVotes=0,iceVotes=0;boolean river=false,lake=false;
         for(var child:children) {
             var s=child.sample;river|=s.has(AtlasSample.RIVER);lake|=s.has(AtlasSample.LAKE);if(s.has(AtlasSample.SNOW)) snow++;
+            if(wet?s.has(AtlasSample.WATER):s.has(AtlasSample.RIVER|AtlasSample.LAKE)) {
+                waterVotes++;
+                if(s.has(AtlasSample.SNOW)) iceVotes++;
+            }
             if(s.has(AtlasSample.WATER)==wet) {height+=s.height();floor+=s.floor();same++;if(s.has(AtlasSample.DEPTH_KNOWN)) depth++;}
         }
-        int flags=(wet?AtlasSample.WATER:0)|(wet&&depth==same?AtlasSample.DEPTH_KNOWN:0)|(snow*2>=children.size()?AtlasSample.SNOW:0)|
+        boolean snowy=waterVotes>0?iceVotes*2>=waterVotes:snow*2>=children.size();
+        int flags=(wet?AtlasSample.WATER:0)|(wet&&depth==same?AtlasSample.DEPTH_KNOWN:0)|(snowy?AtlasSample.SNOW:0)|
                 (river?AtlasSample.RIVER:0)|(lake?AtlasSample.LAKE:0);
         return new AtlasSample(base.chunkX(),base.chunkZ(),(int)Math.round(height/(double)same),(int)Math.round(floor/(double)same),base.color(),base.biomeColor(),base.biome(),
                 base.temperature(),base.precipitation(),base.age(),base.uplift(),base.flow(),base.basin(),base.plate(),base.sediment(),
