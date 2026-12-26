@@ -79,6 +79,9 @@ public final class PlanetModel {
     // Stored on the generator, independent of both lake choices and the coarse field fingerprint.
     private final boolean coastalKarst;
     public boolean coastalKarst() {return coastalKarst;}
+    // Generator-owned. Neither an old snapshot nor its absence may opt an existing world in.
+    private final double[] stackCrowns;
+    public boolean taperedSeaStacks() {return stackCrowns!=null;}
     public final PlanetConfig config;
     public final PlanetGrid grid;
     public final PlateSystem tectonics;
@@ -258,7 +261,10 @@ public final class PlanetModel {
         this(seed,config,progress,RiverFormOptions.PRODUCTION,true,alpineLakeBeds);
     }
     public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,boolean alpineLakeBeds,boolean coastalKarst) {
-        this(seed,config,progress,RiverFormOptions.PRODUCTION,true,alpineLakeBeds,coastalKarst);
+        this(seed,config,progress,alpineLakeBeds,coastalKarst,false);
+    }
+    public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,boolean alpineLakeBeds,boolean coastalKarst,boolean taperedSeaStacks) {
+        this(seed,config,progress,RiverFormOptions.PRODUCTION,true,alpineLakeBeds,coastalKarst,taperedSeaStacks);
     }
     /** RR-1: a test builds both river-form variants in one JVM; production uses {@link RiverFormOptions#PRODUCTION}. */
     public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm) {
@@ -272,6 +278,9 @@ public final class PlanetModel {
         this(seed,config,progress,riverForm,shapeLakes,alpineLakeBeds,false);
     }
     PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm,boolean shapeLakes,boolean alpineLakeBeds,boolean coastalKarst) {
+        this(seed,config,progress,riverForm,shapeLakes,alpineLakeBeds,coastalKarst,false);
+    }
+    PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm,boolean shapeLakes,boolean alpineLakeBeds,boolean coastalKarst,boolean taperedSeaStacks) {
         this.coastalKarst=coastalKarst;
         this.alpineLakeBeds=alpineLakeBeds;
         long start=System.nanoTime();this.seed=seed;this.config=config;this.riverForm=riverForm;grid=new PlanetGrid(config);restored=false;
@@ -497,6 +506,7 @@ public final class PlanetModel {
         shoreForms=new ShoreForms(seed,grid,tectonics,height,exposure,temperature,circulation,geology,drainage,rivers,deltas,oceanFloor,landmarks);
         transport=new SedimentTransport(grid,drainage,geology,height,moisture,temperature,circulation,oceanFloor,exposure,shoreForms,deltas);
         coasts=new Coasts(seed,grid,height,exposure,temperature,moisture,geology,drainage,rivers,deltas,transport,shoreForms,oceanFloor);
+        stackCrowns=taperedSeaStacks?landmarks.stackCrowns(this):null;
         // --- end coasts ---
         for(int i=0;i<count;i++) {
             sediment[i]=(byte)transport.sediment(i).ordinal();
@@ -551,6 +561,9 @@ public final class PlanetModel {
         this(in,seed,config,riverForm,alpineLakeBeds,false);
     }
     PlanetModel(DataInput in,long seed,PlanetConfig config,RiverFormOptions riverForm,boolean alpineLakeBeds,boolean coastalKarst) throws IOException {
+        this(in,seed,config,riverForm,alpineLakeBeds,coastalKarst,false);
+    }
+    PlanetModel(DataInput in,long seed,PlanetConfig config,RiverFormOptions riverForm,boolean alpineLakeBeds,boolean coastalKarst,boolean taperedSeaStacks) throws IOException {
         this.coastalKarst=coastalKarst;
         this.alpineLakeBeds=alpineLakeBeds;
         long start=System.nanoTime();this.seed=seed;this.config=config;this.riverForm=riverForm;grid=new PlanetGrid(config);restored=true;
@@ -628,6 +641,7 @@ public final class PlanetModel {
         shoreForms=new ShoreForms(seed,grid,tectonics,height,exposure,temperature,circulation,geology,drainage,rivers,deltas,oceanFloor,landmarks);
         transport=new SedimentTransport(grid,drainage,geology,height,moisture,temperature,circulation,oceanFloor,exposure,shoreForms,deltas);
         coasts=new Coasts(seed,grid,height,exposure,temperature,moisture,geology,drainage,rivers,deltas,transport,shoreForms,oceanFloor);
+        stackCrowns=taperedSeaStacks?landmarks.stackCrowns(this):null;
         // --- end coasts ---
         // VF-2a/2b: the valley-floor tables, in both paths, once the landforms the uncarved ground is made of exist (the build-order guard of
         // the UNCARVED reader: fans, shore forms and coasts come after the channel layer). Nothing reads the tables during construction.
@@ -1717,6 +1731,13 @@ public final class PlanetModel {
      *  sub-grid form laid on it, to the lakes' banks. What {@link FineErosion} erodes, and what the sampler adds the fine
      *  erosion's work to. The face point is canonical. */
     double uncarved(int face,double u,double v,boolean creeks) {
+        return uncarved(face,u,v,creeks,false);
+    }
+    // Stop at the marine substrate, before the landmarks. Never request a column or fine tile.
+    double stackFloor(int face,double gx,double gz) {
+        return uncarved(face,2*(gx+.5)/grid.n-1,2*(gz+.5)/grid.n-1,false,true);
+    }
+    private double uncarved(int face,double u,double v,boolean creeks,boolean floorOnly) {
         double coarseHeight=grid.interpolateCubic(height,face,u,v);
         double resolvedRegional=grid.interpolateCubic(regionalHeight,face,u,v);
         double localUplift=grid.interpolate(uplift,face,u,v),localAge=grid.interpolate(age,face,u,v);
@@ -1739,6 +1760,7 @@ public final class PlanetModel {
         // skerries and atolls. Raise-only and exactly h at the waterline, like the delta before them. ---
         h=coasts.surface(face,u,v,h,config.seaLevel());
         h=shoreForms.surface(face,gx,gz,h,config.seaLevel());
+        if(floorOnly) return h;
         // --- end coasts ---
         // Landmarks raise relief before lake containment and channel shaping, so lake banks still close over
         // them and the bed and bank assignment below re-establishes channel containment unconditionally.
@@ -2001,6 +2023,8 @@ public final class PlanetModel {
         double h=uncarved(face,u,v,creeks);
         if(stages!=null) stages[0]=h;
         if(FINE_EROSION&&creeks&&!FineErosion.computing(this)) h=fineErosion().surface(face,u,v,h);
+        if(stackCrowns!=null&&h>config.seaLevel())
+            h=landmarks.waveCut(grid.index(face,(int)Math.round(gx),(int)Math.round(gz)),gx,gz,h,stackCrowns);
         if(stages!=null) stages[1]=h;
         h=aeolian(face,u,v,h);
         return lakes.contain(grid,face,gx,gz,h);
@@ -2017,7 +2041,9 @@ public final class PlanetModel {
             var p=CubeProjection.canonical(face,u,v);face=p.face();u=p.u();v=p.v();
         } else if(config.topology()==PlanetConfig.Topology.WRAPPED) { u-=2*Math.floor((u+1)/2);v-=2*Math.floor((v+1)/2); }
         double h=uncarved(face,u,v,true);
-        return FINE_EROSION?fineErosion().surface(face,u,v,h):h;
+        h=FINE_EROSION?fineErosion().surface(face,u,v,h):h;
+        if(stackCrowns==null||h<=config.seaLevel()) return h;
+        return landmarks.waveCut(roundedCell(face,u,v),(u+1)*grid.n*.5-.5,(v+1)*grid.n*.5-.5,h,stackCrowns);
     }
     /** For reports (BaseLevelReportMain): a block column's ground at the stages before the channels are cut -- the uncarved
      *  ground, the same after the fine erosion, and after the sand and the lakes' banks -- exactly as the sampler forms it. */

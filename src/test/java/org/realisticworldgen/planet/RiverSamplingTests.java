@@ -1,6 +1,7 @@
 package org.realisticworldgen.planet;
 
 import org.junit.jupiter.api.Test;
+import org.realisticworldgen.planet.riverform.RiverType;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -46,6 +47,19 @@ class RiverSamplingTests {
             // The isolated performance test also enables ColumnCache.STATS_PROPERTY.
             if (ColumnCache.statsEnabled()) assertEquals(reads, cache.hits() + cache.misses());
         }
+    }
+
+    @Test
+    void riverReportRespectsTufaWidthAcrossTheWholeReach() {
+        var m = Fixture.MODEL;
+        var cache = m.columnCache();
+        long reads = cache.hits() + cache.misses();
+        // 2227 is already wide at the head. Reach 80 only widens downstream.
+        for (int cell : new int[]{2227, 80})
+            assertEquals("without tufa rims (reach too wide)", RiverTypes.bedDescription(RiverType.TUFA, m.rivers, cell));
+        assertEquals("tufa", RiverTypes.bedDescription(RiverType.TUFA, m.rivers, 203));
+        assertEquals("cobble", RiverTypes.bedDescription(RiverType.LAKE_CHAIN, m.rivers, 80));
+        if (ColumnCache.statsEnabled()) assertEquals(reads, cache.hits() + cache.misses());
     }
 
     @Test

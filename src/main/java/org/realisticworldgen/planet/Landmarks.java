@@ -294,6 +294,57 @@ public final class Landmarks {
         if((site3>>>11)*0x1.0p-53>=density) return 0;
         return 3+(int)((site3>>>5&0x1f)*.28);
     }
+    // A whole stack uses one profile. Keep a land contact on the original rule rather
+    // than switching profile at the waterline partway across a headland.
+    double[] stackCrowns(PlanetModel model) {
+        var crowns=new double[sites.size()];
+        int sea=grid.config.seaLevel();
+        site: for(int i=0;i<sites.size();i++) {
+            var s=sites.get(i);
+            if(s.kind()!=Kind.SEA_STACK) continue;
+            int face=grid.face(s.cell());
+            double floor=model.stackFloor(face,s.x(),s.z());
+            // Ignore grounded centers and stacks already short before erosion.
+            if(floor>=sea-.5||floor+s.relief()<sea+18.5) continue;
+            double edge=s.radius()/grid.config.cellWidth();
+            for(int j=0;j<16;j++) {
+                double a=j*Math.PI/8;
+                if(model.stackFloor(face,s.x()+edge*Math.cos(a),s.z()+edge*Math.sin(a))>=sea-.5)
+                    continue site;
+            }
+            // Reuse the original height variate. Leave a few blocks of headroom
+            // for eroded or off-center summits without ever lifting them.
+            crowns[i]=12+6*Noise.unit(seed^s.cell()*2609L);
+        }
+        return crowns;
+    }
+    // Wave weathering above the waterline, after the erosion shared with the
+    // surrounding bed. Leave the original rock in place below the envelope.
+    double waveCut(int cell,double gx,double gz,double h,double[] crowns) {
+        int index=cover[cell]-1;
+        if(index<0||crowns[index]==0) return h;
+        var s=sites.get(index);
+        double dx=gx-s.x(),dz=gz-s.z();
+        double r=Math.hypot(dx,dz)*grid.config.cellWidth()/s.radius();
+        if(r>=.85) return h;
+        r=lobed(r,lobeSeed(s),dx,dz,grid.config.cellWidth()/(s.radius()*.55));
+        if(r>=.85) return h;
+        double sea=grid.config.seaLevel();
+        double t=r/.85;
+        double target=sea+crowns[index]*(1-t*Math.sqrt(t));
+        if(h<=target) return h;
+        double lift=s.relief()*stackWeight(r);
+        return Math.max(target,h-lift);
+    }
+    private long lobeSeed(Site site) {
+        return seed^0x10BEDL^(long)(site.x()*4096)*31L^(long)(site.z()*4096);
+    }
+    private static double lobed(double r,long lobeSeed,double dx,double dz,double scale) {
+        return r*(1+LOBING*(1+Noise.value(lobeSeed,dx*scale,0,dz*scale))*.5);
+    }
+    private static double stackWeight(double r) {
+        return pow(1-Noise.smooth(Noise.clamp((r-.3)/.55,0,1)),.5);
+    }
     /** Raise-only relief, exactly zero at and beyond the footprint edge so the surface stays continuous. */
     public double displacement(int cell,double gx,double gz) {
         int index=cover[cell];if(index==0) return 0;
@@ -318,9 +369,9 @@ public final class Landmarks {
         // perfect disc in plan and a semicircle in profile. The radius is stretched by a smooth field over the
         // footprint, measured from the site so it carries no planet-scale coordinate, and only ever STRETCHED,
         // so a form shrinks into lobes and embayments but never reaches past its stamp or its rim.
-        long lobeSeed=seed^0x10BEDL^(long)(site.x()*4096)*31L^(long)(site.z()*4096);
+        long lobeSeed=lobeSeed(site);
         double scale=grid.config.cellWidth()/(site.radius()*.55);
-        r*=1+LOBING*(1+Noise.value(lobeSeed,dx*scale,0,dz*scale))*.5;
+        r=lobed(r,lobeSeed,dx,dz,scale);
         if(r>=1) return 0;
         return site.relief()*switch(site.kind()) {
             // A flat cap that plunges over a short flank, with the talus dying out inside the footprint.
@@ -340,7 +391,7 @@ public final class Landmarks {
             case MASSIF->pow(1-Noise.smooth(Noise.clamp(r/.98,0,1)),.85)*(.82+.18*Noise.value(lobeSeed+1,dx*scale*1.7,0,dz*scale*1.7));
             case VOLCANO,SEAMOUNT->pow(1-Noise.smooth(Noise.clamp(r/.95,0,1)),1.7);
             // Near-vertical sided remnant: a steep tower rather than a cone.
-            case SEA_STACK->pow(1-Noise.smooth(Noise.clamp((r-.3)/.55,0,1)),.5);
+            case SEA_STACK->stackWeight(r);
             case SHIELD->pow(1-Noise.smooth(Noise.clamp(r/.99,0,1)),2.4);
             // Flat drowned summit planed off at the old wave base, then a steep flank.
             case GUYOT->pow(1-Noise.smooth(Noise.clamp((r-.42)/.5,0,1)),.4);

@@ -423,17 +423,25 @@ public final class RiverTypes {
         return new double[] {at[0], at[1], -tz / len, tx / len};
     }
 
-    static TufaDamLaw.Dams buildTufaDams(PlanetModel model, int cell) {
-        RiverNetwork rivers = model.rivers;
-        double length = rivers.reachLength(cell);
+    // Shared by the bed builder and /planet river. A width refusal needs no terrain or bank reads.
+    private static double[] tufaWidths(RiverNetwork rivers, int cell, double length) {
         int n = (int) Math.max(5, Math.min(385, Math.round(length) + 1));
         // A single over-wide station disqualifies the entire reach. Test all widths
         // before sampling any terrain, including reaches that only flare at the mouth.
         double[] width = new double[n];
         for (int k = 0; k < n; k++) {
             width[k] = 2 * rivers.width(cell, k / (double) (n - 1), 0);
-            if (width[k] > TUFA_MAX_WIDTH) return TufaDamLaw.none(model.seed, cell, length);
+            if (width[k] > TUFA_MAX_WIDTH) return null;
         }
+        return width;
+    }
+
+    static TufaDamLaw.Dams buildTufaDams(PlanetModel model, int cell) {
+        RiverNetwork rivers = model.rivers;
+        double length = rivers.reachLength(cell);
+        double[] width = tufaWidths(rivers, cell, length);
+        if (width == null) return TufaDamLaw.none(model.seed, cell, length);
+        int n = width.length;
         double[] s = new double[n], bed = new double[n], bank = new double[n];
         for (int k = 0; k < n; k++) {
             double t = k / (double) (n - 1);
@@ -554,7 +562,13 @@ public final class RiverTypes {
         return String.format(java.util.Locale.ROOT, "River: %s (station %d of 16)%s, %s water, channel %.1f m wide, %.0f blocks from the centre line, bed %s.",
                 type.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' '), nearest(w.t()), mods.length() == 0 ? "" : " [" + mods + "]",
                 store.waterClass(w.cell(), w.t()).name().toLowerCase(java.util.Locale.ROOT), 2 * rivers.width(w.cell(), w.t(), 0), distance,
-                knobs(type).bed().name().toLowerCase(java.util.Locale.ROOT));
+                bedDescription(type, rivers, w.cell()));
+    }
+
+    static String bedDescription(RiverType type, RiverNetwork rivers, int cell) {
+        if (type == RiverType.TUFA && tufaWidths(rivers, cell, rivers.reachLength(cell)) == null)
+            return "without tufa rims (reach too wide)";
+        return knobs(type).bed().name().toLowerCase(java.util.Locale.ROOT);
     }
 
     /** The type of the river at a block column, or null (no reach there, or the reach is not typed). */
