@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.98
+# Cheesefries’ Core 0.14.99
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -6,7 +6,7 @@ For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.17
 
 ## What’s new
 
-New planets get lower, tapered sea stacks in open water. The old relief stays in existing worlds, including chunks you’ve yet to visit. The `/planet river` report also checks the width of a reach before it calls the bed tufa.
+Some new Small, Medium and Large planets have raised beaches. Look inland for steps left by earlier shorelines on an uplifting coast. Existing worlds keep their saved terrain rules. Tornado warnings also stay active while a funnel is touching down close to you.
 
 ## Overview
 
@@ -50,9 +50,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.98.
+Core can run alone. To generate planets, add World Generator 0.15.99.
 
-Place `cheesefries-core-0.14.98.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.99.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -60,7 +60,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.98 · World Generator 0.15.98 · Biomes 0.6.98 · Mobs 0.62.98 · Weather & Effects 0.1.98
+Core 0.14.99 · World Generator 0.15.99 · Biomes 0.6.99 · Mobs 0.62.99 · Weather & Effects 0.1.99
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

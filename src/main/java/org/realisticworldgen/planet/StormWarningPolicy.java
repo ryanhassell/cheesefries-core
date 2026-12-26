@@ -53,7 +53,7 @@ public final class StormWarningPolicy {
         TROPICAL_STORM_MOVING("message.realistic_worldgen.storm_warning.tropical_storm.moving",
                 "Tropical storm warning: center %s %s, moving %s %s m/s"),
         TROPICAL_STORM_STILL("message.realistic_worldgen.storm_warning.tropical_storm.still", "Tropical storm warning: center %s %s, stationary"),
-        CLEAR("message.realistic_worldgen.storm_warning.clear", "Storm warning ended: the threat has passed");
+        CLEAR("message.realistic_worldgen.storm_warning.clear", "Storm warning ended. Check local conditions.");
 
         public final String key, english;
 
@@ -198,6 +198,11 @@ public final class StormWarningPolicy {
      * is said, not even a clear line, and the state is forgotten. {@code threat} is the nearest threat or {@code null}.
      */
     public static Decision decide(PlayerState st, boolean enabled, Threat threat, long tick) {
+        return decide(st, enabled, threat, tick, false);
+    }
+
+    /** Current contact can veto a due clear, never start a warning or restart the grace period. */
+    public static Decision decide(PlayerState st, boolean enabled, Threat threat, long tick, boolean inContact) {
         if (!enabled) {
             st.active = false;
             st.key = null;
@@ -218,7 +223,7 @@ public final class StormWarningPolicy {
         }
         if (!st.active) return Decision.NONE;
         if (st.absentSince < 0) st.absentSince = tick;
-        if (tick - st.absentSince < CLEAR_GRACE_TICKS || throttled) return Decision.NONE;
+        if (tick - st.absentSince < CLEAR_GRACE_TICKS || throttled || inContact) return Decision.NONE;
         st.active = false;
         st.key = null;
         st.absentSince = -1;
