@@ -641,13 +641,22 @@ final class BigMeanders {
             tree=obstacles.length==0?null:new AxisTree(this.obstacles,0,obstacles.length);
         }
         public double margin(double x,double z) {
+            // A single floor projects exactly the same segments for margin and distance.
+            // A joined tributary has separate distance rules and keeps the two queries.
+            if(tree!=null&&terrain instanceof Floor f)return f.margin(x,z,this);
             double floor=terrain.margin(x,z);if(floor<0||tree==null)return floor;
-            double own=distance(x,z),limit=own+1+2*floor;
+            return restrict(x,z,floor,terrain.distance(x,z));
+        }
+        private double restrict(double x,double z,double floor,double base) {
+            double own=distance(x,z,base),limit=own+1+2*floor;
             double other=StrictMath.sqrt(tree.nearest(this,x,z,limit*limit));
             return Math.min(floor,.5*(other-own-1));
         }
         public double distance(double x,double z) {
-            double base=terrain.distance(x,z),best=base*base;
+            return distance(x,z,terrain.distance(x,z));
+        }
+        private double distance(double x,double z,double base) {
+            double best=base*base;
             for(var axis:owned) {
                 double dx=x-axis.joinX,dz=z-axis.joinZ;if(dx*dx+dz*dz>axis.radius*axis.radius)continue;
                 for(int i=0;i<axis.x.length-1;i++)best=Math.min(best,pointDistanceSquared(x,z,axis.x[i],axis.z[i],axis.x[i+1],axis.z[i+1]));
@@ -1025,15 +1034,17 @@ final class BigMeanders {
                 }
             }
         }
-        public double margin(double px,double pz) {
+        public double margin(double px,double pz) {return margin(px,pz,null);}
+        private double margin(double px,double pz,Domain domain) {
             int bx=(int)Math.floor(px/bucket)-x0,bz=(int)Math.floor(pz/bucket)-z0;
             if(bx<0||bz<0||bx>=nx||bz>=nz)return -1;
             int[] nearby=bins[bz*nx+bx];if(nearby==null)return -1;
-            double margin=Double.NEGATIVE_INFINITY;
+            double margin=Double.NEGATIVE_INFINITY,best=Double.POSITIVE_INFINITY;
             for(int i:nearby) {
                 double dx=x[i+1]-x[i],dz=z[i+1]-z[i],len=dx*dx+dz*dz;
                 double t=len<=1e-20?0:Noise.clamp(((px-x[i])*dx+(pz-z[i])*dz)/len,0,1);
                 double ex=px-x[i]-t*dx,ez=pz-z[i]-t*dz,d=ex*ex+ez*ez;
+                best=Math.min(best,d);
                 double length=StrictMath.sqrt(len),dist=StrictMath.sqrt(d);
                 double lateral=length>1e-10?(-ex*dz+ez*dx)/length:0;
                 double axial=length>1e-10?(ex*dx+ez*dz)/length:dist;
@@ -1043,7 +1054,8 @@ final class BigMeanders {
                 double section=.5*(l+r)-StrictMath.hypot(lateral-.5*(l-r),axial);
                 margin=Math.max(margin,Math.min(cap-dist,section));
             }
-            return margin;
+            // Match Floor.distance, including its square root before the owned-axis comparison.
+            return domain==null||margin<0?margin:domain.restrict(px,pz,margin,StrictMath.sqrt(best));
         }
         public double distance(double px,double pz) {
             int bx=(int)Math.floor(px/bucket)-x0,bz=(int)Math.floor(pz/bucket)-z0;

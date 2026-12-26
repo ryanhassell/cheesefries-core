@@ -78,8 +78,10 @@ public final class RapidSprayModel {
         return t*t*(3-2*t);
     }
 
-    /** The emitters of one field and the gain of the bin each stands in. Built on the surf thread with the field. */
-    public record Plan(List<RapidEmitters.Emitter> emitters,double[] gain) {
+    /** The emitters of one field and the gain of the bin each stands in. Built on the surf thread with the field.
+     *  A null mask means all draws are exposed. Keep the two-argument constructor for existing callers. */
+    public record Plan(List<RapidEmitters.Emitter> emitters,double[] gain,boolean[] blocked) {
+        public Plan(List<RapidEmitters.Emitter> emitters,double[] gain) {this(emitters,gain,null);}
         public static final Plan EMPTY=new Plan(List.of(),new double[0]);
         public boolean isEmpty() {return emitters.isEmpty();}
     }
@@ -89,6 +91,23 @@ public final class RapidSprayModel {
     public static Plan plan(SurfField f) {
         var emitters=RapidEmitters.of(f);
         if(emitters.isEmpty()) return Plan.EMPTY;
+        // Keep the original order and weights. Redistributing covered slots concentrates the spray
+        // along the remaining open edge. No extra array on a fully exposed rapid.
+        boolean[] blocked=null;
+        int visible=0;
+        for(int k=0;k<emitters.size();k++) {
+            var e=emitters.get(k);
+            int i=f.index(e.x(),e.z());
+            boolean lip=e.type()==RapidEmitters.Type.LIP;
+            if((f.flags[i]&SurfField.COVERED)==0 &&
+                    (lip ? clearLip(f,e) : hasExposedStep(f,i,true)||hasExposedStep(f,i,false))) {
+                visible++;
+            } else {
+                if(blocked==null) blocked=new boolean[emitters.size()];
+                blocked[k]=true;
+            }
+        }
+        if(visible==0) return Plan.EMPTY;
         int bins=(f.size+RapidVoice.BIN-1)/RapidVoice.BIN;
         double[] perBin=new double[bins*bins];
         java.util.Arrays.fill(perBin,Double.NaN);
@@ -104,7 +123,46 @@ public final class RapidSprayModel {
             }
             gain[k]=perBin[b];
         }
-        return new Plan(List.copyOf(emitters),gain);
+        return new Plan(List.copyOf(emitters),gain,blocked);
+    }
+
+    // A lip on open water can still spray into the next cell. Allow the .35 edge scatter
+    // plus .10 jitter on either axis, including diagonal ties. Check at most four cells.
+    private static boolean clearLip(SurfField f,RapidEmitters.Emitter e) {
+        boolean drop=false;
+        for(int z=(int)Math.floor(e.pz()-.45);z<=Math.floor(e.pz()+.45);z++)
+            for(int x=(int)Math.floor(e.px()-.45);x<=Math.floor(e.px()+.45);x++) {
+                if(!f.holds(x,z)) return false;
+                int j=f.index(x,z);
+                if((f.flags[j]&(SurfField.COVERED|SurfField.UNLOADED))!=0) return false;
+                if(f.water(j)?f.surface[j]>e.py():f.ground[j]>=e.py()) return false;
+                if(f.water(j)?f.surface[j]<e.py():f.ground[j]<e.py()-1.2F) drop=true;
+            }
+        return drop;
+    }
+
+    // A missing column has ground=0, and ice can lower the sampled water top by one block.
+    // Both can mimic a fall, even lending speed to rocks several blocks back. Follow the field's
+    // decreasing tread distance to check the actual step. A hole can also lie BELOW a real drop.
+    private static boolean hasExposedStep(SurfField f,int i,boolean down) {
+        float[] distance=down?f.toLip:f.fromLip;
+        if(distance[i]>2*f.size) return false; // includes the field's unreachable sentinel
+        for(int left=2*f.size;left>=0;left--) {
+            int x=i%f.size,z=i/f.size,next=i;
+            for(int nz=Math.max(0,z-1);nz<=Math.min(f.size-1,z+1);nz++)
+                for(int nx=Math.max(0,x-1);nx<=Math.min(f.size-1,x+1);nx++) {
+                    int j=nz*f.size+nx;
+                    if((f.flags[j]&(SurfField.COVERED|SurfField.UNLOADED))!=0) continue;
+                    if(distance[i]==0) {
+                        if(f.water(j)) {
+                            if(down?f.surface[j]<f.surface[i]:f.surface[j]>f.surface[i]) return true;
+                        } else if(down&&f.ground[j]<f.surface[i]-1.2F) return true;
+                    } else if(f.water(j)&&f.surface[j]==f.surface[i]&&distance[j]<distance[next]) next=j;
+                }
+            if(next==i) return false;
+            i=next;
+        }
+        return false;
     }
 
     /** {@code 1} within {@code near}, {@code 0} beyond {@code far}, smooth between (the curve every Air effect uses). */
@@ -183,6 +241,7 @@ public final class RapidSprayModel {
         if(plan==null||plan.isEmpty()||deepUnder) {table=null;weight=new double[0];return 0;}
         if(plan!=this.plan||tick-sortedAt>=RESORT||tick<sortedAt) resort(plan,px,py,pz,tick);
         double sum=0;
+        boolean exposed=false;
         int n=nearIndex.length;
         if(weight.length!=n) {weight=new double[n];throwQ=new double[n];}
         for(int k=0;k<n;k++) {
@@ -196,8 +255,9 @@ public final class RapidSprayModel {
             weight[k]=fade>0&&sight.sees(e.px(),e.py(),e.pz())?w*fade:0;
             throwQ[k]=q(f.v(),f.s());
             sum+=weight[k];
+            if(weight[k]>0&&(plan.blocked==null||!plan.blocked[idx])) exposed=true;
         }
-        if(sum<=0) {table=null;return 0;}
+        if(!exposed) {table=null;return 0;}
         if(table==null||tick-tableAt>=REBUILD||tick<tableAt) rebuild(tick);
         return sum*WANT_GAIN;
     }
@@ -236,16 +296,22 @@ public final class RapidSprayModel {
     /** The mean particles per draw of the table now standing (about 1.6 in a rapid); 0 with no table. */
     public double meanPerDraw() {return table==null?0:meanPerDraw;}
 
+    private static final Sink DISCARD=(kind,x,y,z,dx,dy,dz)->{};
+
     /** Spend {@code share} particles. Draws {@code count(share / m)} emitters from the alias table, stops once it has
-     *  spawned the share, and never spawns more than {@code min(CAP, ceil(share))}. Returns the particles spawned. */
+     *  spent the share (including blocked slots), and never spawns more than {@code min(CAP, ceil(share))}. Returns the particles spawned. */
     public int emit(double share,Rng rng,Sink sink) {
         if(table==null||!(meanPerDraw>0)||!(share>0)) return 0;
         int limit=(int)Math.min(CAP,Math.ceil(share-1e-9));
         int draws=count(share/meanPerDraw,rng);
-        int spawned=0;
-        for(int d=0;d<draws&&spawned<share&&spawned<limit;d++) {
-            int k=table.pick(rng);
-            spawned+=draw(plan.emitters().get(tableIndex[k]),tableQ[k],rng,sink,limit-spawned);
+        int spent=0,spawned=0;
+        for(int d=0;d<draws&&spent<share&&spent<limit;d++) {
+            int k=table.pick(rng),idx=tableIndex[k];
+            // A hidden draw consumes its normal recipe, RNG and slots. Never retry it.
+            boolean skip=plan.blocked!=null&&plan.blocked[idx];
+            int n=draw(plan.emitters().get(idx),tableQ[k],rng,skip?DISCARD:sink,limit-spent);
+            spent+=n;
+            if(!skip) spawned+=n;
         }
         return spawned;
     }
@@ -273,8 +339,10 @@ public final class RapidSprayModel {
             case LIP -> {
                 int count=rng.next()<.5?2:1;
                 for(int i=0;i<count&&n<room;i++) {
-                    sink.particle(Kind.SPLASH,x+(rng.next()-.5)*.2,y+.05,z+(rng.next()-.5)*.2,fx*.10+(rng.next()-.5)*.04,
-                            .15+.15*q,fz*.10+(rng.next()-.5)*.04);
+                    // Vanilla SplashParticle only accepts signed X/Z with a zero Y argument.
+                    // It supplies the upward kick itself. A positive Y randomizes all three axes.
+                    sink.particle(Kind.SPLASH,x+(rng.next()-.5)*.2,y+.05,z+(rng.next()-.5)*.2,
+                            fx*.10+(rng.next()-.5)*.04,0,fz*.10+(rng.next()-.5)*.04);
                     n++;
                 }
             }

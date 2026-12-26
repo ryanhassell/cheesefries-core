@@ -5,6 +5,7 @@ import java.nio.file.*;
 import java.nio.channels.FileChannel;
 import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.zip.CRC32;
 
@@ -154,13 +155,27 @@ public final class AtlasStore implements AutoCloseable {
         return view(centerBlockX,centerBlockZ,level,false);
     }
     public List<Cell> view(int centerBlockX,int centerBlockZ,int level,boolean wrapped) throws IOException {
+        return view(centerBlockX,centerBlockZ,level,wrapped,null);
+    }
+    /** With an idle helper, overlap two adjacent file reads. The caller still owns all store state. */
+    public List<Cell> view(int centerBlockX,int centerBlockZ,int level,boolean wrapped,ForkJoinPool helper) throws IOException {
         if(level<0||level>levels) throw new IllegalArgumentException("Invalid atlas LOD");
         int size=1<<level,n=(sideChunks+size-1)/size,width=Math.min(64,n);
         int[] origin=viewOrigin(sideChunks,centerBlockX,centerBlockZ,level,wrapped);
         var result=new ArrayList<Cell>();
-        for(int row=0;row<width;row++) for(int col=0;col<width;col++) {
-            int x=viewIndex(origin[0],n,col),z=viewIndex(origin[1],n,row);
-            var cell=get(level,x,z);if(cell!=null) result.add(cell);
+        for(int row=0;row<width;row++) {
+            int z=viewIndex(origin[1],n,row);
+            for(int col=0;col<width;) {
+                int tx=viewIndex(origin[0],n,col)>>3,end=col+1;
+                while(end<width&&(viewIndex(origin[0],n,end)>>3)==tx) end++;
+                // At a seam the prefix ends mid-tile. Look up the next visible tile, never assume tx+1.
+                int nextX=end<width?viewIndex(origin[0],n,end)>>3:-1;
+                var tile=tile(new Key(level,tx,z>>3),helper,nextX,null);
+                for(;col<end;col++) {
+                    int x=viewIndex(origin[0],n,col);
+                    var cell=tile.cells[(z&7)*8+(x&7)];if(cell!=null) result.add(cell);
+                }
+            }
         }
         return List.copyOf(result);
     }
@@ -174,21 +189,68 @@ public final class AtlasStore implements AutoCloseable {
     }
     private Path directory(int level) {return root.resolve("lod"+level);}
     private Path path(Key key) {return directory(key.level).resolve(key.x+"_"+key.z+".rwa");}
-    private Tile tile(Key key) throws IOException {
+    // Only bytes cross threads. Do not let a helper read an unflushed resident tile.
+    private FutureTask<byte[]> readAhead(Key next,ForkJoinPool helper) {
+        if(cache.containsKey(next)||helper.isShutdown()||helper.hasQueuedSubmissions()) return null;
+        var file=path(next);
+        var pending=new FutureTask<>(()->Files.exists(file)?readBytes(file):null);
+        try {helper.execute(pending);return pending;}
+        catch(RejectedExecutionException shuttingDown) {return null;}
+    }
+
+    // Claim the task here if it hasn't started, including during shutdown. Read failures
+    // retry on the owner so migration and corruption recovery follow the usual code path.
+    private static byte[] finish(FutureTask<byte[]> pending) {
+        pending.run();
+        boolean interrupted=false;
+        try {
+            for(;;) {
+                try {return pending.get();}
+                catch(InterruptedException e) {interrupted=true;}
+                catch(CancellationException e) {return null;}
+                catch(ExecutionException e) {
+                    if(e.getCause() instanceof Error fatal) throw fatal;
+                    return null;
+                }
+            }
+        } finally {if(interrupted) Thread.currentThread().interrupt();}
+    }
+
+    private static byte[] readBytes(Path file) throws IOException {
+        try(var in=FileChannel.open(file)) {
+            long count=in.size();
+            if(count>MAX_TILE_BYTES) throw new IOException("Oversized atlas tile");
+            if(count<32) throw new IOException("Truncated atlas tile");
+            var data=ByteBuffer.allocate((int)count);
+            while(data.hasRemaining()) if(in.read(data)<=0) throw new IOException("Truncated atlas tile");
+            if(in.size()!=count) throw new IOException("Atlas tile changed size");
+            return data.array();
+        }
+    }
+
+    private Tile tile(Key key) throws IOException {return tile(key,null,-1,null);}
+    private Tile tile(Key key,ForkJoinPool helper,int nextX,byte[] ready) throws IOException {
         var tile=cache.get(key);if(tile!=null) return tile;
         if(cache.size()>=MAX_TILES) {var oldest=cache.entrySet().iterator();var entry=oldest.next();write(entry.getKey(),entry.getValue());oldest.remove();}
         Path file=path(key);
-        tile=Files.exists(file)?load(key,file):new Tile();
-        cache.put(key,tile);return tile;
+        if(ready==null&&!Files.exists(file)) {
+            tile=new Tile();cache.put(key,tile);return tile;
+        }
+        Key next=helper!=null&&nextX>=0?new Key(key.level,nextX,key.z):null;
+        var pending=next==null?null:readAhead(next,helper);
+        byte[] bytes;
+        try {tile=load(key,file,ready);}
+        finally {bytes=pending==null?null:finish(pending);}
+        cache.put(key,tile);
+        if(bytes!=null) tile(next,null,-1,bytes);
+        return tile;
     }
     /** Version-dispatching reader. A format this build understands is upgraded in memory and rewritten as the
      *  current format on the next flush; a damaged or newer file is moved aside, never overwritten or guessed at. */
-    private Tile load(Key key,Path file) throws IOException {
+    private Tile load(Key key,Path file,byte[] ready) throws IOException {
         var tile=new Tile();
         try {
-            if(Files.size(file)>MAX_TILE_BYTES) throw new IOException("Oversized atlas tile");
-            byte[] bytes=Files.readAllBytes(file);
-            if(bytes.length<32) throw new IOException("Truncated atlas tile");
+            byte[] bytes=ready==null?readBytes(file):ready;
             var crc=new CRC32();crc.update(bytes,0,bytes.length-8);
             try(var in=new DataInputStream(new ByteArrayInputStream(bytes))) {
                 if(in.readInt()!=MAGIC) throw new IOException("Not an atlas tile");
