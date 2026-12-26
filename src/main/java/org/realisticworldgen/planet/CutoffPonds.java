@@ -136,28 +136,39 @@ public final class CutoffPonds {
             pz[i] = loop.z()[i] - loop.minZ();
         }
         double cap = loop.pond() ? POND_DEPTH : SCAR_DEPTH;
-        var res = WaterBodyLaw.cutoffPond(tile, tw, th, px, pz, loop.width(), loop.seed());
-        int rw = res.w, rh = res.h;
+        var res = WaterBodyLaw.cutoffBed(tile, tw, th, px, pz, loop.width(), loop.seed());
+        int rw = res.w(), rh = res.h(), ox = res.ox(), oz = res.oz();
         double[] ground = new double[rw * rh], orig = new double[rw * rh];
         boolean[] ok = new boolean[rw * rh];
         for (int j = 0; j < rh; j++) for (int i = 0; i < rw; i++) {
-            int ri = j * rw + i, ti = (res.oz + j) * tw + res.ox + i;
+            int ri = j * rw + i, ti = (oz + j) * tw + ox + i;
             orig[ri] = tile[ti];
-            double g = Math.max(res.ground[ri], orig[ri] - cap); // the hollow is at most `cap` deep
+            double g = Math.max(res.ground()[ri], orig[ri] - cap); // the hollow is at most `cap` deep
             ground[ri] = Math.min(g, orig[ri]);                  // lowering only
-            ok[ri] = !owned[ti] && ground[ri] < orig[ri] - 1e-9 && clear(channel, tw, th, res.ox + i, res.oz + j);
+            ok[ri] = !owned[ti] && ground[ri] < orig[ri] - 1e-9 && clear(channel, tw, th, ox + i, oz + j);
         }
         // inside the valley floor: only the cells that are hollowed need the lookup
         for (int j = 0; j < rh; j++) for (int i = 0; i < rw; i++) {
             int ri = j * rw + i;
-            if (ok[ri] && !insideFloor(m, loops, loop.minX() + res.ox + i, loop.minZ() + res.oz + j)) ok[ri] = false;
+            if (ok[ri] && !insideFloor(m, loops, loop.minX() + ox + i, loop.minZ() + oz + j)) ok[ri] = false;
         }
         for (int ri = 0; ri < ground.length; ri++) if (!ok[ri]) ground[ri] = orig[ri];
-        var filled = WaterBodyLaw.fill(ground, rw, rh, null);
+        int x0 = loop.minX() + ox, z0 = loop.minZ() + oz;
         float[] floor = new float[rw * rh], water = new float[rw * rh];
         Arrays.fill(floor, Float.NaN);
         Arrays.fill(water, Float.NaN);
-        for (int ri = 0; ri < floor.length; ri++) if (ok[ri] && orig[ri] - ground[ri] >= HOLLOW_MIN) floor[ri] = (float) ground[ri];
+        int hollow = 0;
+        for (int ri = 0; ri < floor.length; ri++) if (ok[ri] && orig[ri] - ground[ri] >= HOLLOW_MIN) {
+            floor[ri] = (float) ground[ri];
+            hollow++;
+        }
+        // Filling can only wet existing hollow cells. If even their total is too small for
+        // one component, groundwater would clear them all, including any dry scars.
+        if (hollow < MIN_HOLLOW_CELLS) {
+            if (hollow != 0) Arrays.fill(floor, Float.NaN);
+            return new Pond(loop, x0, z0, rw, rh, floor, water);
+        }
+        var filled = WaterBodyLaw.fill(ground, rw, rh, null);
         for (var body : filled.bodies) {
             if (body.area() < WaterBodyLaw.MIN_BODY_CELLS) continue; // a 1-3 cell speck is a fill artefact, not a pond
             double level = Math.floor(body.level());
@@ -174,11 +185,10 @@ public final class CutoffPonds {
                 water[c] = (float) level;
             }
         }
-        groundwater(floor, water, orig, chw, tw, res.ox, res.oz, rw, rh, cap);
+        groundwater(floor, water, orig, chw, tw, ox, oz, rw, rh, cap);
         // a cell whose neighbour is wet and lower than its own floor would leak, so such a wet cell is dry (the rim of a pond is ground at or
         // over the level)
         sealRim(floor, water, orig, rw, rh);
-        int x0 = loop.minX() + res.ox, z0 = loop.minZ() + res.oz;
         return new Pond(loop, x0, z0, rw, rh, floor, water);
     }
 

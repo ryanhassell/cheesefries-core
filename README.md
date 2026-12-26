@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.96
+# Cheesefries’ Core 0.14.97
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -6,7 +6,7 @@ For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.17
 
 ## What’s new
 
-Old Atlas surveys can describe inland water even when the original chart lacks a river or lake label. Snow on a frozen sea no longer turns it into an inland lake on the place card. The glacier locator now distinguishes a flowing river from a lake at the foot of the ice. The search for nearby boulders skips distant cells while preserving the same rocks.
+Generating shores and cutoff ponds now takes fewer checks. The same seed keeps its shoreline, channels and gravel beds.
 
 ## Overview
 
@@ -50,9 +50,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.96.
+Core can run alone. To generate planets, add World Generator 0.15.97.
 
-Place `cheesefries-core-0.14.96.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.97.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -60,7 +60,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.96 · World Generator 0.15.96 · Biomes 0.6.96 · Mobs 0.62.96 · Weather & Effects 0.1.96
+Core 0.14.97 · World Generator 0.15.97 · Biomes 0.6.97 · Mobs 0.62.97 · Weather & Effects 0.1.97
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

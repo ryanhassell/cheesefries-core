@@ -351,6 +351,15 @@ public final class WaterBodyLaw {
      * separately, over which the cut shoals to nothing. The pond is the part of the bed below the lowest rim.
      */
     public static Result cutoffPond(float[] tile, int tw, int th, double[] px, double[] pz, double width, long seed) {
+        var bed = cutoffBed(tile, tw, th, px, pz, width, seed);
+        return fill(bed.ground, bed.w, bed.h, null, bed.ox, bed.oz, MIN_BODY_CELLS);
+    }
+
+    /** The scoured window before filling, with its origin in the input tile. */
+    public record CutoffBed(int w, int h, int ox, int oz, double[] ground) {}
+
+    /** Cut just the bed for callers that must protect occupied columns before finding the spill. */
+    public static CutoffBed cutoffBed(float[] tile, int tw, int th, double[] px, double[] pz, double width, long seed) {
         double minx = Double.MAX_VALUE, maxx = -Double.MAX_VALUE, minz = Double.MAX_VALUE, maxz = -Double.MAX_VALUE;
         for (int i = 0; i < px.length; i++) {
             minx = StrictMath.min(minx, px[i]);
@@ -400,7 +409,7 @@ public final class WaterBodyLaw {
             double c = StrictMath.min(cut[i], MAX_FEATURE);
             win.ground[i] = StrictMath.max(StrictMath.min(win.ground[i], bank[i] - c), win.ground[i] - MAX_FEATURE);
         }
-        return fill(win.ground, win.w, win.h, null, win.ox, win.oz, MIN_BODY_CELLS);
+        return new CutoffBed(win.w, win.h, win.ox, win.oz, win.ground);
     }
 
     // ---- the beaver pond ---------------------------------------------------------------------------------------------------------

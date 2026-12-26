@@ -9,6 +9,7 @@ class BeachSandTests {
     @Test void youngCindersFeedLocalBlackBeachesWithoutDisplacingQuartz() {
         var planet=new PlanetModel(847,PlanetConfig.Size.SMALL.config());
         checkRiftAndQuartz(planet);
+        checkShoreFetch(planet);
         // The shelf pass moved the pebble beach. Check both dry berm and submerged swash.
         dryBeach(planet,-3016,4488,Sands.Kind.PEBBLE);
         foreshore(planet,-2984,4472,Sands.Kind.PEBBLE);
@@ -24,6 +25,18 @@ class BeachSandTests {
         var planet=new PlanetModel(847,PlanetConfig.Size.SMALL.config(),s->{},RiverFormOptions.PRODUCTION,false);
         checkRiftAndQuartz(planet);
         dryBeach(planet,-2984,4664,Sands.Kind.PEBBLE);
+    }
+
+    private static void checkShoreFetch(PlanetModel planet) {
+        // The same water point serves both dry columns. At 4/16 the swash reaches only the nearer one.
+        assertEquals(4/16.0,Shores.openness(planet,120,-2325,63));
+        assertEquals(Shores.Kind.BEACH,Shores.at(planet,116,-2321));
+        assertEquals(Shores.Kind.NONE,Shores.at(planet,112,-2317));
+        // Foreshore needs only two wet samples. Other callers still need the full fraction.
+        assertEquals(2/16.0,Shores.openness(planet,-1117,4077,63));
+        assertEquals(Shores.Kind.STONY_SHORE,Shores.at(planet,-1117,4077));
+        assertEquals(12/16.0,Shores.openness(planet,-1079,4043,63));
+        assertEquals(Shores.Kind.BEACH,Shores.at(planet,-1079,4043));
     }
 
     private static void checkRiftAndQuartz(PlanetModel planet) {

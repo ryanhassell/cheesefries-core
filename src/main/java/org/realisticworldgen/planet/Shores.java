@@ -84,7 +84,7 @@ public final class Shores {
             // The water the waves come across. Read around the sea column found, or around this one if it is
             // the water: a pond or a creek mouth has no fetch however exposed the coarse coast around it is.
             int ox=dry?wx:blockX,oz=dry?wz:blockZ;
-            double open=openness(planet,ox,oz,sea);
+            double open=openness(planet,ox,oz,sea,dry?FULL_FETCH:MIN_FETCH);
             if(open<OPEN) return Kind.NONE;
             if(dry&&DISTANCE[k]>reach*Noise.smooth(Noise.clamp((open-OPEN)/OPEN_SPAN,0,1))) return Kind.NONE;
             return kind(planet,blockX,blockZ,s);
@@ -110,7 +110,7 @@ public final class Shores {
         for(int k=0;k<OFFSETS.length&&DISTANCE[k]<=reach;k++) {
             int wx=blockX+OFFSETS[k][0],wz=blockZ+OFFSETS[k][1];
             if(!sea(planet.column(wx,wz),sea)) continue;
-            return openness(planet,wx,wz,sea)>=OPEN?Kind.STONY_SHORE:Kind.NONE;
+            return openness(planet,wx,wz,sea,MIN_FETCH)>=OPEN?Kind.STONY_SHORE:Kind.NONE;
         }
         return Kind.NONE;
     }
@@ -129,8 +129,16 @@ public final class Shores {
     /** Share of the ring {@link #FETCH} blocks round a column that is open sea. On a straight open coast half of it
      *  is; in a pond, a lagoon a few dozen blocks across or a creek, almost none is. */
     public static double openness(PlanetModel planet,int blockX,int blockZ,int sea) {
+        return openness(planet,blockX,blockZ,sea,RING.length);
+    }
+    // Wet shores and cliffs need only OPEN. Dry reach stops increasing at OPEN + OPEN_SPAN.
+    // Keep the public fraction exact for other consumers.
+    private static double openness(PlanetModel planet,int blockX,int blockZ,int sea,int enough) {
         int wet=0;
-        for(int[] o:RING) if(sea(planet.column(blockX+o[0],blockZ+o[1]),sea)) wet++;
+        for(int[] o:RING) {
+            if(!sea(planet.column(blockX+o[0],blockZ+o[1]),sea)) continue;
+            if(++wet>=enough) break;
+        }
         return (double)wet/RING.length;
     }
     /** Radius of the fetch ring, the openness below which there is no beach, and the span over which the beach
@@ -139,6 +147,8 @@ public final class Shores {
     public static final double OPEN=.12,OPEN_SPAN=.25;
     /** Sixteen points on the fetch ring, snapped to the quart-centre lattice. */
     private static final int[][] RING=new int[16][];
+    private static final int MIN_FETCH=(int)Math.ceil(OPEN*RING.length);
+    private static final int FULL_FETCH=(int)Math.ceil((OPEN+OPEN_SPAN)*RING.length);
     static {
         for(int k=0;k<16;k++) RING[k]=new int[]{STEP*(int)Math.round(FETCH*Math.cos(k*Math.PI/8)/STEP),
                 STEP*(int)Math.round(FETCH*Math.sin(k*Math.PI/8)/STEP)};
