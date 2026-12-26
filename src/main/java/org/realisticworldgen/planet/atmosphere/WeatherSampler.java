@@ -1612,7 +1612,7 @@ public final class WeatherSampler {
 
         // Same four thermal donors as PrecipitationLedger. The spline spreads
         // neighbouring mountain and valley temperatures across the snowline.
-        // Only read them on a wet slope. Missing codes retain the old split.
+        // Only read them for wet ground. Missing codes retain the old split.
         private double known, upperSum, groundSum;
 
         private void thermalColumn(WeatherFrame frame, double share, double ground, double fromX, double fromZ) {
@@ -1936,11 +1936,11 @@ public final class WeatherSampler {
             double local = cellRain * outside + (va == null ? 0 : va.rain);
             double pellets = outside * f[F_PELLETS] + local * f[F_SLEET];
             double gridLiquid = f[F_LIQUID] - gridLoss;
+            double weight = 0;
             if (total > 0 && Math.abs(lapse) > 1e-6) {
-                // At mean terrain the delivered split is authoritative. Ease into the ledger's
-                // +/-2 C transition as local relief becomes significant. Do this after the
-                // eye and dry-land losses so changing altitude cannot change delivered water.
-                double weight = AtmosMath.smooth(Math.abs(lapse) / 2);
+                weight = AtmosMath.smooth(Math.abs(lapse) / 2);
+                // Ease into the ledger's +/-2 C transition after the eye and dry-land losses
+                // so changing altitude cannot change delivered water.
                 double liquid = AtmosColumn.rainFraction(groundAir);
                 // A warm regional surface has neither ice flag, even when a higher
                 // slope is in a shallow cold layer. RegionalAir relaxes Ta toward
@@ -1966,7 +1966,9 @@ public final class WeatherSampler {
                 double converted = refreeze * weight * frozen;
                 pellets = pellets * (1 - weight * melt) + converted;
                 freezing = rain > 0 ? Math.min(freezing, (frozen - converted) / rain) * (1 - weight * melt) : 0;
-
+            }
+            if (weight > 0 || (Double.isFinite(groundIn)
+                    && ((groundAir > 2 && snow > 0) || (groundAir < -2 && rain > 0)))) {
                 double surfaceY = Math.max(ground, CloudGeometry.SEA_Y);
                 thermalColumn(a, 1 - alpha, surfaceY, ax, az);
                 thermalColumn(b, alpha, surfaceY, bx, bz);
@@ -1978,6 +1980,13 @@ public final class WeatherSampler {
                     double solidIce = nose * refrozenShare(ta, column);
                     double liquidIce = nose - solidIce;
                     double share = (1 - nose) * AtmosColumn.rainFraction(column) + liquidIce;
+                    // A wet neighbour's phase can dominate even at mean height. When both
+                    // local temperatures are beyond the same edge of the mixed band, use
+                    // the same 2 C easing there too. Keep warm-nose inversions separate.
+                    if (weight < 1) {
+                        double beyond = groundAir > 0 ? Math.min(groundAir, column) : -Math.max(groundAir, column);
+                        weight = Math.max(weight, AtmosMath.smooth((beyond - 2) / 2) * (1 - nose));
+                    }
                     double blend = Math.min(1, known) * weight;
                     double glaze = lerp(freezing * rain, total * liquidIce * AtmosMath.smooth(-column), blend);
                     gridLiquid = lerp(gridLiquid, (gridP - gridLoss) * share, blend);
