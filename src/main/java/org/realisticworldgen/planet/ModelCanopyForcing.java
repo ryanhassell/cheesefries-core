@@ -6,6 +6,7 @@ import org.realisticworldgen.planet.atmosphere.LedgerSlice;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ForkJoinPool;
+import java.util.function.IntPredicate;
 import java.util.stream.IntStream;
 
 /** Deterministic full-field canopy parameters from the planet's authored vegetation and the precipitation ledger's slices. */
@@ -23,13 +24,14 @@ public final class ModelCanopyForcing {
 
     /** The identity binds the router lineage of the ledger the slices come from. */
     private ModelCanopyForcing(PlanetModel model,PhysicalPrecipitationEvents.SourcePolicy precipitation,WindSource wind,
-                              ForkJoinPool workers,long policyId) {
+                              ForkJoinPool workers,long policyId,IntPredicate needsProfile) {
         if(model==null||precipitation==null||wind==null)throw new IllegalArgumentException("model canopy authority required");
         this.model=model;this.precipitation=precipitation;this.wind=wind;int n=model.grid.count;
         this.policyId=policyId;
         annualCover=new float[n];capacity=new float[n];deciduous=new float[n];zones=new Ecoregions.Zone[n];
         var eco=model.ecoregions();
         workers.submit(()->IntStream.range(0,n).parallel().forEach(cell->{
+            if(!needsProfile.test(cell))return;
             int face=model.grid.face(cell);double u=model.grid.u(cell),v=model.grid.v(cell);
             double[] block=model.grid.block(face,model.grid.x(cell),model.grid.z(cell));var sample=model.sampleFace(face,u,v);
             var region=eco.at(face,u,v,block[0],block[1],sample);zones[cell]=region.zone();
@@ -49,8 +51,27 @@ public final class ModelCanopyForcing {
             PhysicalPrecipitationEvents.SourcePolicy precipitation,WindSource wind,ForkJoinPool workers) {
         if(workers==null)throw new IllegalArgumentException("canopy build workers required");
         return CompletableFuture.supplyAsync(()->new ModelCanopyForcing(model,precipitation,wind,workers,
-            ledgerPolicyId(model==null?0:model.fingerprint(),authorityId,precipitation,wind)),workers);
+            ledgerPolicyId(model==null?0:model.fingerprint(),authorityId,precipitation,wind),cell->true),workers);
     }
+
+    /** Only for advancing this captured slice. With no deposit and no retained water,
+     * interception, drainage and evaporation are exactly zero for every canopy profile.
+     * Keep those cells in the full budget pass but leave their profile arrays at zero.
+     * Never expose these partial profiles through the reusable ledger API. */
+    static FullFieldCanopyWater.DayForcing runoffField(CanopyPreparedSliceCoordinator.Request request,ForkJoinPool workers) {
+        var model=request.model();
+        var previous=request.previous();
+        var snapshot=request.snapshot();
+        long policy=ledgerPolicyId(model.fingerprint(),snapshot.authorityId(),request.precipitation(),request.wind());
+        if(policy!=snapshot.forcingPolicyId())
+            throw new IllegalArgumentException("canopy forcing identity changed on worker");
+        if(previous.cellCount()!=model.grid.count)throw new IllegalArgumentException("canopy and runoff cell counts differ");
+        int[] wet=request.slice().cells();
+        var forcing=new ModelCanopyForcing(model,request.precipitation(),request.wind(),workers,policy,
+                cell->previous.retainedMm(cell)!=0||Arrays.binarySearch(wet,cell)>=0);
+        return forcing.slice(request.slice(),request.atmos());
+    }
+
     public static long ledgerPolicyId(long modelFingerprint,long authorityId,
             PhysicalPrecipitationEvents.SourcePolicy precipitation,WindSource wind) {
         if(precipitation==null||wind==null)throw new IllegalArgumentException("complete canopy authority required");

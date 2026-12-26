@@ -46,8 +46,11 @@ public final class SurfaceMicroclimate {
         if(Math.abs(gx-Math.rint(gx))<1e-10)gx=Math.rint(gx);
         if(Math.abs(gz-Math.rint(gz))<1e-10)gz=Math.rint(gz);
         int x=(int)Math.floor(gx),z=(int)Math.floor(gz);
-        var inputs=row(model,p.face(),x,z,gx-x,weatherTick);
-        if(gz!=z)inputs=inputs.blend(row(model,p.face(),x,z+1,gx-x,weatherTick),gz-z);
+        // Ice history can reach into the two days before the clock's local origin.
+        // Only seasonal air repeats annually. Keep the signed day for daily wind noise.
+        long airTick=weatherTick<0?Math.floorMod(weatherTick,Year.TICKS):weatherTick;
+        var inputs=row(model,p.face(),x,z,gx-x,airTick);
+        if(gz!=z)inputs=inputs.blend(row(model,p.face(),x,z+1,gx-x,airTick),gz-z);
         var wind=LocalWind.sample(model,blockX,blockZ,weatherTick,convective);
         double day=Math.floorMod(weatherTick+sunOffsetTicks,Year.TICKS_A_DAY)/(double)Year.TICKS_A_DAY;
         // Minecraft's day begins at morning; maximum sun is one quarter day later and sunset is halfway through.

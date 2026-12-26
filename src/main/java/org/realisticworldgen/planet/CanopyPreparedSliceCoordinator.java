@@ -75,15 +75,12 @@ public final class CanopyPreparedSliceCoordinator {
     public static CompletableFuture<Candidate> prepareAsync(Request request,ForkJoinPool workers) {
         if(request==null||workers==null)throw new IllegalArgumentException("canopy request and workers required");
         var snapshot=request.snapshot();
-        var built=ModelCanopyForcing.buildLedgerAsync(request.model(),snapshot.authorityId(),request.precipitation(),request.wind(),workers);
-        return built.thenApplyAsync(forcing->{
-            if(forcing.policyId()!=snapshot.forcingPolicyId())
-                throw new IllegalArgumentException("canopy forcing identity changed on worker");
-            var authority=new FullFieldCanopyRunoffDay.Authority(snapshot.sourceId(),snapshot.modelFingerprint(),forcing.policyId());
-            var field=forcing.slice(request.slice(),request.atmos());
+        var built=CompletableFuture.supplyAsync(()->ModelCanopyForcing.runoffField(request,workers),workers);
+        return built.thenApplyAsync(field->{
+            var authority=new FullFieldCanopyRunoffDay.Authority(snapshot.sourceId(),snapshot.modelFingerprint(),snapshot.forcingPolicyId());
             var prepared=FullFieldCanopyRunoffSlice.prepare(new WeatherRunoffAdapter(request.model()),authority,
                 snapshot.sliceStart(),snapshot.sliceTicks(),request.previous(),field);
-            return new Candidate(snapshot,forcing.policyId(),prepared);
+            return new Candidate(snapshot,snapshot.forcingPolicyId(),prepared);
         },workers);
     }
 

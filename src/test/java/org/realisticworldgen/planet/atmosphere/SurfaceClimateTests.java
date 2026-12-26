@@ -6,6 +6,7 @@ import org.realisticworldgen.planet.LocalWind;
 import org.realisticworldgen.planet.PlanetModel;
 import org.realisticworldgen.planet.SurfaceCondensation;
 import org.realisticworldgen.planet.SurfaceMicroclimate;
+import org.realisticworldgen.planet.WeatherClock;
 import org.realisticworldgen.planet.Year;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -36,6 +37,30 @@ class SurfaceClimateTests {
             checked++;
         }
         assertTrue(checked > 0);
+    }
+
+    @Test
+    void iceHistoryBeforeTheWeatherClockOriginRetainsDailyWindAndAnnualAir() {
+        var m = AtmosTestPlanets.bounded();
+        var policy = WeatherClock.Policy.climatology(1280);
+        var source = new WeatherClock.Source(1, 2, m.fingerprint(), 4);
+        // An existing world's clock starts at its observed year phase, even in a later year.
+        var clock = WeatherClock.initial(policy, source, Year.TICKS + 13000, 1200);
+        assertEquals(13000, clock.processedWeatherTick());
+        long day = Year.TICKS_A_DAY;
+        long boundary = clock.processedWeatherTick() / day * day;
+        for (int z : new int[]{-2016, 2016}) {
+            for (long start : new long[]{boundary - day, boundary - 2 * day}) {
+                for (long tick : new long[]{start + 6000, start + 18000}) {
+                    var past = SurfaceMicroclimate.sample(m, 32, z, tick, 0, 0);
+                    var annual = SurfaceMicroclimate.sample(m, 32, z, tick + Year.TICKS, 0, 0);
+                    assertEquals(annual.airCelsius(), past.airCelsius());
+                    assertEquals(annual.shortwaveWattsPerSquareMetre(), past.shortwaveWattsPerSquareMetre());
+                    assertEquals(LocalWind.sample(m, 32, z, tick, 0).metresPerSecond(), past.windMetresPerSecond());
+                    assertTrue(Double.isFinite(past.surfaceCelsius()));
+                }
+            }
+        }
     }
 
     @Test

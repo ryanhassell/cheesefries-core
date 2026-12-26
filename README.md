@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.92
+# Cheesefries’ Core 0.14.93
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -30,11 +30,15 @@ Ice shelves follow a less regular line where they meet open water. A single patc
 
 Existing planets retain their saved terrain settings. Keep Core, World Generator and Biomes on matching versions, and back up your world before updating.
 
+## Winter shorelines and runoff
+
+Fixed a freeze and thaw calculation that could fail when a planet’s weather clock started in the first two days of the year. The shore now looks back into the preceding year for the missing temperature history. Dry runoff cells also skip unnecessary work while keeping the same water totals.
+
 ## Install
 
 Core can run alone. To generate planets, add World Generator 0.15.87.
 
-Place `cheesefries-core-0.14.92.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.93.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -42,7 +46,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.92 · World Generator 0.15.92 · Biomes 0.6.92 · Mobs 0.62.92 · Weather & Effects 0.1.92
+Core 0.14.93 · World Generator 0.15.93 · Biomes 0.6.93 · Mobs 0.62.93 · Weather & Effects 0.1.93
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>
