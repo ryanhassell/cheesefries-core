@@ -228,6 +228,10 @@ public final class Glaciers {
     private final PlanetModel model;
     private final List<Tongue> tongues;
     private final Map<Long,int[]> bins;
+    private record Image(int dx,int dz) {}
+    private static final Image[] NO_IMAGES={};
+    private final Image[] repeats;
+    private final int extent;
     private final int sourceCells,heads;
     private final String census;
     private final Map<Integer,Layout> layouts=new ConcurrentHashMap<>();
@@ -282,6 +286,14 @@ public final class Glaciers {
         heads=candidates.size();
         candidates.sort(Comparator.<int[]>comparingInt((int[] c)->c[1]).reversed().thenComparingInt(c->c[0]));
         int[] owner=new int[count];Arrays.fill(owner,-1);
+        // A tongue stays in the coordinates of its trace. Only boxes extending
+        // beyond the primary tile can contribute ice back across a wrapped edge.
+        int margin=(int)Math.ceil(Math.min(cw*.6,380)+HALF_MAX*TRIM+streamReach(config)+32);
+        int s=config.side();
+        extent=s/2+margin;
+        repeats=config.topology()!=PlanetConfig.Topology.WRAPPED?NO_IMAGES:new Image[]{
+                new Image(s,0),new Image(-s,0),new Image(0,s),new Image(0,-s),
+                new Image(s,s),new Image(s,-s),new Image(-s,s),new Image(-s,-s)};
         var placed=new ArrayList<Tongue>();
         int[] rejected=new int[3];// 0 no valley long enough, 1 crossing a face edge, 2 no fall
         for(var candidate:candidates) {
@@ -317,7 +329,6 @@ public final class Glaciers {
             }
             // The corridor's own cells are already in the box, so the margin only has to hold what reaches past them:
             // the trace's wander off the cell centres, the ice's own width and trimline, and the meltwater.
-            int margin=(int)Math.ceil(Math.min(cw*.6,380)+HALF_MAX*TRIM+streamReach(config)+32);
             minX-=margin;maxX+=margin;minZ-=margin;maxZ+=margin;
             long seed=Noise.mix(model.seed^SALT^((long)head*0x9E3779B97F4A7C15L));
             int[] cells=new int[chain.size()];
@@ -410,6 +421,14 @@ public final class Glaciers {
     /** Whether any tongue can reach a chunk whose north-west block is (minX, minZ): the generator's per-chunk gate. */
     public boolean touches(int minX,int minZ) {
         if(tongues.isEmpty()) return false;
+        if(localTouches(minX,minZ)) return true;
+        for(var image:repeats) {
+            int x=minX+image.dx,z=minZ+image.dz;
+            if(x<=extent&&x+15>=-extent&&z<=extent&&z+15>=-extent&&localTouches(x,z)) return true;
+        }
+        return false;
+    }
+    private boolean localTouches(int minX,int minZ) {
         for(int bz=Math.floorDiv(minZ,BIN);bz<=Math.floorDiv(minZ+15,BIN);bz++)
             for(int bx=Math.floorDiv(minX,BIN);bx<=Math.floorDiv(minX+15,BIN);bx++) if(bins.containsKey(key(bx,bz))) return true;
         return false;
@@ -417,6 +436,19 @@ public final class Glaciers {
     /** Every tongue whose box covers the block rectangle, inclusive. */
     public List<Tongue> near(int minX,int minZ,int maxX,int maxZ) {
         if(tongues.isEmpty()) return List.of();
+        var local=localNear(minX,minZ,maxX,maxZ);
+        LinkedHashSet<Tongue> all=null;
+        for(var image:repeats) {
+            int x=minX+image.dx,z=minZ+image.dz,right=maxX+image.dx,bottom=maxZ+image.dz;
+            if(x>extent||right < -extent||z>extent||bottom < -extent) continue;
+            var more=localNear(x,z,right,bottom);
+            if(more.isEmpty()) continue;
+            if(all==null) all=new LinkedHashSet<>(local);
+            all.addAll(more);
+        }
+        return all==null?local:List.copyOf(all);
+    }
+    private List<Tongue> localNear(int minX,int minZ,int maxX,int maxZ) {
         var seen=new HashSet<Integer>();List<Tongue> found=null;
         for(int bz=Math.floorDiv(minZ,BIN);bz<=Math.floorDiv(maxZ,BIN);bz++)
             for(int bx=Math.floorDiv(minX,BIN);bx<=Math.floorDiv(maxX,BIN);bx++) {
@@ -444,15 +476,31 @@ public final class Glaciers {
         long k=key(blockX,blockZ);int slot=(int)(Noise.mix(k^SALT)&(recent.length-1));
         Held held=recent[slot];
         if(held==null||held.key()!=k) {
-            At best=null;
-            for(var t:near(blockX,blockZ,blockX,blockZ)) {
-                var a=layout(t).at(blockX,blockZ);
-                if(a==null) continue;
-                if(best==null||rank(a)>rank(best)) best=a;
+            At best=localAt(blockX,blockZ);
+            // Keep every existing claim. Extend only land-based valley ice.
+            // Sea columns belong to the shelf, including its tidal cracks.
+            if(best==null) for(var image:repeats) {
+                int x=blockX+image.dx,z=blockZ+image.dz;
+                if(x < -extent||x>extent||z < -extent||z>extent) continue;
+                var a=localAt(x,z);
+                if(a!=null&&a.part()==Part.ICE&&a.floor()>model.config.seaLevel()
+                        &&(best==null||rank(a)>rank(best))) best=a;
             }
             recent[slot]=held=new Held(k,best);
         }
         return held.at();
+    }
+    private At localAt(int x,int z) {
+        int[] ids=bins.get(key(Math.floorDiv(x,BIN),Math.floorDiv(z,BIN)));
+        if(ids==null) return null;
+        At best=null;
+        for(int id:ids) {
+            var t=tongues.get(id);
+            if(x<t.minX()||x>t.maxX()||z<t.minZ()||z>t.maxZ()) continue;
+            var a=layout(t).at(x,z);
+            if(a!=null&&(best==null||rank(a)>rank(best))) best=a;
+        }
+        return best;
     }
     /** Which answer a column keeps where two tongues' margins overlap: the ice before the ground it has left, and the
      *  nearer centreline before the further. */
@@ -1348,6 +1396,11 @@ public final class Glaciers {
         public boolean caveAir(double x,double y,double z) {
             if(cave==null) return false;
             double ax=x-cave.x(),az=z-cave.z();
+            if(model.config.topology()==PlanetConfig.Topology.WRAPPED) {
+                int side=model.config.side();
+                ax-=Math.rint(ax/side)*side;
+                az-=Math.rint(az/side)*side;
+            }
             // POSITIVE is into the tongue. It was negative in the first draft, which put the tunnel out in front of the
             // portal where there is no ice, so the section up its axis showed open water and no cave at all.
             double along=ax*cave.dirX()+az*cave.dirZ();
