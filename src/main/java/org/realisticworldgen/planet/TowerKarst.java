@@ -217,12 +217,16 @@ public final class TowerKarst {
                 double tried=c.radius()*(.72+.28*Math.max(potential[at],.35))*Math.pow(.88,attempt/3);
                 if(tried<RADIUS_MIN*.55) break;
                 var made=validate(c.province(),at,centre[0],centre[1],tried,c.seed(),placed,potential,height,moisture,
-                        temperature,rivers,lakes);
+                        temperature,rivers,lakes,false);
                 if(made instanceof Field f) field=f;else reason=(Integer)made;
             }
             if(field==null) {if(reason>=0) rejected[reason]++;continue;}
             placed.add(field);
         }
+        // A small bay can straddle a coastal contact too narrow for an inland draw. Keep every
+        // original field and id. Only try this where the minimum inland radius spans two cells.
+        if(model.coastalKarst()&&2*cw<=RADIUS_MIN)
+            inlets(members,placed,shelf,potential,height,moisture,temperature,rivers,lakes);
         fields=List.copyOf(placed);provinces=karst;
         cover=new int[count];
         // A cell can lie in the cover SQUARE of more than one field even where their reaches are a long way apart: the
@@ -321,10 +325,50 @@ public final class TowerKarst {
     }
     static double ramp(double value,double low,double full) {return Noise.smooth(Noise.clamp((value-low)/(full-low),0,1));}
 
+    private void inlets(List<int[]> members,List<Field> placed,boolean[] shelf,float[] potential,
+                        float[] height,float[] moisture,float[] temperature,RiverNetwork rivers,LakeGraph lakes) {
+        boolean[] bay=new boolean[members.size()];
+        for(var field:placed) if(field.drowned()) bay[field.province()]=true;
+        int[] step={1,0,-1,0,1};
+        for(int id=0;id<members.size();id++) {
+            if(bay[id]) continue;
+            province:
+            for(int cell:members.get(id)) {
+                if(potential[cell]<=.06) continue;
+                for(int d=0;d<4;d++) {
+                    int dx=step[d],dz=step[d+1],wet=grid.neighbor(cell,dx,dz);
+                    if(!shelf[wet]||grid.face(wet)!=grid.face(cell)) continue;
+                    double[] p=grid.block(grid.face(cell),grid.x(cell)+dx*.5,grid.z(cell)+dz*.5);
+                    long fieldSeed=Noise.mix(seed^SALT^((long)cell<<32)^wet);
+                    // Same shrink factor as an inland attempt. Keep room for multiple towers.
+                    for(double r=RADIUS_MIN;;r=Math.max(2*TOWER_CELL,r*.88)) {
+                        var made=validate(id,cell,p[0],p[1],r,fieldSeed,placed,potential,height,moisture,temperature,rivers,lakes,true);
+                        if(made instanceof Field f&&islands(f)) {
+                            placed.add(f);
+                            break province;
+                        }
+                        if(r<=2*TOWER_CELL) break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Keep a cluster, never just an empty depression. Rejected attempts must not populate
+    // towerCache: their id will be reused by the next candidate.
+    private boolean islands(Field f) {
+        int span=(int)Math.ceil(f.reach()/f.cell())+1,n=0;
+        for(int z=-span;z<=span;z++) for(int x=-span;x<=span;x++) {
+            var t=computeTower(f,x,z);
+            if(t!=null&&develop(f,t.x(),t.z())>=.9&&++n==2) return true;
+        }
+        return false;
+    }
+
     /** A field where the ground allows one, or the reason (an Integer) it does not. */
     private Object validate(int provinceId,int cell,double x,double z,double radius,long fieldSeed,List<Field> placed,
                             float[] potential,float[] height,float[] moisture,float[] temperature,
-                            RiverNetwork rivers,LakeGraph lakes) {
+                            RiverNetwork rivers,LakeGraph lakes,boolean inlet) {
         var config=model.config;double cw=config.cellWidth();
         var centre=grid.facePoint(x,z);int face=centre.face();
         double reach=radius*REACH;
@@ -336,24 +380,34 @@ public final class TowerKarst {
         // ground is the level the water table holds, and it is the one datum the plain, the notch and the caves all read.
         int span=(int)Math.ceil(reach/cw)+1;
         int cx=grid.x(cell),cz=grid.z(cell);
-        double lo=Double.MAX_VALUE,hi=-Double.MAX_VALUE;int submerged=0;
+        double lo=Double.MAX_VALUE,hi=-Double.MAX_VALUE;int submerged=0,carbonate=0;
         var sampled=new ArrayList<Double>();
         for(int dz=-span;dz<=span;dz++) for(int dx=-span;dx<=span;dx++) {
-            double metres=Math.hypot(dx,dz)*cw;
+            double metres=inlet?Math.hypot(cx+dx-gx,cz+dz-gz)*cw:Math.hypot(dx,dz)*cw;
             if(metres>reach+cw) continue;
             int c=grid.index(face,cx+dx,cz+dz);
             if(grid.face(c)!=face) return 0;
             double h=height[c];
+            if(inlet) {
+                // The full cell halo still vetoes channels and standing inland water. Measure
+                // shelf relief and inundation inside the actual reach about the contact.
+                if(rivers.contains(c)||lakes.lake(c)>=0||model.drainage.closed(c)) return 6;
+                if(metres>reach) continue;
+                if(h<=sea&&(h<sea-DROWNED_DEEP||model.drainage.downstream(c)>=0)) return 3;
+                if(pure(model.lithology.sequence(c))) carbonate++;
+            }
             lo=Math.min(lo,h);hi=Math.max(hi,h);sampled.add(h);
             if(h<=sea) submerged++;
         }
         if(sampled.isEmpty()||hi-lo>LEVEL) return 2;
+        if(inlet&&(carbonate*2<=sampled.size()||carbonate*cw*cw/1e6<MIN_PROVINCE)) return 1;
         Collections.sort(sampled);
         double datum=sampled.get(Math.min(sampled.size()-1,(int)(.22*sampled.size())));
         // DROWNED when the basin is mostly under water: the plain is the same plain and the towers the same towers, and
         // the sea is simply standing over the level solution cut them to. That is Ha Long, and it is why a drowned field is
         // sited on a coast of the province rather than drawn as a separate thing.
         boolean drowned=submerged>=DROWNED_SHARE*sampled.size()||datum<=sea;
+        if(inlet&&!drowned) return 3;
         double water=drowned?sea:Noise.clamp(datum,sea+1,sea+PLAIN_MAX);
         if(!drowned&&(datum>sea+PLAIN_MAX||datum<=sea)) return 3;
         // A river may run ACROSS a dry plain -- that is the Li at Guilin, and this form is placed before the channel

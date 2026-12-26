@@ -16,6 +16,9 @@ public final class PlanetSnapshot {
     }
     /** The generator supplies its saved choice on every open, even when rebuilding a missing snapshot. */
     public static PlanetModel loadOrCreate(Path manifest,long seed,PlanetConfig config,Consumer<String> progress,boolean alpineLakeBeds) throws IOException {
+        return loadOrCreate(manifest,seed,config,progress,alpineLakeBeds,false);
+    }
+    public static PlanetModel loadOrCreate(Path manifest,long seed,PlanetConfig config,Consumer<String> progress,boolean alpineLakeBeds,boolean coastalKarst) throws IOException {
         Path snapshot=manifest.resolveSibling(manifest.getFileName()+".model");
         Path denCache=manifest.resolveSibling(manifest.getFileName()+".beardens");
         PlanetStore.Manifest saved=PlanetStore.readForStartup(manifest);
@@ -29,7 +32,7 @@ public final class PlanetSnapshot {
         long legacy=exists?legacyChecksum(snapshot,seed,config):-1;
         if(legacy>=0) {
             progress.accept("Planet snapshot is an older format; rebuilding the planet once");
-            PlanetModel model=generate(seed,config,progress,saved,alpineLakeBeds);
+            PlanetModel model=generate(seed,config,progress,saved,alpineLakeBeds,coastalKarst);
             if(model.fingerprint()!=saved.fingerprint()) throw new IOException("Rebuilt planet fingerprint differs from the world manifest");
             write(snapshot,model,(tmp,checksum)->{
                 verifyUpgrade(snapshot,tmp,model,legacy,checksum);
@@ -42,7 +45,7 @@ public final class PlanetSnapshot {
         if(exists) {
             var before=PlanetStore.attributes(snapshot);
             progress.accept("Loading persisted planet fields");
-            PlanetModel model=read(snapshot,seed,config,alpineLakeBeds);
+            PlanetModel model=read(snapshot,seed,config,alpineLakeBeds,coastalKarst);
             if(model.fingerprint()!=saved.fingerprint()) throw new IOException("Snapshot fingerprint differs from the world manifest");
             progress.accept("Persisted planet loaded in "+Math.round(model.creationNanos/1e6)+" ms");
             // Rebuilding derived fields can take time. A valid checksum describes the
@@ -55,7 +58,7 @@ public final class PlanetSnapshot {
             model.bearDenSidecar(denCache);return model;
         }
         if(saved!=null) progress.accept("Planet snapshot missing. Rebuilding and checking the saved fingerprint");
-        PlanetModel model=generate(seed,config,progress,saved,alpineLakeBeds);
+        PlanetModel model=generate(seed,config,progress,saved,alpineLakeBeds,coastalKarst);
         write(snapshot,model,(tmp,checksum)->{
             if(PlanetStore.present(snapshot)) throw new FileAlreadyExistsException(snapshot.toString());
             if(saved==null) PlanetStore.verifyOrCreate(manifest,model);
@@ -66,13 +69,13 @@ public final class PlanetSnapshot {
         model.bearDenSidecar(denCache);return model;
     }
     /** Missing or legacy snapshots must still match their original manifest before any write. */
-    private static PlanetModel generate(long seed,PlanetConfig config,Consumer<String> progress,PlanetStore.Manifest saved,boolean alpineLakeBeds) {
+    private static PlanetModel generate(long seed,PlanetConfig config,Consumer<String> progress,PlanetStore.Manifest saved,boolean alpineLakeBeds,boolean coastalKarst) {
         {
-            PlanetModel current=new PlanetModel(seed,config,progress,alpineLakeBeds);
+            PlanetModel current=new PlanetModel(seed,config,progress,alpineLakeBeds,coastalKarst);
             if(saved==null||saved.fingerprint()==current.fingerprint()) return current;
         }
         progress.accept("Checking the original lake basins against the saved planet");
-        return new PlanetModel(seed,config,progress,org.realisticworldgen.planet.riverform.RiverFormOptions.PRODUCTION,false,alpineLakeBeds);
+        return new PlanetModel(seed,config,progress,org.realisticworldgen.planet.riverform.RiverFormOptions.PRODUCTION,false,alpineLakeBeds,coastalKarst);
     }
 
     private static InputStream open(Path path) throws IOException {
@@ -153,18 +156,21 @@ public final class PlanetSnapshot {
         return read(path,seed,config,false);
     }
     public static PlanetModel read(Path path,long seed,PlanetConfig config,boolean alpineLakeBeds) throws IOException {
-        return read(path,seed,config,org.realisticworldgen.planet.riverform.RiverFormOptions.PRODUCTION,alpineLakeBeds);
+        return read(path,seed,config,alpineLakeBeds,false);
+    }
+    public static PlanetModel read(Path path,long seed,PlanetConfig config,boolean alpineLakeBeds,boolean coastalKarst) throws IOException {
+        return read(path,seed,config,org.realisticworldgen.planet.riverform.RiverFormOptions.PRODUCTION,alpineLakeBeds,coastalKarst);
     }
     /** VF-2a: a test or tool reads a snapshot with other river-form options (the valley-floor tables built, say). */
     public static PlanetModel read(Path path,long seed,PlanetConfig config,org.realisticworldgen.planet.riverform.RiverFormOptions riverForm) throws IOException {
-        return read(path,seed,config,riverForm,false);
+        return read(path,seed,config,riverForm,false,false);
     }
-    private static PlanetModel read(Path path,long seed,PlanetConfig config,org.realisticworldgen.planet.riverform.RiverFormOptions riverForm,boolean alpineLakeBeds) throws IOException {
+    private static PlanetModel read(Path path,long seed,PlanetConfig config,org.realisticworldgen.planet.riverform.RiverFormOptions riverForm,boolean alpineLakeBeds,boolean coastalKarst) throws IOException {
         try(var raw=new BufferedInputStream(open(path));var inflater=new Inflater();var compressed=new InflaterInputStream(raw,inflater);
             var checked=new CheckedInputStream(compressed,new CRC32());var in=new DataInputStream(checked)) {
             if(in.readInt()!=MAGIC||in.readInt()!=FORMAT) throw new IOException("Unknown planet snapshot format");
             if(in.readInt()!=PlanetModel.ALGORITHM_VERSION||in.readLong()!=seed) throw new IOException("Planet snapshot seed/algorithm mismatch");
-            PlanetModel model=new PlanetModel(in,seed,config,riverForm,alpineLakeBeds);
+            PlanetModel model=new PlanetModel(in,seed,config,riverForm,alpineLakeBeds,coastalKarst);
             long checksum=checked.getChecksum().getValue();
             if(in.readLong()!=checksum||in.read()!=-1||!inflater.finished()||inflater.getRemaining()!=0||raw.read()!=-1)
                 throw new IOException("Planet snapshot checksum or trailing data error");

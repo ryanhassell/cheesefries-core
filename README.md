@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.91
+# Cheesefries’ Core 0.14.92
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -22,11 +22,19 @@ Fixed a crash that could occur while several chunks were generating caves at onc
 
 A raised ridge at a pole now keeps the same colors when you rotate the Globe to the same view from opposite directions.
 
+## Island towers and ice fronts
+
+New Small and Medium planets created with Biomes can form Drowned Tower Karst along shallow shores. Look for a cluster of limestone towers rising through the water, with dry ledges and pools between them.
+
+Ice shelves follow a less regular line where they meet open water. A single patch of black sand at sea level could grow a 25-block ice post. The new generator filters those stray columns while keeping connected cliffs.
+
+Existing planets retain their saved terrain settings. Keep Core, World Generator and Biomes on matching versions, and back up your world before updating.
+
 ## Install
 
 Core can run alone. To generate planets, add World Generator 0.15.87.
 
-Place `cheesefries-core-0.14.91.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.92.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -34,7 +42,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.91 · World Generator 0.15.91 · Biomes 0.6.91 · Mobs 0.62.91 · Weather & Effects 0.1.91
+Core 0.14.92 · World Generator 0.15.92 · Biomes 0.6.92 · Mobs 0.62.92 · Weather & Effects 0.1.92
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

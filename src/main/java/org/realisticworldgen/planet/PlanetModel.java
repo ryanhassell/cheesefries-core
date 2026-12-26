@@ -76,6 +76,9 @@ public final class PlanetModel {
     // and cannot be deduced from an otherwise identical planet manifest or snapshot.
     private final boolean alpineLakeBeds;
     public boolean alpineLakeBeds() {return alpineLakeBeds;}
+    // Stored on the generator, independent of both lake choices and the coarse field fingerprint.
+    private final boolean coastalKarst;
+    public boolean coastalKarst() {return coastalKarst;}
     public final PlanetConfig config;
     public final PlanetGrid grid;
     public final PlateSystem tectonics;
@@ -254,6 +257,9 @@ public final class PlanetModel {
     public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,boolean alpineLakeBeds) {
         this(seed,config,progress,RiverFormOptions.PRODUCTION,true,alpineLakeBeds);
     }
+    public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,boolean alpineLakeBeds,boolean coastalKarst) {
+        this(seed,config,progress,RiverFormOptions.PRODUCTION,true,alpineLakeBeds,coastalKarst);
+    }
     /** RR-1: a test builds both river-form variants in one JVM; production uses {@link RiverFormOptions#PRODUCTION}. */
     public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm) {
         this(seed,config,progress,riverForm,true);
@@ -263,6 +269,10 @@ public final class PlanetModel {
         this(seed,config,progress,riverForm,shapeLakes,false);
     }
     PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm,boolean shapeLakes,boolean alpineLakeBeds) {
+        this(seed,config,progress,riverForm,shapeLakes,alpineLakeBeds,false);
+    }
+    PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm,boolean shapeLakes,boolean alpineLakeBeds,boolean coastalKarst) {
+        this.coastalKarst=coastalKarst;
         this.alpineLakeBeds=alpineLakeBeds;
         long start=System.nanoTime();this.seed=seed;this.config=config;this.riverForm=riverForm;grid=new PlanetGrid(config);restored=false;
         tectonics=new PlateSystem(seed,config);int count=grid.count;
@@ -538,6 +548,10 @@ public final class PlanetModel {
         this(in,seed,config,riverForm,false);
     }
     PlanetModel(DataInput in,long seed,PlanetConfig config,RiverFormOptions riverForm,boolean alpineLakeBeds) throws IOException {
+        this(in,seed,config,riverForm,alpineLakeBeds,false);
+    }
+    PlanetModel(DataInput in,long seed,PlanetConfig config,RiverFormOptions riverForm,boolean alpineLakeBeds,boolean coastalKarst) throws IOException {
+        this.coastalKarst=coastalKarst;
         this.alpineLakeBeds=alpineLakeBeds;
         long start=System.nanoTime();this.seed=seed;this.config=config;this.riverForm=riverForm;grid=new PlanetGrid(config);restored=true;
         tectonics=new PlateSystem(seed,config);

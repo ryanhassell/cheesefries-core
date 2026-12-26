@@ -106,6 +106,7 @@ final class FineTileStore {
         try {
             var digest=MessageDigest.getInstance("SHA-256");
             var text=new StringBuilder();
+            if(model.coastalKarst()) text.append("coastal karst\n");
             text.append("format ").append(FORMAT).append('\n')
                     .append("algorithm ").append(PlanetModel.ALGORITHM_VERSION).append('\n')
                     .append("seed ").append(model.seed).append('\n')

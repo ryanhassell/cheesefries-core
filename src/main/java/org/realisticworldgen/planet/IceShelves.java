@@ -170,7 +170,29 @@ public final class IceShelves {
         }
     }
 
+    private enum Front { LEGACY, BOUNDED }
+    private final boolean boundedFront;
+
+    /** Set from the saved generator before publication. Neither a late call nor a
+     *  second caller can change a planet's choice once made. */
+    public static void configureFront(PlanetModel model,boolean bounded) {
+        Front choice=bounded?Front.BOUNDED:Front.LEGACY;
+        if(model.derive(Front.class,choice)!=choice)
+            throw new IllegalStateException("Ice shelf front already selected");
+    }
+
+    // A preset can be customized after selection. Retain its saved choice but
+    // only resolve the front on the bounded grids covered by the rollout.
+    static boolean supportsBoundedFront(PlanetConfig config) {
+        if(config.topology()!=PlanetConfig.Topology.BOUNDED) return false;
+        var small=PlanetConfig.Size.SMALL;
+        var medium=PlanetConfig.Size.MEDIUM;
+        return (config.side()==small.side&&config.resolution()==small.resolution)
+                ||(config.side()==medium.side&&config.resolution()==medium.resolution);
+    }
+
     IceShelves(PlanetModel model) {
+        boundedFront=model.derive(Front.class,Front.LEGACY)==Front.BOUNDED&&supportsBoundedFront(model.config);
         this.model=model;var grid=model.grid;var config=model.config;
         int count=grid.count;sea=config.seaLevel();
         double cw=config.cellWidth();
@@ -299,9 +321,24 @@ public final class IceShelves {
         if(held==null||held.key()!=k) {
             At best=answer(blockX,blockZ);
             if(best==null) best=seam(blockX,blockZ);
+            if(boundedFront&&best!=null&&best.part()==Part.SHELF&&best.ground()==sea
+                    &&!best.crack()&&best.lake()==null&&isolatedFlat(blockX,blockZ)) best=null;
             recent[slot]=held=new Held(k,best);
         }
         return held.at();
+    }
+    // A zero-depth tidal flat may cross the continuous sea threshold several times
+    // while all five block tops are level. Reject a lone post only after the apron,
+    // berg and seam decisions. Read unfiltered neighbours so this never recurses.
+    private boolean isolatedFlat(int x,int z) {
+        var center=model.column(x,z);
+        if(center.top(sea)!=sea||center.water()!=sea) return false;
+        for(int[] d:SEAM_SIDES) {
+            int nx=x+d[0],nz=z+d[1];
+            var n=model.column(nx,nz);
+            if(n.top(sea)!=sea||n.water()>sea||answer(nx,nz)!=null||seam(nx,nz)!=null) return false;
+        }
+        return true;
     }
     /** The highest answer any shelf gives at a column. */
     private At answer(int blockX,int blockZ) {
@@ -748,11 +785,42 @@ public final class IceShelves {
             driftedAway=fate[0];melted=fate[1];
             for(var l:lakes) bin(lakeBins,l.minX(),l.minZ(),l.maxX(),l.maxZ(),l);
             for(var b:bergs) bin(bergBins,b.minX(),b.minZ(),b.maxX(),b.maxZ(),b);
+            if(valid&&owner.boundedFront) boundFront(done);
             summary=String.format(Locale.ROOT,"%.2f km2 of plain, %.0f m of front standing %.0f m over the sea, %.0f m at the hinge; "
                             +"%d lakes, %d grounded bergs (%d drifted away, %d melted), fed by %d glacier tongues%s",
                     area/1e6,frontLength,frontBoard,hingeBoard,lakes.size(),bergs.size(),driftedAway,melted,tongues,
                     valid?"":"; laid out as none: "+refusal);
         }
+        // A coastal seed starts at zero cost. Even when growth stops one node out,
+        // its unused budget can saturate the interior distance at 4000 blocks.
+        // Interpolation against -step/2 then snaps the cliff to the outer grid
+        // line. Bound only these seeds by the neighbouring open sea. Keep the
+        // original field across narrow straits and under the existing lake banks.
+        private void boundFront(boolean[] done) {
+            for(int j=2;j<h-2;j++) for(int i=2;i<w-2;i++) {
+                int at=j*w+i;
+                if(!done[at]||cost[at]!=0||front[at]!=4000) continue;
+                // A sampled sea node can be on a shoal with less than one
+                // block of water. Exposing such a cell can enlarge closed
+                // pockets in the apron or open a one-block slot. Require a
+                // real outer face and full water clearance at its corners.
+                boolean face=false,strait=false;
+                for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++) {
+                    int d=dz*w+dx,other=at+d;
+                    if(done[other]||kind[other]!=2) continue;
+                    if(dx==0||dz==0) face=true;
+                    if(done[other+d]||ground[other]>sea-1) strait=true;
+                }
+                if(strait||!face) continue;
+                int x=ox+i*step,z=oz+j*step;
+                boolean bank=false;
+                for(var l:lakes) if(x>=l.minX()-step&&x<=l.maxX()+step&&z>=l.minZ()-step&&z<=l.maxZ()+step) {
+                    bank=true;break;
+                }
+                if(!bank) front[at]=step*.5f;
+            }
+        }
+
         private static final int[][] SIDES={{1,0},{-1,0},{0,1},{0,-1}};
         private static <T> void bin(Map<Long,List<T>> bins,int minX,int minZ,int maxX,int maxZ,T item) {
             for(int bz=Math.floorDiv(minZ,32);bz<=Math.floorDiv(maxZ,32);bz++)
