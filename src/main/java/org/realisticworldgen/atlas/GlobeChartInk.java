@@ -266,7 +266,9 @@ final class GlobeChartInk {
         x=g.x();y=g.y();z=g.z();
         double u=.5+angle(x,z)*.5;
         double v=.5-angle(y,Math.sqrt(x*x+z*z));
-        int sx=Math.min(sheet.width-1,(int)(u*sheet.width));
+        // At a pole, equivalent turns (+pi and -pi) put the same diagonal
+        // a few ulps either side of a column. Break ties in texel units.
+        int sx=Math.min(sheet.width-1,(int)(u*sheet.width+1e-10));
         int sy=Math.min(sheet.height-1,(int)(v*sheet.height));
         return (sy<<16)|sx;
     }

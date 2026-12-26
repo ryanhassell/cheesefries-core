@@ -387,7 +387,7 @@ public final class FineErosion {
             }
         }
         entry.used=clock.incrementAndGet();
-        return entry.future.join();
+        return CacheWait.join(entry.future);
     }
     /** Bounded: a tile is a pure function of its position, so eviction costs a recomputation and never a different answer.
      *  The least recently read go first, and never one still being computed. */
@@ -470,7 +470,7 @@ public final class FineErosion {
             }
         }
         entry.used=clock.incrementAndGet();
-        return entry.future.join();
+        return CacheWait.join(entry.future);
     }
     private record StampedBlock(Long key,Block block,long used) {}
     private void evictBlocks() {

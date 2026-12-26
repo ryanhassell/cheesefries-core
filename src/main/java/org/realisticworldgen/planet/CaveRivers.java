@@ -498,12 +498,18 @@ public final class CaveRivers {
             var fresh=new CompletableFuture<T>();
             f=map.putIfAbsent(k,fresh);
             if(f==null) {
-                try {fresh.complete(compute.get());}
-                catch(RuntimeException|Error failure) {fresh.completeExceptionally(failure);map.remove(k,fresh);throw failure;}
-                return fresh.join();
+                try {
+                    T result=compute.get();
+                    fresh.complete(result);
+                    return result;
+                } catch(RuntimeException|Error failure) {
+                    map.remove(k,fresh);
+                    fresh.completeExceptionally(failure);
+                    throw failure;
+                }
             }
         }
-        return f.join();
+        return CacheWait.join(f);
     }
     /** Every resurgence candidate whose point lies in one tile. Only the surface river and its rock are read. */
     private List<Candidate> enumerate(int face,int tx,int tz) {
@@ -594,7 +600,7 @@ public final class CaveRivers {
         if(tx<0||tz<0||tx>=tiles||tz>=tiles) return EMPTY;
         long k=key(face,tx,tz);
         var held=built.get(k);
-        if(held!=null) return held.join();
+        if(held!=null) return CacheWait.join(held);
         // Bounded: a pure function of position, so eviction costs a rebuild and never a different answer. Only a COMPLETED
         // future goes: one still being computed has waiters on it.
         if(built.size()>512) built.values().removeIf(CompletableFuture::isDone);

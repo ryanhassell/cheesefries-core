@@ -92,7 +92,7 @@ final class DerivedCache {
     @SuppressWarnings("unchecked")
     private static <T> T await(Class<T> kind,Flight<?> flight) {
         try {
-            return kind.cast(((Flight<Object>)flight).future.join());
+            return kind.cast(CacheWait.join(((Flight<Object>)flight).future));
         } catch(CompletionException failure) {
             return throwFailure(failure.getCause()==null?failure:failure.getCause());
         }

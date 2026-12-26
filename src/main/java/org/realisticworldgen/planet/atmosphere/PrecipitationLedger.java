@@ -131,6 +131,9 @@ public final class PrecipitationLedger {
     private final float[] modelHeight;
     /** Tent weight of model offset {@code j} (index {@code j + mp}, {@code j} in [−mp, 2mp]) from an atmos cell. */
     private final double[] tentAxis;
+    // Model-centre interpolation is separable. One axis serves both x and z for the life of this grid.
+    private final int[] tentBase, owner;
+    private final double[] tentLow, tentHigh;
     /** Per atmos cell, {@code Σ_m tent(i, m)·s_m} over the model cells that exist. */
     private final double[] stratNorm;
     private final LedgerSliceStore store;
@@ -206,6 +209,19 @@ public final class PrecipitationLedger {
             modelHeight[m] = Math.max(h, statics.seaLevel());
         }
 
+        tentBase = new int[res];
+        owner = new int[res];
+        tentLow = new double[res];
+        tentHigh = new double[res];
+        for (int i = 0; i < res; i++) {
+            double g = (i + 0.5) / mp - 0.5;
+            int lo = (int) Math.floor(g);
+            tentBase[i] = lo;
+            owner[i] = i / mp;
+            // Evaluate both distances independently, even when mp is not a power of two.
+            tentLow[i] = 1 - Math.abs(g - lo);
+            tentHigh[i] = 1 - Math.abs(g - (lo + 1));
+        }
         this.tentAxis = new double[3 * mp + 1];
         for (int j = -mp; j <= 2 * mp; j++) {
             tentAxis[j + mp] = Math.max(0.0, 1.0 - Math.abs(j + 0.5 - mp / 2.0) / mp);
@@ -367,10 +383,29 @@ public final class PrecipitationLedger {
         for (int m : order) {
             double r = stepRaw[m];
             if (!(r > 0)) continue;
-            int nt = tentCells(m, tc, tw);
-            double tsB = tentMean(state.ts, tc, tw, nt);
-            double taB = tentMean(state.ta, tc, tw, nt);
-            double hB = tentMeanHeight(tc, tw, nt);
+            // AtmosStatics accepts one face. Reuse this split for both the stencil and the receiving cell.
+            int mx = m % res, mz = m / res;
+            int nt = tentCells(mx, mz, tc, tw);
+            // Gather each neighbour once for all three phase inputs, in the same order.
+            // A missing temperature drops only its own weight, never the height or other temperature.
+            double ts = 0, ta = 0, height = 0, ws = 0, wa = 0, wh = 0;
+            for (int j = 0; j < nt; j++) {
+                int cell = tc[j];
+                double weight = tw[j], surface = state.ts[cell], air = state.ta[cell];
+                if (Double.isFinite(surface)) {
+                    ts += weight * surface;
+                    ws += weight;
+                }
+                if (Double.isFinite(air)) {
+                    ta += weight * air;
+                    wa += weight;
+                }
+                height += weight * statics.surfaceY(cell);
+                wh += weight;
+            }
+            double tsB = ws > 0 ? ts / ws : 0;
+            double taB = wa > 0 ? ta / wa : 0;
+            double hB = wh > 0 ? height / wh : 0;
             double tCol = tsB + LAPSE_C_PER_BLOCK * (hB - modelHeight[m]);
             boolean fz = AtmosColumn.freezing(taB, tCol);
             double fr = AtmosColumn.liquidFraction(taB, tCol);
@@ -395,7 +430,7 @@ public final class PrecipitationLedger {
             rawVolume += r * modelArea;
             deliveredVolume += (l + s) * modelArea;
             controllerSource += (k - 1.0) * r * modelArea;
-            int a = grid.atmosOfModel(m);
+            int a = grid.index(0, owner[mx], owner[mz]);
             deliveredMm[a] += (l + s) / perAtmos;
             if (soilMm != null && modelHeight[m] > statics.seaLevel()) soilMm[a] += l + s;
             delLiquid[a] += l / perAtmos;
@@ -642,7 +677,7 @@ public final class PrecipitationLedger {
         }
         int[] tc = new int[4];
         double[] tw = new double[4];
-        int nt = tentCells(modelCell, tc, tw);
+        int nt = tentCells(modelCell % res, modelCell / res, tc, tw);
         return ClimateController.k(tentLnK(state.lnK, tc, tw, nt));
     }
 
@@ -695,41 +730,19 @@ public final class PrecipitationLedger {
         return AtmosMath.clamp(v, ClimateController.LN_MIN, ClimateController.LN_MAX);
     }
 
-    private static double tentMean(float[] field, int[] tc, double[] tw, int nt) {
-        double num = 0, den = 0;
-        for (int k = 0; k < nt; k++) {
-            double v = field[tc[k]];
-            if (!Double.isFinite(v)) continue;
-            num += tw[k] * v;
-            den += tw[k];
-        }
-        return den > 0 ? num / den : 0;
-    }
-
-    private double tentMeanHeight(int[] tc, double[] tw, int nt) {
-        double num = 0, den = 0;
-        for (int k = 0; k < nt; k++) {
-            num += tw[k] * statics.surfaceY(tc[k]);
-            den += tw[k];
-        }
-        return den > 0 ? num / den : 0;
-    }
-
     /**
      * The up to four atmos cells whose centres lie within one cell width of a model cell's centre, with their
      * bilinear-hat weights (unnormalised; the same weights as {@code AtmosStatics.tentRain}). Off-map cells of a BOUNDED
      * map are left out; WRAPPED wraps. Returns how many were written.
      */
-    private int tentCells(int m, int[] tc, double[] tw) {
-        int local = m % (res * res);
-        int mx = local % res, mz = local / res;
-        double gxm = (mx + 0.5) / mp - 0.5, gzm = (mz + 0.5) / mp - 0.5;
-        int x0 = (int) Math.floor(gxm), z0 = (int) Math.floor(gzm);
+    private int tentCells(int mx, int mz, int[] tc, double[] tw) {
+        int x0 = tentBase[mx], z0 = tentBase[mz];
+        double left = tentLow[mx], right = tentHigh[mx], top = tentLow[mz], bottom = tentHigh[mz];
         int nt = 0;
         for (int dz = 0; dz <= 1; dz++) {
             for (int dx = 0; dx <= 1; dx++) {
                 int xi = x0 + dx, zi = z0 + dz;
-                double wx = 1 - Math.abs(gxm - xi), wz = 1 - Math.abs(gzm - zi);
+                double wx = dx == 0 ? left : right, wz = dz == 0 ? top : bottom;
                 if (wx <= 0 || wz <= 0) continue;
                 int a = topo.cellOrMinusOne(xi, zi);
                 if (a < 0) continue;
@@ -739,7 +752,7 @@ public final class PrecipitationLedger {
             }
         }
         if (nt == 0) {
-            tc[0] = grid.atmosOfModel(m);
+            tc[0] = grid.index(0, owner[mx], owner[mz]);
             tw[0] = 1;
             nt = 1;
         }

@@ -146,7 +146,9 @@ final class GlobePaint {
         0xff857d76,0xff9a9187,0xff8e8e8b,0xff999998,
         0xff929aa3,0xffabb2b8,0xffa6b4c3,0xffc7d5e0};
     static int cliff(double x,double y,double z,double level) {
-        int row=Math.clamp((int)(level*2),0,WALL.length-1);
+        // A shared triangle edge can interpolate an exact course just
+        // below its index. Use the same tie rule as the rock columns.
+        int row=Math.clamp((int)(level*2+1e-10),0,WALL.length-1);
         // Use the same ray on the unraised cube for every course. Otherwise
         // the growing radius advances all three coordinates across the rock
         // pattern at once near a corner, even within one course.
