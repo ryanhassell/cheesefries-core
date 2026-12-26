@@ -4,6 +4,8 @@ package org.realisticworldgen.planet;
 public final class RegionalTerrain {
     /** Deepest a hollow in land may be cut below sea level by regional relief; the model floods it. */
     static final double SUB_SEA_DIP=4;
+    /** Height of the transition from ocean relief to full inland relief above sea level. */
+    static final double SHORE_RAMP=7;
     /** Width of the last guard under the room a massif's peaks may use, metres. */
     static final double GUARD=60;
     /** Where the ridge stack becomes crest, and how much a massif widens that footprint. Lowering the bar
@@ -114,7 +116,7 @@ public final class RegionalTerrain {
             return coast*(hills*.22+(grain(face,u,v,.5)+rough(face,u,v))*.55)*(1-age*.5);
         }
         // Only the waterline band stays calm; coastal plains keep their hills and dissection.
-        double shore=Noise.smooth(Noise.clamp(elevation/7,0,1));
+        double shore=Noise.smooth(Noise.clamp(elevation/SHORE_RAMP,0,1));
         // The structural factor and the two things derived from it are read here rather than further down,
         // because the mid-scale relief has to know whether it is standing on a plateau top before it is built.
         double structure=grid.interpolate(foldScale,face,u,v);

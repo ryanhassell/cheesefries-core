@@ -68,6 +68,15 @@ class PlanetSaveGuardTests {
         assertArrayEquals(manifest,Files.readAllBytes(manifest()));
     }
 
+    @Test void upgradingV1KeepsTheExplicitBedChoiceSeparateFromTheFileFormat() throws Exception {
+        legacy();
+        var upgraded=PlanetSnapshot.loadOrCreate(manifest(),847,CONFIG,s->{},true);
+        assertFalse(upgraded.restored);
+        assertTrue(upgraded.alpineLakeBeds());
+        assertEquals(MODEL.fingerprint(),upgraded.fingerprint());
+        assertFalse(load().alpineLakeBeds());
+    }
+
     @Test void replacementMustBeCompleteAndMatchTheStagedWriter() throws Exception {
         byte[] legacy=legacy();
         long expected=ByteBuffer.wrap(legacy).getLong(legacy.length-8);

@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.89
+# Cheesefries’ Core 0.14.90
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -12,11 +12,15 @@ Core by itself leaves the vanilla world picker unchanged. Add World Generator to
 
 The relief globe holds its 640×320 artwork through ordinary zoom levels. Close inspection at 1.75× uses a 1280×640 chart. Deep blue seas meet sandy coasts. Grass and spruce give way to stone and snow. Only the close chart shows trees and waves. Cliff faces have their own stone strata. High ground rises in six steps, with sunlit rock faces and blue shadows. Major rivers fade into the terrain between 1.85× and 2.15× while the landmarks stay in place. On the natural relief view, the legend uses the same grass, water, ocean depth, snow and sand colors as the painted Globe.
 
+## Alpine lakes
+
+In newly created planets, high ring basins keep their mountain slopes below the waterline. This prevents deep underwater walls where the old generator lost the surrounding mountain relief. Existing planets retain their original lakebeds, including in new chunks. The world generator remembers this choice when the planet is reopened.
+
 ## Install
 
 Core can run alone. To generate planets, add World Generator 0.15.87.
 
-Place `cheesefries-core-0.14.89.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.90.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -24,7 +28,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.89 · World Generator 0.15.87 · Biomes 0.6.87 · Mobs 0.62.87 · Weather & Effects 0.1.87
+Core 0.14.90 · World Generator 0.15.87 · Biomes 0.6.87 · Mobs 0.62.87 · Weather & Effects 0.1.87
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

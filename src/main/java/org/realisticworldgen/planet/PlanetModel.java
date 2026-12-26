@@ -72,6 +72,10 @@ public final class PlanetModel {
         return pedestal>knee ? knee+span*Math.tanh((pedestal-knee)/span) : pedestal;
     }
     public final long seed;
+    // The world's generator owns this sampling choice. It is independent of coarse lake shaping
+    // and cannot be deduced from an otherwise identical planet manifest or snapshot.
+    private final boolean alpineLakeBeds;
+    public boolean alpineLakeBeds() {return alpineLakeBeds;}
     public final PlanetConfig config;
     public final PlanetGrid grid;
     public final PlateSystem tectonics;
@@ -246,12 +250,20 @@ public final class PlanetModel {
     }
     public PlanetModel(long seed,PlanetConfig config) { this(seed,config,s -> {}); }
     public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress) { this(seed,config,progress,RiverFormOptions.PRODUCTION); }
+    /** Explicit per-world alpine bed selection. Existing constructors retain the original bed. */
+    public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,boolean alpineLakeBeds) {
+        this(seed,config,progress,RiverFormOptions.PRODUCTION,true,alpineLakeBeds);
+    }
     /** RR-1: a test builds both river-form variants in one JVM; production uses {@link RiverFormOptions#PRODUCTION}. */
     public PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm) {
         this(seed,config,progress,riverForm,true);
     }
     // Snapshot recovery alone may need to reproduce a planet made before the lake shelf pass.
     PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm,boolean shapeLakes) {
+        this(seed,config,progress,riverForm,shapeLakes,false);
+    }
+    PlanetModel(long seed,PlanetConfig config,Consumer<String> progress,RiverFormOptions riverForm,boolean shapeLakes,boolean alpineLakeBeds) {
+        this.alpineLakeBeds=alpineLakeBeds;
         long start=System.nanoTime();this.seed=seed;this.config=config;this.riverForm=riverForm;grid=new PlanetGrid(config);restored=false;
         tectonics=new PlateSystem(seed,config);int count=grid.count;
         height=new float[count];temperature=new float[count];moisture=new float[count];age=new float[count];
@@ -523,6 +535,10 @@ public final class PlanetModel {
             "gypsum dunes","salars","slot canyons","crater lakes"};
     PlanetModel(DataInput in,long seed,PlanetConfig config) throws IOException { this(in,seed,config,RiverFormOptions.PRODUCTION); }
     PlanetModel(DataInput in,long seed,PlanetConfig config,RiverFormOptions riverForm) throws IOException {
+        this(in,seed,config,riverForm,false);
+    }
+    PlanetModel(DataInput in,long seed,PlanetConfig config,RiverFormOptions riverForm,boolean alpineLakeBeds) throws IOException {
+        this.alpineLakeBeds=alpineLakeBeds;
         long start=System.nanoTime();this.seed=seed;this.config=config;this.riverForm=riverForm;grid=new PlanetGrid(config);restored=true;
         tectonics=new PlateSystem(seed,config);
         int count=in.readInt();if(count!=grid.count) throw new IOException("Stored planet resolution does not match settings");
@@ -2035,7 +2051,7 @@ public final class PlanetModel {
      *  would be two locks taken in both orders. */
     private Sample sampleFace(int face,double u,double v,boolean form,boolean creeks) {return sampleFace(face,u,v,form,creeks,true,form);}
     /** R440. The ground a crater lake's level is read from: the finished column with no crater lake in it. Never cached,
-     *  never what the generator builds; the lake only ever changes the water, so this is the same ground. */
+     *  also skips the final submerged ring-bed adjustment so it cannot feed back into the water plane. */
     public double craterFreeHeight(double blockX,double blockZ) {
         var p=grid.facePoint(blockX,blockZ);return sampleFace(p.face(),p.u(),p.v(),true,true,true,false).height();
     }
@@ -2046,7 +2062,8 @@ public final class PlanetModel {
     private Sample sampleFace(int face,double u,double v,boolean form,boolean creeks,boolean aeolian,boolean craterLakes) {
         return sampleFace(face,u,v,form,creeks,aeolian,craterLakes,null);
     }
-    /** {@code ownerOut}: when not null, {@code ownerOut[0]} receives the owner slot (RR-11a, 5.1) of the finished column. */
+    /** {@code ownerOut}: when not null, {@code ownerOut[0]} receives the owner slot (RR-11a, 5.1) of the finished column.
+     *  A second slot, if supplied, receives the pre-fill rock height as raw double bits for CaveSeal. */
     private Sample sampleFace(int face,double u,double v,boolean form,boolean creeks,boolean aeolian,boolean craterLakes,long[] ownerOut) {
         if(config.topology()==PlanetConfig.Topology.CUBE) {
             var p=CubeProjection.canonical(face,u,v);face=p.face();u=p.u();v=p.v();
@@ -2338,8 +2355,8 @@ public final class PlanetModel {
             wet=Noise.clamp(wet+.34*thirst*grid.interpolate(geology.groundwaterField(),face,u,v),.04,1);
         }
         // R191/R192. Wetland ground, decided by the terrain and carried on the sample so the biome source
-        // reads the SAME number rather than a second opinion. Nothing above this line has been changed by
-        // it: h is already final and clamped, and no branch below moves it.
+        // reads the SAME number rather than a second opinion. Read the original clamped bed so the final
+        // submerged ring-bed adjustment cannot reclassify wetlands.
         var lobe=deltas.place(face,gx,gz);
         // The INTERDISTRIBUTARY BAY, not the lobe crest. Deltas.Place.lobe() is "how much of a lobe as
         // opposed to a bay is under this column", so presence() - which is lobe times the front taper - is
@@ -2372,6 +2389,15 @@ public final class PlanetModel {
             wetland=Math.max(wetland,Wetlands.freshwaterStrength(h,level,1,
                     wet,localTemperature,relativeRelief,Double.POSITIVE_INFINITY,wetlandRipple));
         }
+        // The cached second slot preserves the original rock surface below lake sediment.
+        if(ownerOut!=null&&ownerOut.length>1) ownerOut[1]=Double.doubleToRawLongBits(h);
+        // At this point the lake plane, channel grades and wetland classification are final.
+        // A submerged channel at the same grade still belongs to the lake (RiverCurrents).
+        if(alpineLakeBeds&&standingLake>=0&&water==standing&&water==lakeWater&&h<water-2
+                &&water>config.seaLevel()+PEDESTAL&&coarseHeight<water&&coarseHeight>config.seaLevel()+PEDESTAL
+                &&!closedLakes[standingLake]&&!(nearest<1&&Double.isFinite(fallingTop))
+                &&(reportNearest>=1||reportChannelWater==water)&&form&&creeks&&aeolian&&craterLakes)
+            h=ringBed(face,u,v,gx,gz,cell,standingLake,h,water,coarseHeight,localUplift,localAge);
         return new Sample(h,water,localTemperature,wet,
                 grid.interpolate(continental,face,u,v),localAge,localUplift,
                 // Sediment is a MATERIAL class, so it comes from the warped lookup rather than the rounded
@@ -2391,6 +2417,50 @@ public final class PlanetModel {
                 nearest<1?fallingTop:Double.NEGATIVE_INFINITY,spray,nearest<1.3?rapid:0,
                 grid.interpolate(circulation.upwellingField(),face,u,v),
                 grid.interpolate(circulation.productivityField(),face,u,v),wetland,sand);
+    }
+    /** A ring can lower the pedestal of an inland mountain below the sea while leaving a high
+     *  lake on it. Replaying the coastal fade there loses hundreds of metres of relief over a
+     *  couple of blocks. Continue the fully inland relief down the submerged slope instead.
+     *  Only replace the positive relief lost to this fade, never lower the bed or expose it. */
+    private double ringBed(int face,double u,double v,double gx,double gz,int cell,int lake,double h,double water,
+                           double coarse,double up,double old) {
+        for(int i=0;i<wonders.size();i++) {
+            var ring=wonders.get(i);
+            if(ring.kind()!=Wonders.Kind.RING_BASIN||grid.face(ring.cell())!=face||lakes.lake(ring.cell())!=lake) continue;
+            double base=coarse-grid.interpolateCubic(regionalHeight,face,u,v);
+            double pedestal=base+(reliefCut[cell]?Math.max(0,grid.interpolateCubic(reliefLift,face,u,v)):0);
+            double full=config.seaLevel()+RegionalTerrain.SHORE_RAMP;
+            if(pedestal>=full) return h;
+            double dx=gx-grid.x(ring.cell()),dz=gz-grid.z(ring.cell());
+            if(config.topology()==PlanetConfig.Topology.WRAPPED) {
+                dx-=grid.n*Math.rint(dx/grid.n);
+                dz-=grid.n*Math.rint(dz/grid.n);
+            }
+            double cut=-Wonders.displacement(ring,dx,dz);
+            if(cut<=0) return h;
+            double keep=reliefCut[cell]?Noise.clamp(grid.interpolateCubic(reliefKeep,face,u,v),0,1):1;
+            double inland=keep*regional.displacement(face,u,v,full,up,old,grid.interpolate(channelness,face,u,v),1);
+            // Exclude rolling country. The split of eroded relief already treats this as
+            // the minimum relief of a fully resolved mountain.
+            if(inland<=RELIEF_FULL) return h;
+            // ground() suppresses regional relief under an edifice. Only its surviving
+            // share could have been lost to the shore fade. Keep the highland test on
+            // the regional field so a volcanic flank does not turn that gate into a rim.
+            double available=inland;
+            if(volcanoes.reaches(cell)) {
+                double[] block=grid.block(face,gx,gz);
+                available*=1-volcanoes.at(cell,block[0],block[1])[2];
+            }
+            // Carry the vertical shortfall below the ramp as depth even where the reconstructed
+            // crest would breach the lake. A level cap on its own would leave a flat shelf.
+            double depth=full-pedestal;
+            double bed=-Noise.smoothMax(-base-available,2-water,4)-depth;
+            double loss=available*Noise.smooth(Math.min(1,depth/RegionalTerrain.SHORE_RAMP));
+            double margin=Math.min(water-coarse,coarse-config.seaLevel()-PEDESTAL);
+            double fade=Noise.smooth(Math.min(1,Math.min(Math.min(cut,margin),inland-RELIEF_FULL)/PEDESTAL));
+            return h+Math.max(0,Math.min(loss,bed-h))*fade;
+        }
+        return h;
     }
     // --- coasts package: shore and sea-floor classes for the biome and surface systems. Per coarse cell, like
     // Geology.at; a biome is chosen per cell anyway, so the class may change only where the cell does. The cell

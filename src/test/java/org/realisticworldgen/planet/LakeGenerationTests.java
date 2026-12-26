@@ -23,6 +23,23 @@ class LakeGenerationTests {
         assertEquals(old.fingerprint(), PlanetSnapshot.loadOrCreate(manifest,5,config,s->{}).fingerprint());
     }
 
+    @Test void bedChoiceSurvivesMissingSnapshotWithOrWithoutShelfFallback(@TempDir Path dir) throws IOException {
+        var config = new PlanetConfig(8192,96,8,.5,1,.45,63,PlanetConfig.Topology.BOUNDED,true,1,0);
+        for (boolean shelves : new boolean[]{false,true}) {
+            var source = new PlanetModel(5,config,s->{},RiverFormOptions.PRODUCTION,shelves);
+            assertFalse(source.alpineLakeBeds());
+            var manifest = dir.resolve("shelves-" + shelves);
+            PlanetStore.verifyOrCreate(manifest,source);
+            var rebuilt = PlanetSnapshot.loadOrCreate(manifest,5,config,s->{},true);
+            assertFalse(rebuilt.restored);
+            assertTrue(rebuilt.alpineLakeBeds());
+            assertEquals(source.fingerprint(),rebuilt.fingerprint());
+            var snapshot = manifest.resolveSibling(manifest.getFileName()+".model");
+            assertTrue(PlanetSnapshot.read(snapshot,5,config,true).alpineLakeBeds());
+            assertFalse(PlanetSnapshot.read(snapshot,5,config).alpineLakeBeds());
+        }
+    }
+
     @Test void inlandSeaRimVariesAndItsMouthRemainsOpen() {
         var sea = new Wonders.Wonder(Wonders.Kind.INLAND_SEA,15495,14,10,0,68,95);
         assertEquals(-68, Wonders.displacement(sea,0,0));

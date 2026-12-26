@@ -33,7 +33,24 @@ public final class ColumnCache {
     private static final boolean STATS=Boolean.getBoolean(STATS_PROPERTY);
     /** RR-11a (hunk "RR-11 entries"): the THIRD FIELD is the column's owner slot, the channel entry that won the scan (or
      *  {@code ChannelLayer.NO_OWNER}), written by {@code sampleFace} beside the sample so nothing reruns the scan to learn it. */
-    private record Entry(long key,PlanetModel.Sample sample,long owner) {}
+    static sealed class Entry {
+        final long key,owner;
+        final PlanetModel.Sample sample;
+        Entry(long key,PlanetModel.Sample sample,long owner) {
+            this.key=key;this.sample=sample;this.owner=owner;
+        }
+        double sealHeight() {return sample.height();}
+    }
+    // Only a raised bed needs to retain its original rock height. Publish the two together,
+    // so an eviction or a racing worker cannot pair a neighbouring cone with the wrong bed.
+    private static final class RaisedBed extends Entry {
+        private final double rock;
+        RaisedBed(long key,PlanetModel.Sample sample,long owner,double rock) {
+            super(key,sample,owner);
+            this.rock=rock;
+        }
+        @Override double sealHeight() {return rock;}
+    }
     private final AtomicReferenceArray<Entry> slots;
     private final int mask;
     private final LongAdder hits=new LongAdder(),misses=new LongAdder();
@@ -62,7 +79,7 @@ public final class ColumnCache {
     long owner(int x,int z,PlanetModel model) {
         return lookup(x,z,model).owner;
     }
-    private Entry lookup(int x,int z,PlanetModel model) {
+    Entry lookup(int x,int z,PlanetModel model) {
         // Use the same copy for the key and the fill, whichever side of the seam was read first.
         x=model.grid.wrapBlock(x);z=model.grid.wrapBlock(z);
         long key=((long)x<<32)^(z&0xffffffffL);int slot=(int)Noise.mix(key)&(mask-1);
@@ -78,8 +95,10 @@ public final class ColumnCache {
         return fill(slot,key,x,z,model);
     }
     private Entry fill(int slot,long key,int x,int z,PlanetModel model) {
-        long[] owner=new long[1];
-        Entry made=new Entry(key,model.sample(x,z,owner),owner[0]);
+        long[] info=new long[model.alpineLakeBeds()?2:1];
+        var sample=model.sample(x,z,info);
+        double rock=info.length==2?Double.longBitsToDouble(info[1]):sample.height();
+        Entry made=rock<sample.height()?new RaisedBed(key,sample,info[0],rock):new Entry(key,sample,info[0]);
         // Publish only after sampling succeeds. A racing fill can displace a backup,
         // but both slots always contain whole, independently key-checked entries.
         Entry displaced=slots.getAndSet(slot,made);

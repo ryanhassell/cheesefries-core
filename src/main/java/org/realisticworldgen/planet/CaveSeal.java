@@ -35,6 +35,12 @@ public final class CaveSeal {
     public static double floor(PlanetModel model,int x,int z,PlanetModel.Sample s) {
         int sea=model.config.seaLevel();
         double h=s.height(),floor=Double.POSITIVE_INFINITY;
+        // Keep the seal under the original rock, including cones projected beneath dry shores.
+        var cache=model.columnCache();
+        if(model.alpineLakeBeds()&&s.water()>sea+PlanetModel.PEDESTAL) {
+            var here=cache.lookup(x,z,model);
+            if(here.sample==s||here.sample.equals(s)) h=here.sealHeight();
+        }
         if(Double.isFinite(s.water())) floor=h-skin(sea,s.water());
         else if(h<sea+LOW_COAST) floor=Math.min(h,sea)-SHALLOW;
         // R385. The wind's sand: a cave opening into a dune is a void under loose sand, which falls into it the first time
@@ -48,12 +54,13 @@ public final class CaveSeal {
         for(int pz=Math.ceilDiv(z-reach,4)*4;pz<=z+reach;pz+=4) for(int px=Math.ceilDiv(x-reach,4)*4;px<=x+reach;px+=4) {
             double d=Math.sqrt((double)(px-x)*(px-x)+(double)(pz-z)*(pz-z));
             if(d>RING) continue;
-            var q=model.column(px,pz);
+            var entry=cache.lookup(px,pz,model);
+            var q=entry.sample;
             if(!Double.isFinite(q.water())) continue;
             // Faded out over the ring's last four blocks: the contribution climbs away before the ring ends, so no column
             // just inside it is sealed while the one just outside is not.
             double edge=Math.max(0,(d-(RING-4))/4);
-            floor=Math.min(floor,q.height()-skin(sea,q.water())+SLOPE*d+400*edge*edge);
+            floor=Math.min(floor,entry.sealHeight()-skin(sea,q.water())+SLOPE*d+400*edge*edge);
         }
         return floor;
     }
