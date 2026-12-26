@@ -54,9 +54,9 @@ public final class ModelCanopyForcing {
             ledgerPolicyId(model==null?0:model.fingerprint(),authorityId,precipitation,wind),cell->true),workers);
     }
 
-    /** Only for advancing this captured slice. With no deposit and no retained water,
+    /** Only for advancing this captured slice. With no liquid deposit and no retained water,
      * interception, drainage and evaporation are exactly zero for every canopy profile.
-     * Keep those cells in the full budget pass but leave their profile arrays at zero.
+     * Snow bypasses interception. Keep every cell in the budget pass, including its snow.
      * Never expose these partial profiles through the reusable ledger API. */
     static FullFieldCanopyWater.DayForcing runoffField(CanopyPreparedSliceCoordinator.Request request,ForkJoinPool workers) {
         var model=request.model();
@@ -67,8 +67,12 @@ public final class ModelCanopyForcing {
             throw new IllegalArgumentException("canopy forcing identity changed on worker");
         if(previous.cellCount()!=model.grid.count)throw new IllegalArgumentException("canopy and runoff cell counts differ");
         int[] wet=request.slice().cells();
-        var forcing=new ModelCanopyForcing(model,request.precipitation(),request.wind(),workers,policy,
-                cell->previous.retainedMm(cell)!=0||Arrays.binarySearch(wet,cell)>=0);
+        float[] liquid=request.slice().liquid();
+        var forcing=new ModelCanopyForcing(model,request.precipitation(),request.wind(),workers,policy,cell->{
+            if(previous.retainedMm(cell)!=0)return true;
+            int k=Arrays.binarySearch(wet,cell);
+            return k>=0&&liquid[k]!=0;
+        });
         return forcing.slice(request.slice(),request.atmos());
     }
 

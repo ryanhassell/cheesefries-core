@@ -30,6 +30,16 @@ class CanopyRunoffProfileTests {
             assertEquals(n,dryResult.budgetCount());
             assertEquals(before,erosion.tilesComputed()+erosion.tilesLoaded(),"empty slice read cold terrain");
 
+            // A nonempty ledger can still have no liquid for a canopy to partition.
+            var snowLedger=new LedgerSliceStore(n,grid.count());
+            for(int i=0;i<n;i++)snowLedger.add(i,0,2);
+            var snow=snowLedger.close(1200);
+            var snowfall=CanopyPreparedSliceCoordinator.captureSlice(authority.sourceId(),model.fingerprint(),89,
+                model,grid,rain,wind,snow,empty);
+            var frozen=CanopyPreparedSliceCoordinator.prepareAsync(snowfall,pool).get().prepared();
+            assertEquals(before,erosion.tilesComputed()+erosion.tilesLoaded(),"snow-only slice read cold terrain");
+            for(int i=0;i<n;i++)assertEquals(new CellPrecipitation(2,0),frozen.canopy().runoffReplacement(i));
+
             var full=ModelCanopyForcing.buildLedgerAsync(model,89,rain,wind,pool).get();
             var adapter=new WeatherRunoffAdapter(model);
             var reference=FullFieldCanopyRunoffSlice.prepare(adapter,authority,0,1200,empty,full.slice(dry,grid));
@@ -44,6 +54,14 @@ class CanopyRunoffProfileTests {
             assertTrue(raining>=0,"fixture requires two vegetated cells");
             double[] held=new double[n];
             held[draining]=.12;
+            // Even during pure snowfall a previous liquid store still needs the full canopy.
+            var thaw=new FullFieldCanopyWater.State(authority.checkpointSource(),0,held);
+            var underSnow=CanopyPreparedSliceCoordinator.captureSlice(authority.sourceId(),model.fingerprint(),89,
+                model,grid,rain,wind,snow,thaw);
+            var drainingSnow=CanopyPreparedSliceCoordinator.prepareAsync(underSnow,pool).get().prepared();
+            var snowReference=FullFieldCanopyRunoffSlice.prepare(adapter,authority,0,1200,thaw,full.slice(snow,grid));
+            assertArrayEquals(FullFieldCanopyRunoffSlice.encode(snowReference.checkpoint()),
+                FullFieldCanopyRunoffSlice.encode(drainingSnow.checkpoint()));
             var previous=new FullFieldCanopyWater.State(authority.checkpointSource(),1200,held);
             ledger.add(raining,4,0);
             ledger.add((raining+1)%n,0,2);

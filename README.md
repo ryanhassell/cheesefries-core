@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.94
+# Cheesefries’ Core 0.14.95
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -38,11 +38,13 @@ Fixed a freeze and thaw calculation that could fail when a planet’s weather cl
 
 The Atlas reads neighboring survey tiles together when you open a page. Existing discoveries and map files work as before. When a planet loads, river bends reuse distance calculations from the bank survey. At rapids, spray follows the direction of the falling water.
 
+In a snowstorm, Core can now skip distant terrain lookups for tree cover where there is no rain or stored water. Snow still reaches the ground and contributes to runoff. Existing planets keep their terrain and water budgets.
+
 ## Install
 
 Core can run alone. To generate planets, add World Generator 0.15.87.
 
-Place `cheesefries-core-0.14.94.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.95.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -50,7 +52,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.94 · World Generator 0.15.94 · Biomes 0.6.94 · Mobs 0.62.94 · Weather & Effects 0.1.94
+Core 0.14.95 · World Generator 0.15.95 · Biomes 0.6.95 · Mobs 0.62.95 · Weather & Effects 0.1.95
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>
