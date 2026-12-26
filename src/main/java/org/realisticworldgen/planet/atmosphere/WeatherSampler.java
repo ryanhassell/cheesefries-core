@@ -842,14 +842,19 @@ public final class WeatherSampler {
         }
 
         double sepX(double from, double to) {
-            double d = to - from;
-            if (wrapped && sideX > 0) d -= sideX * Math.rint(d / sideX);
-            return d;
+            return wrapped && sideX > 0 ? wrappedDelta(from, to, sideX) : to - from;
         }
 
         double sepZ(double from, double to) {
+            return wrapped && sideZ > 0 ? wrappedDelta(from, to, sideZ) : to - from;
+        }
+
+        private static double wrappedDelta(double from, double to, double side) {
             double d = to - from;
-            if (wrapped && sideZ > 0) d -= sideZ * Math.rint(d / sideZ);
+            d -= side * Math.rint(d / side);
+            // At half a world, ties-to-even reverses direction every other turn. Use the
+            // canonical endpoints' order so aliases sample the same side of a rainband.
+            if (Math.abs(d) == side * .5) return Math.copySign(d, fold(to, side) - fold(from, side));
             return d;
         }
 
