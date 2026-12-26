@@ -2,6 +2,7 @@ package org.realisticworldgen.planet;
 
 import org.junit.jupiter.api.Test;
 import org.realisticworldgen.planet.atmosphere.WeatherSampler;
+import org.realisticworldgen.planet.riverform.RiverFormOptions;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.realisticworldgen.planet.PlanetConfig.Topology.*;
@@ -9,7 +10,11 @@ import static org.realisticworldgen.planet.PlanetConfig.Topology.*;
 class CoastalLookupTests {
     private static final int SIDE=4096;
     private static PlanetModel planet(long seed,PlanetConfig.Topology topology) {
-        return new PlanetModel(seed,new PlanetConfig(SIDE,32,8,.55,.25,.45,63,topology,true,.25,0));
+        return new PlanetModel(seed,config(topology));
+    }
+
+    private static PlanetConfig config(PlanetConfig.Topology topology) {
+        return new PlanetConfig(SIDE,32,8,.55,.25,.45,63,topology,true,.25,0);
     }
 
     private static void sameClimate(PlanetModel model,int x,int z,int copyX,int copyZ) {
@@ -46,17 +51,35 @@ class CoastalLookupTests {
     }
 
     @Test void firstColumnAcrossSeamKeepsHemisphereWithoutReversingTheGradient() {
-        var model=planet(-848,WRAPPED);
-        var slope=model.column(192,2047);
-        assertEquals(slope,model.column(192,-2049));
+        checkSeam(planet(-852,WRAPPED),586);
+    }
+
+    @Test void preShelfRecoveryKeepsOriginalSeamAspect() {
+        checkSeam(new PlanetModel(-848,config(WRAPPED),s->{},RiverFormOptions.PRODUCTION,false),192);
+    }
+
+    private static void checkSeam(PlanetModel model,int x) {
+        // Both rows descend toward +z. Only the hemisphere changes at the seam.
+        assertTrue(seamAspect(model,x,2047,-2049)<-.9);
+        assertTrue(seamAspect(model,x,-2048,2048)>.9);
+    }
+
+    private static double seamAspect(PlanetModel model,int x,int z,int copyZ) {
+        var slope=model.column(x,z);
+        assertEquals(slope,model.column(x,copyZ));
+        // Check the terrain direction independently of the climate lookup.
+        double dx=model.column(x+8,z).height()-model.column(x-8,z).height();
+        double dz=model.column(x,z+8).height()-model.column(x,z-8).height();
+        assertTrue(-dz>16*.09); // Steeper than the full-strength aspect grade across the stencil.
+        assertTrue(-dz>.9*Math.hypot(dx,dz));
         var eco=model.ecoregions();
-        var local=eco.at(192,2047,slope);
-        var copy=eco.at(192,-2049,slope);
-        assertTrue(local.aspect()<-.9);
+        var local=eco.at(x,z,slope);
+        var copy=eco.at(x,copyZ,slope);
         assertEquals(local.aspect(),copy.aspect(),1e-12);
+        assertEquals(local.band(),copy.band());
         assertEquals(local.zone(),copy.zone());
-        sameClimate(model,192,2047,192,-2049);
-        sameClimate(model,192,-2048,192,2048);
+        sameClimate(model,x,z,x,copyZ);
+        return local.aspect();
     }
 
     @Test void rotatedCubeShoreReadsTheSameClimate() {

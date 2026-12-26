@@ -25,11 +25,22 @@ class CaveRiverFloodCoordinatorTests {
     }
 
     @Test void generatedControlWarnsThenFillsOnceForTwoPlayersAndDrainsAfterReload() {
-        var model=FloodTestPlanet.SMALL;
+        // The same drainage head now steps up at vertex 30. The wave arrives
+        // two ticks before the next 40-tick observation.
+        checkFlood(FloodTestPlanet.SMALL,30,243,3558,4358,4360);
+    }
+
+    @Test void preShelfControlRetainsItsOwnWarningAndReloadTiming() {
+        checkFlood(FloodTestPlanet.PreShelf.SMALL,29,350,3420,4220,4240);
+    }
+
+    private static void checkFlood(PlanetModel model,int vertex,int capacity,int lag,int arrival,int firstFlow) {
         var source=CaveRiverRoutedReaches.of(model);
-        var e=source.inspect(0,8,0,15,7,-3675113498668319744L,29);
+        var e=source.inspect(0,8,0,15,7,-3675113498668319744L,vertex);
         assertNotNull(e);
-        assertEquals(3420,e.routing().lagTicks());
+        assertEquals(26300,e.headCell());
+        assertEquals(capacity,e.routing().capacity());
+        assertEquals(lag,e.routing().lagTicks());
         var cell=e.layers().getFirst().getFirst();
         var person=new CaveRiverFloodCoordinator.Player(cell.x(),cell.y(),cell.z());
         var people=List.of(person,person);
@@ -58,7 +69,7 @@ class CaveRiverFloodCoordinatorTests {
             }).orElseThrow();
             for(var warning:frame.warnings())if(warning.reach()==id) {
                 assertEquals(800,tick);
-                assertEquals(4220,warning.arrival());
+                assertEquals(arrival,warning.arrival());
                 warnings++;
             }
             var view=runtime.snapshot().reaches().get(id);
@@ -70,12 +81,16 @@ class CaveRiverFloodCoordinatorTests {
                 assertFalse(flow.outlet().receiverPath().isEmpty());
                 assertTrue(flow.outlet().upstream().y()<=flow.wet().cell().y());
             }
+            assertTrue(view.storage()>=0 && view.storage()<=capacity);
+            if(tick<firstFlow)assertEquals(0,view.storage());
             peak=Math.max(peak,view.storage());
             if(tick==5040) {
+                assertTrue(view.storage()>0);
                 var restored=new CaveRiverFloodRuntime(KEY,2,tick,runtime.persisted());
                 resumed=new CaveRiverFloodCoordinator(restored);
                 var next=resumed.requests(people).getFirst();
                 assertTrue(resumed.publish(new CaveRiverFloodRuntime.Preparation(next,prepared.reaches()),people));
+                assertEquals(view.storage(),restored.snapshot().reaches().get(id).storage());
             } else if(resumed!=null) {
                 var other=resumed.observe(tick,people,head->OptionalDouble.of(rain)).orElseThrow();
                 assertEquals(new java.util.HashSet<>(frame.flows()),new java.util.HashSet<>(other.flows()));
@@ -83,7 +98,7 @@ class CaveRiverFloodCoordinatorTests {
             }
         }
         assertEquals(1,warnings);
-        assertEquals(4240,first);
+        assertEquals(firstFlow,first);
         assertTrue(peak>0);
         assertEquals(0,runtime.snapshot().reaches().get(id).storage());
     }

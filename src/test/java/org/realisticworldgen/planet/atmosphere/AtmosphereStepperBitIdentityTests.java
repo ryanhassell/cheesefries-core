@@ -1,6 +1,7 @@
 package org.realisticworldgen.planet.atmosphere;
 
 import org.junit.jupiter.api.Test;
+import org.realisticworldgen.planet.HistoricalAtmosphereTerrain;
 
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
@@ -144,10 +145,25 @@ class AtmosphereStepperBitIdentityTests {
     private static final String RUN_BOUNDED = "e59c4af09ba7b9bf7c04f45b797a6a54cc70722569d9cbcceb4c1a1d9b8517db";
     private static final String RUN_WRAPPED = "45883c7231ed24b5254081c0795135413327b31f5d4b1932996c901d49970bc2";
 
+    // Reference runs captured from the published 0.14.83 jar. Both one and
+    // three bands agreed, and the pre-r97 terrain reproduced the constants above.
+    private static final String SHELF_SPIN_BOUNDED = "a00a31850cd333f5c9e421769491d8d8d5479dbf80bbdddc5de12e2b1924bee2";
+    private static final String SHELF_SPIN_WRAPPED = "e30d1773f27199ede14aec1eea1a93aad0c5c9fd2fcd11bc58676615d45226b5";
+    private static final String SHELF_RUN_BOUNDED = "06c5a5323d75865c93a53330f0554242ca5d4979f424decb360f5c6975b7d560";
+    private static final String SHELF_RUN_WRAPPED = "322f419309808d839b7f2174822de04d6b4846ba0458ccafaa5d5717ab2ab08c";
+
     private record Outcome(String spin, String run, int maxCells, int maxSystems, int maxPerts, double rain) {}
 
-    private static Outcome run(boolean wrapped, int threads) throws Exception {
-        AtmosphereStepper stepper = StepperRuns.stepper(wrapped, threads);
+    private static AtmosphereStepper historicalStepper(boolean wrapped, int threads) {
+        var planet = HistoricalAtmosphereTerrain.beforeShelves(StepperRuns.SEED,
+                wrapped ? AtmosTestPlanets.WRAPPED_CONFIG : AtmosTestPlanets.BOUNDED_CONFIG);
+        var statics = AtmosStatics.of(planet, wrapped ? AtmosTestPlanets.wrappedGrid() : AtmosTestPlanets.boundedGrid(),
+                wrapped ? AtmosTestPlanets.wrappedTopology() : AtmosTestPlanets.boundedTopology());
+        return new AtmosphereStepper(planet, statics, StepperRuns.SEED, threads, StepperRuns.lively(statics),
+                AtmosSystems.Params.DEFAULT, LedgerSliceStore.DEFAULT_KEEP_WITHOUT_CONSUMERS);
+    }
+
+    private static Outcome run(AtmosphereStepper stepper) throws Exception {
         AtmosphereStepper.SpinUp sp = stepper.spinUp(StepperRuns.SUMMER_NOON, StepperRuns::sun);
         assertEquals(0, sp.rejected(), "no spin-up step is rejected");
         AtmosState s = sp.state();
@@ -187,10 +203,10 @@ class AtmosphereStepperBitIdentityTests {
         return new Outcome(spin, HexFormat.of().formatHex(md.digest()), cells, systems, perts, rain);
     }
 
-    private static void check(boolean wrapped, String spin, String all) throws Exception {
-        String name = wrapped ? "WRAPPED" : "BOUNDED";
+    private static void check(boolean wrapped, boolean legacy, String spin, String all) throws Exception {
+        String name = (wrapped ? "WRAPPED" : "BOUNDED") + (legacy ? " pre-r97" : " shelf");
         for (int threads : new int[] {1, 3}) {
-            Outcome o = run(wrapped, threads);
+            Outcome o = run(legacy ? historicalStepper(wrapped, threads) : StepperRuns.stepper(wrapped, threads));
             System.out.printf("AtmosphereStepperBitIdentityTests %s threads %d: spin %s run %s (cells %d, systems %d,"
                     + " perturbations %d, rain %.6g)%n", name, threads, o.spin(), o.run(), o.maxCells(), o.maxSystems(),
                     o.maxPerts(), o.rain());
@@ -205,11 +221,21 @@ class AtmosphereStepperBitIdentityTests {
 
     @Test
     void boundedRunIsBitIdenticalToTheBaseCommit() throws Exception {
-        check(false, SPIN_BOUNDED, RUN_BOUNDED);
+        check(false, true, SPIN_BOUNDED, RUN_BOUNDED);
     }
 
     @Test
     void wrappedRunIsBitIdenticalToTheBaseCommit() throws Exception {
-        check(true, SPIN_WRAPPED, RUN_WRAPPED);
+        check(true, true, SPIN_WRAPPED, RUN_WRAPPED);
+    }
+
+    @Test
+    void boundedShelfRunMatchesPublishedPlanet() throws Exception {
+        check(false, false, SHELF_SPIN_BOUNDED, SHELF_RUN_BOUNDED);
+    }
+
+    @Test
+    void wrappedShelfRunMatchesPublishedPlanet() throws Exception {
+        check(true, false, SHELF_SPIN_WRAPPED, SHELF_RUN_WRAPPED);
     }
 }

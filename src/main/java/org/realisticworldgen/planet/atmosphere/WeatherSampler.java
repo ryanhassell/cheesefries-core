@@ -2094,7 +2094,9 @@ public final class WeatherSampler {
             double pressure = SEA_LEVEL_HPA + f[F_PP];
             if (va != null) pressure += va.dp;
             s.pressureHpa = out(pressure, SEA_LEVEL_HPA, 800, 1200);
-            s.tendencyHpaPerMin = out((c.gb[F_PP] - c.ga[F_PP]) * 1_200.0 / c.span, 0, -100, 100);
+            // Compare both frames at this station. The departure points can straddle a
+            // pressure gradient even when there is only one frame.
+            s.tendencyHpaPerMin = out((c.pb[F_PP] - c.pa[F_PP]) * 1_200.0 / c.span, 0, -100, 100);
             s.windX = out(outWx, 0, -120, 120);
             s.windZ = out(outWz, 0, -120, 120);
             s.gust = out(gust, 0, 0, 60);
@@ -2116,8 +2118,8 @@ public final class WeatherSampler {
             s.cloudTopY = height(top, ground);
             s.skyDarkness = out(skyDarkness, 0, 0, 1);
             s.sunOcclusion = out(sunOcc, 0, 0, 1);
-            s.lowType = (byte) c.lowTypeAt(alpha < 0.5 ? a : b, alpha < 0.5 ? x - alpha * spanS * vx
-                    : x + (1 - alpha) * spanS * vx, alpha < 0.5 ? z - alpha * spanS * vz : z + (1 - alpha) * spanS * vz);
+            // The nearest frame's type travels with its deck, including late and single-window reads.
+            s.lowType = (byte) (alpha < 0.5 ? c.lowTypeAt(a, ax, az) : c.lowTypeAt(b, bx, bz));
             s.lclY = height(hm + lcl, ground);
             s.elY = height(hm + el, ground);
             s.tropY = height(hm + zTrop, ground);

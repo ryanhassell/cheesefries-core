@@ -2,6 +2,7 @@ package org.realisticworldgen.planet.atmosphere;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.realisticworldgen.planet.HistoricalAtmosphereTerrain;
 import org.realisticworldgen.planet.PlanetConfig;
 import org.realisticworldgen.planet.PlanetModel;
 import org.realisticworldgen.planet.Year;
@@ -11,7 +12,10 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Follow a naturally generated front across two adjacent inland transects on the Small preset. */
 class FrontTransectTests {
     private static final int FIRST = 232, LAST = 328;
-    private static final int WEST = 44, EAST = 45, NORTH = 80, SOUTH = 127;
+    private static final long SEED = 847;
+
+    // Two adjacent model columns, with the packet centred on an atmospheric cell.
+    private record Transect(int west, int north, int south, int coreX, int coreZ) {}
     private enum Phase { DRY, RAIN, GLAZE, SLEET, SNOW }
 
     // Same dominant phase and visibility cutoff as the block adapter. Ice pellets
@@ -23,9 +27,9 @@ class FrontTransectTests {
         return sample.sleet >= .5 * sample.snowIntensity ? Phase.SLEET : Phase.SNOW;
     }
 
-    private static WeatherFrame decode(WeatherFrame full) {
-        var near = WeatherFrame.packetWindow(full, 5, 13);
-        var far = FarWindow.of(full, 5, 13);
+    private static WeatherFrame decode(WeatherFrame full, Transect route) {
+        var near = WeatherFrame.packetWindow(full, route.coreX(), route.coreZ());
+        var far = FarWindow.of(full, route.coreX(), route.coreZ());
         var clock = new WindowCodec.Clock(full.tick(), full.tick(), 1);
         return WindowCodec.decode(WindowCodec.encode(near, far, clock), full.motionScale()).near();
     }
@@ -51,10 +55,21 @@ class FrontTransectTests {
     }
 
     @Test void aMovingFrontKeepsItsPrecipitationTypesThroughPacketInterpolation() {
-        long seed = 847;
-        var model = new PlanetModel(seed, PlanetConfig.Size.SMALL.config());
+        // On shelf terrain the band crosses the southern high ground first, then moves north.
+        var model = new PlanetModel(SEED, PlanetConfig.Size.SMALL.config());
+        assertTrue(follow(model, new Transect(151, 120, 178, 19, 18)),
+                "The band never advanced into the previously clear northern edge");
+    }
+
+    @Test void preShelfWorldKeepsItsOriginalFrontThroughPacketInterpolation() {
+        var model = HistoricalAtmosphereTerrain.beforeShelves(SEED, PlanetConfig.Size.SMALL.config());
+        follow(model, new Transect(44, 80, 127, 5, 13));
+    }
+
+    // Return whether the initially outside edge later carried the frontal core.
+    private static boolean follow(PlanetModel model, Transect route) {
         var surface = WeatherSampler.surfaceOf(model);
-        var engine = RegionalAtmosphere.of(model, seed, 1);
+        var engine = RegionalAtmosphere.of(model, SEED, 1);
         var terrain = engine.statics();
         var grid = terrain.grid();
         var state = engine.climatology(0, 0);
@@ -62,6 +77,9 @@ class FrontTransectTests {
         int[] matches = new int[Phase.values().length];
         int[] previousKinds = new int[model.grid.count];
         int changes = 0, crossings = 0;
+        int core = grid.index(0, route.coreX(), route.coreZ());
+        int north = grid.index(0, route.coreX(), route.coreZ() - 3);
+        boolean advanced = false;
         var local = new WeatherSample();
         var remote = new WeatherSample();
         for (int step = 1; step <= LAST; step++) {
@@ -70,15 +88,16 @@ class FrontTransectTests {
             state = result.next();
             if (step < FIRST) continue;
             var d = result.diag();
-            var full = FrameQuantizer.build(state, d, grid, seed, Year.phase(step * 100L), step % 240 / 240f, 0);
-            var packet = decode(full);
+            var full = FrameQuantizer.build(state, d, grid, SEED, Year.phase(step * 100L), step % 240 / 240f, 0);
+            var packet = decode(full, route);
             if (previous != null) {
                 // Require a real frontal band with both an active core and an outside edge.
-                if (d.frontal[grid.index(0, 5, 13)] > .65 && d.frontal[grid.index(0, 5, 10)] < .2) crossings++;
+                if (d.frontal[core] > .65 && d.frontal[north] < .2) crossings++;
+                if (crossings > 0 && d.frontal[north] > .65) advanced = true;
                 var water = result.precip();
                 for (int j = 0; j < water.wetCells(); j++) {
                     int m = water.cells()[j], x = model.grid.x(m), z = model.grid.z(m);
-                    if (x < WEST || x > EAST || z < NORTH || z > SOUTH) continue;
+                    if (x < route.west() || x > route.west() + 1 || z < route.north() || z > route.south()) continue;
                     if (water.liquid()[j] + water.solid()[j] < .002) continue;
                     var pos = model.grid.block(0, x, z);
                     double y = model.height(m);
@@ -112,5 +131,6 @@ class FrontTransectTests {
         // many readings without pinning the exact location of the snowline.
         for (Phase kind : Phase.values()) if (kind != Phase.DRY)
             assertTrue(matches[kind.ordinal()] >= 10, () -> "No sustained " + kind + " across the front");
+        return advanced;
     }
 }

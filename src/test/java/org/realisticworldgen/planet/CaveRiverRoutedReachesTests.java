@@ -29,16 +29,27 @@ class CaveRiverRoutedReachesTests {
 
     @Test
     void knownHeadStepRetainsExactSupportedStorageAndReceiverRating() {
-        var model = FloodTestPlanet.SMALL;
+        checkHeadStep(FloodTestPlanet.SMALL, 194770837548436795L, 18, 52820,
+                List.of(177, 194, 176), List.of(2, 10, 20, 29), 547);
+    }
+
+    @Test
+    void preShelfHeadStepRetainsExactSupportedStorageAndReceiverRating() {
+        checkHeadStep(FloodTestPlanet.PreShelf.SMALL, 4893142150237550943L, 32, 53336,
+                List.of(148, 146, 135), List.of(2, 9, 16, 22), 429);
+    }
+
+    private static void checkHeadStep(PlanetModel model, long river, int vertex, int head,
+                                      List<Integer> volumes, List<Integer> throat, int capacity) {
         var rivers = model.caveRivers();
-        var evidence = CaveRiverRoutedReaches.of(model)
-            .inspect(0, 0, 8, 7, 15, 4893142150237550943L, 32);
+        var evidence = CaveRiverRoutedReaches.of(model).inspect(0, 0, 8, 7, 15, river, vertex);
 
         assertNotNull(evidence);
-        assertEquals(List.of(148, 146, 135), evidence.layers().stream().map(List::size).toList());
-        assertEquals(List.of(2, 9, 16, 22), evidence.control().throatArea());
-        assertEquals(429, evidence.routing().capacity());
-        assertEquals(53336, evidence.headCell());
+        assertEquals(volumes, evidence.layers().stream().map(List::size).toList());
+        assertEquals(throat, evidence.control().throatArea());
+        assertEquals(capacity, evidence.routing().capacity());
+        assertEquals(head, evidence.headCell());
+        assertEquals(0, evidence.routing().lagTicks());
         assertEquals(evidence.layers().size() + 1, evidence.outlets().size());
 
         int cumulative = 0;
@@ -90,16 +101,22 @@ class CaveRiverRoutedReachesTests {
 
     @Test
     void runtimeLookupReadsOnlyGeometryPreparedByTheGenerationPath() {
-        var model = FloodTestPlanet.SMALL;
+        checkPreparation(FloodTestPlanet.SMALL, -2816, 5040, 194770837548436795L, 18);
+    }
+
+    @Test
+    void preShelfRuntimeLookupAlsoRequiresPreparation() {
+        checkPreparation(FloodTestPlanet.PreShelf.SMALL, -2528, 5104, 4893142150237550943L, 32);
+    }
+
+    private static void checkPreparation(PlanetModel model, int minX, int minZ, long river, int vertex) {
         var source = CaveRiverRoutedReaches.of(model);
-        int minX = -2528;
-        int minZ = 5104;
 
         assertFalse(source.prepared(minX, minZ));
         assertTrue(source.cachedNearChunk(minX, minZ).isEmpty());
         var prepared = source.prepareChunk(minX, minZ);
         assertTrue(source.prepared(minX, minZ));
-        assertTrue(prepared.stream().anyMatch(e -> e.riverId() == 4893142150237550943L && e.upperVertex() == 32));
+        assertTrue(prepared.stream().anyMatch(e -> e.riverId() == river && e.upperVertex() == vertex));
         assertEquals(prepared, source.cachedNearChunk(minX, minZ));
     }
 

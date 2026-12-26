@@ -4,13 +4,26 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
+import org.realisticworldgen.planet.riverform.RiverFormOptions;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class FlankMarginDistrictTests {
     @Test void firstTravelSkipsDistantChambersAndConcurrentVisitsKeepPlacementOrder() throws Exception {
-        var model=new PlanetModel(847,new PlanetConfig(4096,128,16,.52,1.15,.45,63,
-                PlanetConfig.Topology.BOUNDED,true,2.5,.75));
+        verify(new PlanetModel(847,config()),75,
+                List.of(7684940672782475246L,876054583589636700L,7892253784516600926L));
+    }
+
+    @Test void preShelfDistrictsRetainTheirOriginalPlacementOrder() throws Exception {
+        verify(new PlanetModel(847,config(),s->{},RiverFormOptions.PRODUCTION,false),65,
+                List.of(7684940672782475246L,8936099596693596052L,-330056252644095495L));
+    }
+
+    private static PlanetConfig config() {
+        return new PlanetConfig(4096,128,16,.52,1.15,.45,63,PlanetConfig.Topology.BOUNDED,true,2.5,.75);
+    }
+
+    private static void verify(PlanetModel model,int eastChunk,List<Long> expected) throws Exception {
         model.prepareSampler();
         PaleoBaseLevels.of(model);
         WaterTable.of(model);
@@ -26,16 +39,15 @@ class FlankMarginDistrictTests {
         // of the same chamber. Coordinates and ids come from the eager census.
         var startVisits=new CountDownLatch(1);
         try(var workers=Executors.newFixedThreadPool(3)) {
-            var east=workers.submit(()->{startVisits.await();return caves.nearChunk(65*16,40*16).getFirst();});
+            var east=workers.submit(()->{startVisits.await();return caves.nearChunk(eastChunk*16,40*16).getFirst();});
             var west=workers.submit(()->{startVisits.await();return caves.nearChunk(-24*16,-114*16).getFirst();});
-            var again=workers.submit(()->{startVisits.await();return caves.nearChunk(65*16,40*16).getFirst();});
+            var again=workers.submit(()->{startVisits.await();return caves.nearChunk(eastChunk*16,40*16).getFirst();});
             startVisits.countDown();
-            assertEquals(-330056252644095495L,east.get().id());
-            assertEquals(7684940672782475246L,west.get().id());
+            assertEquals(expected.getLast().longValue(),east.get().id());
+            assertEquals(expected.getFirst().longValue(),west.get().id());
             assertSame(east.get(),again.get());
         }
-        assertEquals(List.of(7684940672782475246L,8936099596693596052L,-330056252644095495L),
-                caves.bodies().stream().map(FlankMarginCaves.Body::id).toList());
+        assertEquals(expected,caves.bodies().stream().map(FlankMarginCaves.Body::id).toList());
         for(var body:caves.bodies())for(long k:body.chunks())
             assertTrue(caves.nearChunk((int)(k>>32)*16,(int)k*16).contains(body));
     }
