@@ -60,17 +60,28 @@ public record PlaceDescription(String title,String where,List<Row> rows,String n
         rows.add(new Row("Ground",water
                 ?"water surface at Y "+sample.height()+(sample.has(AtlasSample.DEPTH_KNOWN)?", "+group(sample.height()-sample.floor())+" m deep":", depth unknown")
                 :"land, surface at Y "+sample.height()+" ("+sign(sample.height()-sea)+" m above sea)",water?WATER:LAND));
-        String body=sample.has(AtlasSample.RIVER)?"river":sample.has(AtlasSample.LAKE)?"lake":"sea";
+        // V1 recorded surface water but no river/lake flags. Above sea level the
+        // survey establishes inland water, not a specific body from the biome ID.
+        String body=sample.has(AtlasSample.RIVER)?"river":sample.has(AtlasSample.LAKE)?"lake"
+                :sample.height()>sea?"inland water":"sea";
         String surface;
-        if(sample.has(AtlasSample.WATERFALL)) {
+        // The surveyed top can include one layer of snow or frost above the ice.
+        // At sea + 1 the ice could be at sea level or inland. Keep explicit body flags.
+        if(water&&sample.has(AtlasSample.SNOW)&&!sample.has(AtlasSample.RIVER|AtlasSample.LAKE)
+                &&sample.height()==sea+1) {
+            surface=sample.has(AtlasSample.WATERFALL)?"waterfall in area, frozen water":"frozen over";
+        } else if(sample.has(AtlasSample.WATERFALL)) {
             // A complete survey can summarize many chunks. The sampled ground may be dry.
             surface="waterfall in area";
             if(water) surface+=", "+(sample.has(AtlasSample.SNOW)?"frozen ":"")+body;
+            else if(sample.has(AtlasSample.LAKE)&&!sample.has(AtlasSample.RIVER))
+                surface+=sample.has(AtlasSample.SNOW)?", lake, snow or ice":", lake";
             else if(sample.has(AtlasSample.SNOW)) surface+=", snow or ice";
             else if(sample.has(AtlasSample.RIVER)) surface+=", river";
         } else {
             surface=water?body+(sample.has(AtlasSample.SNOW)?", frozen over":"")
                     :sample.has(AtlasSample.RIVER)?"a river runs through here"
+                    :sample.has(AtlasSample.LAKE)?"lake in area"+(sample.has(AtlasSample.SNOW)?", snow or ice":"")
                     :sample.has(AtlasSample.SNOW)?"snow or ice on the ground":"dry ground";
         }
         rows.add(new Row("Water",surface,WATER));

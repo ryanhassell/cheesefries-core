@@ -891,9 +891,11 @@ public final class Glaciers {
                 route.add(new double[]{wx,wz});
                 double reach=streamReach(model.config);
                 for(double walked=0;walked<reach;walked+=3) {
-                    var s=model.column((int)Math.floor(wx),(int)Math.floor(wz));
+                    int x=(int)Math.floor(wx),z=(int)Math.floor(wz);
+                    var s=model.column(x,z);
                     if(s.channelDistance()<1||Double.isFinite(s.water())) {
-                        join=Double.isFinite(s.water())?(s.water()<=sea+.01?"the sea":"a lake"):"a river";
+                        join=meltDestination(sea,s.water(),s.channelDistance(),Math.max(s.riverWater(),s.fallingWater()),
+                                model.lakeAt(x,z,s.height()));
                         break;
                     }
                     double bestFall=0,bx=0,bz=0;
@@ -973,6 +975,13 @@ public final class Glaciers {
                             +"%d crevassed nodes, %d tributaries, meltwater to %s%s, ended %s",
                     length,fall,2*peak(half),peak(thickness()),crevassedNodes(),septa.size(),joined,
                     calving?", calving "+bergs.size()+" bergs":"",ending);
+        }
+        // The reported water plane also includes channel water and falling sheets. A real lake
+        // can share the outlet grade and still takes precedence, as it does for river currents.
+        static String meltDestination(int sea,double water,double channelDistance,double channelTop,int lake) {
+            if(!Double.isFinite(water)) return "a river";
+            if(water<=sea+.01) return "the sea";
+            return channelDistance<1&&water==channelTop&&lake<0?"a river":"a lake";
         }
         private double[] snoutAt(int node) {return heading(px,pz,node);}
         /** Registers a node in every bin its own ground can reach. Built through lists and packed once at the end: a

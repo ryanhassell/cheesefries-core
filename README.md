@@ -1,6 +1,14 @@
-# Cheesefries’ Core 0.14.95
+# Cheesefries’ Core 0.14.96
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
+
+[Install](#install) · [Build from source](#build-from-source) · [Full modpack](https://github.com/ryanhassell/cheesefries-planet/releases/latest)
+
+## What’s new
+
+Old Atlas surveys can describe inland water even when the original chart lacks a river or lake label. Snow on a frozen sea no longer turns it into an inland lake on the place card. The glacier locator now distinguishes a flowing river from a lake at the foot of the ice. The search for nearby boulders skips distant cells while preserving the same rocks.
+
+## Overview
 
 A shared library for finite planet worlds. Core builds the terrain model that World Generator uses to place continents, rivers and coastlines. It also provides seasonal climate calculations, planet save data and the exploration atlas.
 
@@ -42,9 +50,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.87.
+Core can run alone. To generate planets, add World Generator 0.15.96.
 
-Place `cheesefries-core-0.14.95.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.96.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -52,7 +60,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.95 · World Generator 0.15.95 · Biomes 0.6.95 · Mobs 0.62.95 · Weather & Effects 0.1.95
+Core 0.14.96 · World Generator 0.15.96 · Biomes 0.6.96 · Mobs 0.62.96 · Weather & Effects 0.1.96
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

@@ -52,7 +52,7 @@ public final class LandBoulders {
     public static final int SLOPE_WALL_SLACK=0;
     /** A body's box is at most {@code 2 x half(13)} blocks wide, so one body touches at most 2 x 2 chunks. */
     public static int half(int width) {return (int)Math.ceil(width/2.0+1.3);}
-    /** A chunk asks the cells within this many blocks of it (16 + 2 x 28: group spread 20 + half a body 7 + 1). */
+    /** Original full search span, retained for callers and for test jitter outside the owning cell. */
     public static final int REACH=16+2*28;
 
     private static final long SALT=0x10B01DE5C0DEL,K0=0x9E3779B97F4A7C15L,K1=0xC2B2AE3D27D4EB4FL,K2=0x165667B19E3779F9L,K3=0xD6E8FEB86659FD93L;
@@ -437,11 +437,19 @@ public final class LandBoulders {
         }
         return found.map(s->s.at(r.shiftX(),r.shiftZ()));
     }
+    // A production site starts in its raw CELL (including after a wrapped image shift).
+    // group rejects centres beyond SPREAD. Add the largest box half-width and a block
+    // for flooring/rounding at a cell boundary. REACH was a whole span, not padding per side.
+    static int searchMargin(double jitter) {
+        return jitter==1 ? (int)Math.ceil(SPREAD)+half(MAX_WIDTH)+1 : REACH;
+    }
+
     /** Every site with a body whose box meets the rectangle (block coordinates, inclusive), in the plane of the rectangle. */
     public List<Site> near(int minX,int minZ,int maxX,int maxZ) {
         var out=new ArrayList<Site>();
-        int i0=Math.floorDiv(minX-REACH,CELL),i1=Math.floorDiv(maxX+REACH,CELL);
-        int j0=Math.floorDiv(minZ-REACH,CELL),j1=Math.floorDiv(maxZ+REACH,CELL);
+        int margin=searchMargin(tuning.jitter());
+        int i0=Math.floorDiv(minX-margin,CELL),i1=Math.floorDiv(maxX+margin,CELL);
+        int j0=Math.floorDiv(minZ-margin,CELL),j1=Math.floorDiv(maxZ+margin,CELL);
         for(int iz=j0;iz<=j1;iz++) for(int ix=i0;ix<=i1;ix++) {
             var s=cell(ix,iz);
             if(s.isEmpty()) continue;
