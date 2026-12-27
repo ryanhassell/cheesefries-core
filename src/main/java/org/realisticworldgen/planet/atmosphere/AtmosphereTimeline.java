@@ -929,6 +929,9 @@ public final class AtmosphereTimeline {
     }
 
     private static void fadeDryPhase(float[] truth, float[] shown, float[] offset) {
+        // A late hail shaft can leave a negative diameter correction long after it passes.
+        // Zero already hides it. Do not subtract it from the next shaft or cut a visible fade.
+        if (truth[2] == 0 && offset[2] < 0) offset[2] = 0;
         // Pellets are part of the solid intensity. Player.of clips them for display,
         // but a hidden correction of either sign can reclassify the next snowfall.
         // Once the incoming solid channel is dry, keep only the visible outgoing part.

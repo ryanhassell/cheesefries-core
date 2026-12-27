@@ -36,10 +36,18 @@ public final class SurfaceCondensation {
     public static Sample sampleWithSunOffset(PlanetModel model,double blockX,double blockZ,long weatherTick,
                                              long sunOffsetTicks,double rainIntensity,double convective,
                                              double surfaceWaterFraction) {
+        return sampleAtSeason(model,blockX,blockZ,weatherTick,sunOffsetTicks,weatherTick,
+                rainIntensity,convective,surfaceWaterFraction);
+    }
+
+    /** Only the annual air temperature follows the season calendar. Keep the wind and sun on their own clocks. */
+    public static Sample sampleAtSeason(PlanetModel model,double blockX,double blockZ,long weatherTick,
+                                        long sunOffsetTicks,long seasonTick,double rainIntensity,double convective,
+                                        double surfaceWaterFraction) {
         if(!Double.isFinite(surfaceWaterFraction)||surfaceWaterFraction<0||surfaceWaterFraction>1)
             throw new IllegalArgumentException("surface water fraction must be in 0..1");
-        var climate=SurfaceMicroclimate.sampleWithSunOffset(model,blockX,blockZ,weatherTick,sunOffsetTicks,
-            rainIntensity,convective);
+        var climate=SurfaceMicroclimate.sampleAtSeason(model,blockX,blockZ,weatherTick,sunOffsetTicks,seasonTick,
+                rainIntensity,convective);
         return from(climate,availableWater(climate.wetness(),surfaceWaterFraction));
     }
 
