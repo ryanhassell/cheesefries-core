@@ -11,7 +11,7 @@ package org.realisticworldgen.planet;
  *
  *  The phase functions here are pure arithmetic on a TICK, and the tick a reader passes is the CALENDAR's season tick
  *  ({@code Seasons.tick(level)}, SEASONS.md 3.1): the weather clock's processed tick through the season calendar, which
- *  is the identity calendar (season tick = weather tick) until {@code /season} changes it. Every client and the server
+ *  maps ten weather ticks to one calendar tick in ordinary play. Every client and the server
  *  agree because the clock is the server's (the client extrapolates {@code season_clock_v1}), it costs one modulo, it
  *  survives a save, and the seasons RUN WITH THE DAYLIGHT CYCLE OFF: the weather clock keeps counting game time, so
  *  {@code doDaylightCycle false} freezes the sun and not the year. Only time of day ({@link #withinDay}, animal hours)
@@ -25,8 +25,8 @@ package org.realisticworldgen.planet;
 public final class Year {
     private Year() {}
 
-    /** Game days in a year. Eight days a season: long enough that a season is a spell a player lives through rather
-     *  than a flicker, short enough that a player who never sleeps still sees all four. */
+    /** Calendar days per model year. The normal play rate maps eight calendar days per season
+     * to eighty Minecraft days, keeping the same crop windows and hemisphere boundaries. */
     public static final int DAYS=32;
     public static final long TICKS_A_DAY=24000L;
     public static final long TICKS=TICKS_A_DAY*DAYS;

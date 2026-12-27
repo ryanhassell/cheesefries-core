@@ -175,6 +175,14 @@ public final class Deposits {
     private static final int CACHE_TILES=24_000;
     /** The guaranteed body of each ore, indexed by {@link Ore#ordinal()}. */
     private final Deposit[] anchors=new Deposit[Ore.values().length];
+    // A saved generator choice, deliberately absent from older and custom worlds.
+    private enum RareBeds { LEGACY, TARGETED }
+    public static void configureRareBeds(PlanetModel model,boolean enabled) {
+        RareBeds mode=enabled?RareBeds.TARGETED:RareBeds.LEGACY;
+        if(model.derive(RareBeds.class,mode)!=mode)
+            throw new IllegalStateException("Rare bed generation already decided");
+    }
+    private final Deposit[] infill=new Deposit[Type.values().length];
     private final PlacerTransport transport;
     private final BitSet[] hostSets=new BitSet[Ore.values().length];
     private final java.util.concurrent.atomic.AtomicReference<int[][]> hostCellCache=new java.util.concurrent.atomic.AtomicReference<>();
@@ -200,6 +208,10 @@ public final class Deposits {
         this.model=model;grid=model.grid;geology=model.geology;sea=model.config.seaLevel();seed=model.seed^SALT;
         wrapped=model.config.topology()==PlanetConfig.Topology.WRAPPED;
         for(var ore:Ore.original()) anchors[ore.ordinal()]=anchor(ore);      // NO-3: a mod ore has no type, so no guaranteed body (null)
+        if(model.derive(RareBeds.class,RareBeds.LEGACY)==RareBeds.TARGETED) {
+            for(Type type:List.of(Type.SANDSTONE_OPAL,Type.SERPENTINE_JADE,Type.REEF_PLATINUM))
+                infill[type.ordinal()]=infill(type);
+        }
         var sources=new PlacerSources(grid,anchors,geology::province,this::candidate,this::sourceGround,this::contactRuby);
         transport=new PlacerTransport(grid,model.drainage,c->model.height(c)>sea,sources);
     }
@@ -412,6 +424,15 @@ public final class Deposits {
     /** One siting rule for chunk generation and river sources. A nonnegative
      *  requiredCell filters other slots before any column is built. */
     private Deposit candidate(Type type,int tx,int tz,int i,int j,int requiredCell) {
+        var extra=infill[type.ordinal()];
+        if(extra!=null&&Math.floor(extra.x/TILE)==tx&&Math.floor(extra.z/TILE)==tz)
+            return requiredCell<0||PlacerSources.owns(grid,requiredCell,extra.x,extra.z)?extra:null;
+        var slot=roll(type,tx,tz,i,j,requiredCell);
+        return slot==null?null:ordinary(type,slot);
+    }
+
+    private record Slot(double x,double z,long seed) {}
+    private Slot roll(Type type,int tx,int tz,int i,int j,int requiredCell) {
         int n=Math.max(1,TILE/type.spacing),step=Math.min(type.spacing,TILE);
         double thin=type.spacing>TILE?(double)TILE*TILE/((double)type.spacing*type.spacing):1;
         long cs=Noise.mix(seed^(type.ordinal()*0x2545F4914F6CDD1DL)^key(tx*n+i,tz*n+j));
@@ -422,8 +443,75 @@ public final class Deposits {
         double s=host(type,x,z,geology.province(cell),cell,true);
         if(s<=0||draw(cs,3)>=s*type.accept*thin) return null;
         if(requiredCell>=0&&!landTile(tx,tz)) return null;
-        var d=make(type,x,z,cs,false,false);
+        return new Slot(x,z,cs);
+    }
+
+    private Deposit ordinary(Type type,Slot slot) {
+        var d=make(type,slot.x,slot.z,slot.seed,false,false);
         return d!=null&&hostAt(d)?d:null;
+    }
+
+    // A single extra slot only where the ordinary 512-block rolls missed every
+    // body. Never promote a different rock or replace a natural slot. In a large
+    // district stop without adding anything rather than census the planet.
+    private Deposit infill(Type type) {
+        int[] cells=hostCells(type.ore);
+        if(cells.length==0||cells.length>4096) return null;
+        double half=model.config.cellWidth()*.5;
+        int slots=0,fine=0;
+        for(int cell:cells) {
+            double[] c=grid.block(grid.face(cell),grid.x(cell),grid.z(cell));
+            for(int z=(int)Math.floor((c[1]-half)/TILE);z<(c[1]+half)/TILE;z++)
+                for(int x=(int)Math.floor((c[0]-half)/TILE);x<(c[0]+half)/TILE;x++) {
+                    if(++slots>4096) return null;
+                    var slot=roll(type,x,z,0,0,cell);
+                    if(slot==null||!type.hosts.contains(geology.at(slot.x,slot.z))) continue;
+                    // At zero heat both sandstones have already weathered to other units.
+                    if(type==Type.SANDSTONE_OPAL&&model.lithology.profile(Math.floor(slot.x),Math.floor(slot.z)).heat()==0) continue;
+                    if(++fine>4||ordinary(type,slot)!=null) return null;
+                }
+        }
+        // Screen coarse columns before paying for at most four actual terrain
+        // columns. The coarse height is only a hint, never proof of a deposit.
+        long salt=Noise.mix(seed^0x47B33FL^type.ordinal());
+        int first=Math.floorMod(salt,cells.length);
+        fine=0;
+        for(int pass=0;pass<5;pass++) for(int k=0;k<cells.length;k++) {
+            int cell=cells[(first+k)%cells.length];
+            double[] c=grid.block(grid.face(cell),grid.x(cell),grid.z(cell));
+            int x=(int)Math.floor(c[0]+(pass==0?0:pass<=2?-.6:.6)*half);
+            int z=(int)Math.floor(c[1]+(pass==0?0:pass%2==0?-.6:.6)*half);
+            if(!PlacerSources.owns(grid,cell,x,z)||grid.cellAt(x+.5,z+.5)!=cell
+                    ||!type.hosts.contains(geology.at(x+.5,z+.5))) continue;
+            if(!type.rowUnits.isEmpty()) {
+                var profile=model.lithology.profile(x,z);
+                if(type==Type.SANDSTONE_OPAL&&profile.heat()==0) continue;
+                int depth=type==Type.REEF_PLATINUM?25:14;
+                int ground=(int)Math.round(model.height(cell));
+                while(depth<=36&&!type.rowUnits.contains(profile.at(ground-depth))) depth++;
+                if(depth>36) continue;
+            }
+            int tx=Math.floorDiv(x,TILE),tz=Math.floorDiv(z,TILE);
+            if(!landTile(tx,tz)) continue;
+            if(++fine>4) return null;
+            // Even a slot straddling fractional cell boundaries must survive.
+            var existing=roll(type,tx,tz,0,0,-1);
+            if(existing!=null&&ordinary(type,existing)!=null) return null;
+            long site=Noise.mix(salt^key(x,z));
+            for(int i=0;i<64;i++) {
+                var d=make(type,x+.5,z+.5,Noise.mix(site+i),false,false);
+                if(d==null) {
+                    if(type!=Type.REEF_PLATINUM) break;
+                    continue;
+                }
+                int y=(int)Math.floor(d.y);
+                if(d.part(x,y,z)!=Part.ORE||!sourceGround(d,x,y,z)) continue;
+                var column=model.column(x,z);
+                int depth=column.top(sea)-y;
+                if(depth<=36&&depth>Math.ceil(column.sand())) return d;
+            }
+        }
+        return null;
     }
 
     private Deposit[] siteTile(int tx,int tz) {

@@ -1,5 +1,7 @@
 package org.realisticworldgen.planet.atmosphere;
 
+import org.realisticworldgen.planet.season.SeasonCalendar;
+
 import org.realisticworldgen.planet.Year;
 
 import java.util.ArrayList;
@@ -408,6 +410,22 @@ public final class Perturbations {
         return keep;
     }
 
+    /** Extra condensation is confined to the moving cores of an active storm, never the whole command footprint.
+     * Match the ordinary spawn ids only. A rare collision keeps the existing unboosted rate. */
+    static double stormFeed(AtmosState state, long seed, AtmosTopology topo, ConvectiveCell cell, long tick) {
+        if (cell.kind != ConvectiveCell.Kind.COMMANDED) return 0;
+        for (Perturbation p : state.perturbations) {
+            if (p.kind != Perturbation.Kind.STORM || state.step < p.applyStep || state.step >= p.endStep) continue;
+            int count = 1 + (int) Math.round(2 * clamp(finiteOr(p.intensity, 0), 0, INTENSITY_MAX));
+            for (int index = 0; index < count; index++) {
+                if (cell.id != AtmosMath.mixId(seed, STREAM, p.id, index)) continue;
+                return ramp(p, tick) * Math.min(1, p.intensity) * weightAt(topo, p, cell.x, cell.z, clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M))
+                        * remainingForcing(state, topo, p, cell.x, cell.z, tick);
+            }
+        }
+        return 0;
+    }
+
     /** A requested shower can release available water even if the local natural band stays closed. */
     static double rainBandAt(AtmosState state, AtmosTopology topo, double x, double z, long tick) {
         double band = 0;
@@ -538,6 +556,11 @@ public final class Perturbations {
 
     static Report apply(AtmosState state, AtmosStatics statics, AtmosTopology topo, StepInput in, double[] steerX,
                         double[] steerZ, long seed, AtmosDiagnostics sky) {
+        return apply(state, statics, topo, in, steerX, steerZ, seed, sky, SeasonCalendar.identity());
+    }
+
+    static Report apply(AtmosState state, AtmosStatics statics, AtmosTopology topo, StepInput in, double[] steerX,
+                        double[] steerZ, long seed, AtmosDiagnostics sky, SeasonCalendar calendar) {
         Objects.requireNonNull(state, "state");
         Objects.requireNonNull(statics, "statics");
         Objects.requireNonNull(topo, "topology");
@@ -606,7 +629,7 @@ public final class Perturbations {
                 r.dissipated += dissipate(state, topo, p);
             }
             if (rampNow > 0 && hasGridTendency(p.kind)) {
-                tend(state, statics, topo, p, rampNow, active, mid, in.sunTick(), r);
+                tend(state, statics, topo, p, rampNow, active, mid, in.sunTick(), calendar.seasonTick(mid), r);
             }
         }
         for (Perturbation p : state.perturbations) {
@@ -1008,7 +1031,7 @@ public final class Perturbations {
      * leaves the surface alone. Ts is never changed by a kind that does not name it.
      */
     private static void tend(AtmosState s, AtmosStatics st, AtmosTopology topo, Perturbation p, double ramp, int span,
-                             long tick, long sunTick, Report r) {
+                             long tick, long sunTick, long seasonTick, Report r) {
         int n = s.count();
         double radius = clamp(p.radius, RADIUS_MIN_M, RADIUS_MAX_M);
         double i = p.intensity;
@@ -1030,7 +1053,7 @@ public final class Perturbations {
                 continue;
             }
             double land = clamp(st.landFrac(c), 0.0, 1.0);
-            double tDay = AtmosClimatology.tDay(st.tModel(c), st.latC(c), tick);
+            double tDay = AtmosClimatology.tDay(st.tModel(c), st.latC(c), seasonTick);
             double tclim = AtmosClimatology.tclimS(tDay, land, 0.0, sunTick);
             double taClim = AtmosClimatology.taClim(tDay);
             double qclim = AtmosClimatology.qClim(st.moisture(c), tclim);

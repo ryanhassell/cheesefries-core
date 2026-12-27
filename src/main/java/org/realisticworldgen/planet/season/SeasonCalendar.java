@@ -9,7 +9,7 @@ import java.util.List;
 /** The one season calendar (SEASONS.md 3.1): pure, immutable, shared by both sides, no Minecraft import.
  *
  *  <p>A calendar is a short list of {@link Segment}s over the WEATHER tick. Inside a segment the season tick runs at
- *  {@code rateMilli / 1000} of the weather tick (0 locks the season, 250..4000 slows or speeds it), in exact integer
+ *  {@code rateMilli / 1000} of the weather tick (0 locks the season, 100..4000 slows or speeds it), in exact integer
  *  arithmetic, and the segments join without a jump unless {@code SN-C1} deliberately re-anchors forward. The initial
  *  calendar is the single segment {@code (0, 0, 1000)}: the season tick IS the weather tick, so every behaviour that
  *  read the weather tick before reads the same value now.
@@ -22,7 +22,9 @@ import java.util.List;
 public final class SeasonCalendar {
     /** Most segments a stored calendar may hold (3.1). */
     public static final int MAX_SEGMENTS = 16;
-    public static final int RATE_MIN_MILLI = 250, RATE_MAX_MILLI = 4000, RATE_NORMAL_MILLI = 1000;
+    public static final int RATE_MIN_MILLI = 100, RATE_MAX_MILLI = 4000, RATE_NORMAL_MILLI = 1000;
+    /** One calendar day per ten Minecraft days. The day, weather and snow clocks still advance normally. */
+    public static final int PLAY_RATE_MILLI = 100;
     /** Schema of {@link #toLongs()}. */
     public static final int SCHEMA = 1;
 
@@ -115,6 +117,16 @@ public final class SeasonCalendar {
     /** The initial calendar: one segment {@code (0, 0, 1000)}. */
     public static SeasonCalendar identity() {
         return new SeasonCalendar(List.of(new Segment(0L, 0L, RATE_NORMAL_MILLI)));
+    }
+
+    /** Apply the slower default once at the live clock boundary. The original segment continues to
+     * describe every earlier weather sample, including a season field catching up after an upgrade.
+     * A nondefault, locked or scheduled calendar already has an owner and is left alone. */
+    public SeasonCalendar forPlay(long processedWeatherTick) {
+        if (segments.size() != 1) return this;
+        var first = segments.getFirst();
+        if (first.fromWeatherTick() != 0 || first.rateMilli() != RATE_NORMAL_MILLI) return this;
+        return withRate(processedWeatherTick, PLAY_RATE_MILLI);
     }
 
     /** A calendar that starts at {@code seasonTickAtZero} and then runs at the normal rate (a new world's chosen start). */

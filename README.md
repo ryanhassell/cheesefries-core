@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.105
+# Cheesefries’ Core 0.14.106
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -6,7 +6,9 @@ For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.17
 
 ## What’s new
 
-Core 0.14.105 matches the 26.4.1-r121 mod set. Existing planets keep the same generator and save format. Update Core and World Generator together when you install the village, snow or wildlife changes.
+The default season now lasts 80 Minecraft days. Regional temperatures, seasonal winds and precipitation follow the saved calendar in each hemisphere. Daylight and storm movement keep their regular pace. Custom season rates and locked dates remain in effect. In moist air, a storm started by command can produce visible rainfall under its moving core.
+
+Update Core and World Generator together. On fresh planets, a second pass can place an opal, jade or platinum seam in a suitable rock formation missed by the original placement rolls. Existing planets keep their deposit layout.
 
 ## Overview
 
@@ -50,9 +52,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.105.
+Core can run alone. To generate planets, add World Generator 0.15.106.
 
-Place `cheesefries-core-0.14.105.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.106.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -60,7 +62,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.105 · World Generator 0.15.105 · Biomes 0.6.105 · Mobs 0.62.105 · Weather & Effects 0.1.105
+Core 0.14.106 · World Generator 0.15.106 · Biomes 0.6.106 · Mobs 0.62.106 · Weather & Effects 0.1.106
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

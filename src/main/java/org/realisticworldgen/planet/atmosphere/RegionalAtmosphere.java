@@ -1,5 +1,7 @@
 package org.realisticworldgen.planet.atmosphere;
 
+import org.realisticworldgen.planet.season.SeasonCalendar;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -8,11 +10,12 @@ import org.realisticworldgen.planet.PlanetModel;
 import static org.realisticworldgen.planet.atmosphere.WaterBudget.Term.*;
 
 /**
- * Single-writer regional weather. The weather clock is the only time input.
+ * Single-writer regional weather. The weather clock drives transport and totals, its calendar drives annual forcing.
  * The grid is fixed for a planet, independent of player positions and loaded chunks.
  * Frames own their arrays. Only the unobservable work buffers survive across steps.
  */
 public final class RegionalAtmosphere {
+    private static final SeasonCalendar IDENTITY = SeasonCalendar.identity();
     private final RegionalStorms storms = new RegionalStorms();
     private final long seed;
     private final AtmosStatics terrain;
@@ -55,10 +58,18 @@ public final class RegionalAtmosphere {
     public String lastRejection() { return failure; }
     public boolean lastRejectionCommittedLedger() { return touched; }
     public AtmosState climatology(long tick, long sun) {
-        return AtmosState.climatology(terrain, climate, tick, sun);
+        return climatology(tick, sun, IDENTITY);
+    }
+
+    public AtmosState climatology(long tick, long sun, SeasonCalendar calendar) {
+        return AtmosState.climatology(terrain, climate, tick, sun, calendar.seasonTick(tick));
     }
 
     public StepResult step(AtmosState previous, StepInput input) {
+        return step(previous, input, IDENTITY);
+    }
+
+    public StepResult step(AtmosState previous, StepInput input, SeasonCalendar calendar) {
         touched = false;
         failure = "";
         if (previous.count() != grid.count() || previous.step != input.step())
@@ -70,6 +81,7 @@ public final class RegionalAtmosphere {
         LedgerSliceStore transaction = null;
         try {
             long tick = Math.multiplyExact(previous.step, (long) AtmosState.STEP_TICKS);
+            long seasonTick = calendar.seasonTick(tick);
             long sun = input.sunTick();
             AtmosState next = previous.copy();
             next.span = span;
@@ -86,11 +98,11 @@ public final class RegionalAtmosphere {
             double area = grid.areaBlocks2();
             double initial = WaterBudget.store(previous, area);
             if (!Double.isFinite(initial)) return reject(previous, "non-finite weather checkpoint");
-            RegionalWind.sample(terrain, seed, tick, sun, previous, d);
+            RegionalWind.sample(terrain, seed, tick, sun, previous, d, seasonTick);
             commands(previous, d, tick + span / 2);
-            RegionalAir.advance(terrain, seed, tick, sun, span, previous, next, d);
+            RegionalAir.advance(terrain, seed, seasonTick, sun, span, previous, next, d);
             double exchanged = WaterBudget.store(next, area) - initial;
-            RegionalSky.diagnose(terrain, seed, tick, sun, span, next, d, rain, drizzle);
+            RegionalSky.diagnose(terrain, seed, tick, sun, span, next, d, rain, drizzle, seasonTick);
             storms.advance(terrain, seed, input, next, d, stamps);
             double beforeCommands = WaterBudget.store(next, area);
             double forced = 0;
@@ -99,7 +111,7 @@ public final class RegionalAtmosphere {
                     east[i] = d.steerX[i];
                     south[i] = d.steerZ[i];
                 }
-                d.perturbations = Perturbations.apply(next, terrain, topology, input, east, south, seed, d);
+                d.perturbations = Perturbations.apply(next, terrain, topology, input, east, south, seed, d, calendar);
                 forced = WaterBudget.store(next, area) - beforeCommands;
             }
             double total = 0, fine = 0;

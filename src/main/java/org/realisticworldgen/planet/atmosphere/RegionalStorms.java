@@ -7,6 +7,7 @@ import org.realisticworldgen.planet.WeatherEventClassifier;
 final class RegionalStorms {
     // Owned by one single-writer RegionalAtmosphere. No static reachability into a discarded planet.
     private HazardGrid buffers;
+    private static final double MAX_CORE_RATE = .002;
 
     // 20 ticks/s. Reserve the longer part of the range for unstable air
     // without restarting a cell's age if it intensifies during its life.
@@ -126,7 +127,7 @@ final class RegionalStorms {
                 it.remove();
                 continue;
             }
-            evolve(c, i, next, d, input.span(), terrain, holds.get(c.id), heights, stamps);
+            evolve(c, i, next, d, input.span(), terrain, holds.get(c.id), heights, stamps, seed);
         }
 
         // A moist unstable air mass can trigger anywhere. Lift concentrates births on the moving fronts.
@@ -160,7 +161,7 @@ final class RegionalStorms {
             c.rTarget = 650 + 1050 * AtmosMath.smooth(d.cape[i] / 2800);
             c.lobePhase = 2 * Math.PI * AtmosMath.unit(seed, AtmosMath.LOBE, id, i);
             c.kind = next.ts[i] < 0 ? ConvectiveCell.Kind.SNOW_SQUALL : ConvectiveCell.Kind.SHOWER;
-            evolve(c, i, next, d, 0, terrain, null, heights, stamps);
+            evolve(c, i, next, d, 0, terrain, null, heights, stamps, seed);
             next.cells.add(c);
             d.cells.births++;
         }
@@ -224,7 +225,7 @@ final class RegionalStorms {
 
     private static void evolve(ConvectiveCell c, int i, AtmosState s, AtmosDiagnostics d, int dt,
                                AtmosStatics terrain, AtmosCells.Hold hold, CloudGeometry.CellHeights heights,
-                               List<PrecipStamp> stamps) {
+                               List<PrecipStamp> stamps, long seed) {
         double age = (double) c.age / c.life;
         double growth = AtmosMath.smooth(age / .2);
         double fade = AtmosMath.smooth((1 - age) / .4);
@@ -267,13 +268,22 @@ final class RegionalStorms {
         double area = grid.areaBlocks2();
         double footprint = CellShape.A_EFF_FACTOR * c.r * c.r;
         float q = s.q[i];
-        double draw = Math.min(Math.max(0, q) * .04, dt * .000017 * c.w * fade * footprint / area);
+        // A 15 m/s storm otherwise feeds only .000255 mm/tick, below even the wet phase threshold.
+        // In moist air let an explicit storm approach the existing drainage cap, still spending real vapour.
+        double uptake = dt * .000017 * c.w;
+        if (!dry && c.kind == ConvectiveCell.Kind.COMMANDED && terrain.moisture(i) > AtmosColumn.BAND_MOISTURE_ON) {
+            double wet = AtmosMath.smooth((terrain.moisture(i) - AtmosColumn.BAND_MOISTURE_ON)
+                    / (AtmosColumn.BAND_MOISTURE_FULL - AtmosColumn.BAND_MOISTURE_ON));
+            double feed = Perturbations.stormFeed(s, seed, terrain.topology(), c, s.step * AtmosState.STEP_TICKS + dt / 2);
+            uptake = Math.max(uptake, dt * MAX_CORE_RATE * Math.min(1, c.w / 15) * wet * feed);
+        }
+        double draw = Math.min(Math.max(0, q) * .04, uptake * fade * footprint / area);
         s.q[i] = (float) (q - draw);
         double gained = (q - (double) s.q[i]) * area;
         d.cells.inflow += gained;
         c.water += gained;
         c.peakWater = Math.max(c.peakWater, c.water);
-        double rain = Math.min(c.water * (1 - StrictMath.exp(-dt / 900.0)), footprint * dt * .002 * fade);
+        double rain = Math.min(c.water * (1 - StrictMath.exp(-dt / 900.0)), footprint * dt * MAX_CORE_RATE * fade);
         if (rain > 0 && !dry) {
             c.water -= rain;
             d.cells.deposits += rain;

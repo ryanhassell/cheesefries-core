@@ -37,6 +37,12 @@ public final class SurfaceMicroclimate {
      */
     public static Sample sampleWithSunOffset(PlanetModel model,double blockX,double blockZ,long weatherTick,
                                              long sunOffsetTicks,double rainIntensity,double convective) {
+        return sampleAtSeason(model,blockX,blockZ,weatherTick,sunOffsetTicks,weatherTick,rainIntensity,convective);
+    }
+
+    /** Only annual air follows the season calendar. Keep the actual day for wind and the observed sun phase. */
+    public static Sample sampleAtSeason(PlanetModel model,double blockX,double blockZ,long weatherTick,
+                                        long sunOffsetTicks,long seasonTick,double rainIntensity,double convective) {
         if(sunOffsetTicks<0||sunOffsetTicks>=Year.TICKS_A_DAY)throw new IllegalArgumentException("sun offset outside one day");
         var g=model.grid;
         var p=g.facePoint(blockX,blockZ);
@@ -48,7 +54,7 @@ public final class SurfaceMicroclimate {
         int x=(int)Math.floor(gx),z=(int)Math.floor(gz);
         // Ice history can reach into the two days before the clock's local origin.
         // Only seasonal air repeats annually. Keep the signed day for daily wind noise.
-        long airTick=weatherTick<0?Math.floorMod(weatherTick,Year.TICKS):weatherTick;
+        long airTick=seasonTick<0?Math.floorMod(seasonTick,Year.TICKS):seasonTick;
         var inputs=row(model,p.face(),x,z,gx-x,airTick);
         if(gz!=z)inputs=inputs.blend(row(model,p.face(),x,z+1,gx-x,airTick),gz-z);
         var wind=LocalWind.sample(model,blockX,blockZ,weatherTick,convective);
@@ -84,8 +90,10 @@ public final class SurfaceMicroclimate {
      */
     public static double airCelsius(PlanetModel model,int cell,long weatherTick) {
         if(model==null||cell<0||cell>=model.grid.count)throw new IllegalArgumentException("invalid air-temperature cell");
+        // Direct season readers can supply a signed calendar date, just like the sampled path.
+        long airTick=weatherTick<0?Math.floorMod(weatherTick,Year.TICKS):weatherTick;
         return 15+SeasonalTemperature.CELSIUS_PER_MODEL_UNIT
-                *SeasonalTemperature.weather(model.temperature(cell),model.grid.latitude(cell),weatherTick,
+                *SeasonalTemperature.weather(model.temperature(cell),model.grid.latitude(cell),airTick,
                     SeasonalTemperature.FULL_SWING_MODEL_UNITS);
     }
 

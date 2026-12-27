@@ -99,6 +99,11 @@ public final class AtmosState {
      */
     public static AtmosState climatology(AtmosStatics statics, AtmosClimatology.VclimCache clim, long weatherTick,
                                          long sunTick) {
+        return climatology(statics, clim, weatherTick, sunTick, weatherTick);
+    }
+
+    static AtmosState climatology(AtmosStatics statics, AtmosClimatology.VclimCache clim, long weatherTick,
+                                  long sunTick, long seasonTick) {
         Objects.requireNonNull(statics, "statics");
         Objects.requireNonNull(clim, "clim");
         int n = statics.count();
@@ -110,7 +115,7 @@ public final class AtmosState {
             double tModel = statics.tModel(i);
             double moisture = statics.moisture(i);
             double dOcean = Math.max(0.0, finiteOr(statics.dOcean(i), 0.0));
-            double tDay = AtmosClimatology.tDay(tModel, statics.latC(i), weatherTick);
+            double tDay = AtmosClimatology.tDay(tModel, statics.latC(i), seasonTick);
             double tclimS = AtmosClimatology.tclimS(tDay, land, 0.0, sunTick);
             s.ts[i] = (float) tclimS;
             s.ta[i] = (float) AtmosClimatology.taClim(tDay);

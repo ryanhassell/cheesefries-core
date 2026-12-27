@@ -37,11 +37,16 @@ final class RegionalWind {
 
     static void sample(AtmosStatics terrain, long seed, long tick, long sunTick,
                        AtmosState previous, AtmosDiagnostics d) {
+        sample(terrain, seed, tick, sunTick, previous, d, tick);
+    }
+
+    static void sample(AtmosStatics terrain, long seed, long tick, long sunTick,
+                       AtmosState previous, AtmosDiagnostics d, long seasonTick) {
         // The previous state deliberately has no influence on an analytic query.
         AtmosGrid grid = terrain.grid();
         int n = grid.n(), side = grid.side();
         double speed = AtmosMotion.clamp(d.motionScale);
-        double year = StrictMath.cos(TURN * (Math.floorMod(tick, Year.TICKS) / (double) Year.TICKS - Year.SUMMER));
+        double year = StrictMath.cos(TURN * (Math.floorMod(seasonTick, Year.TICKS) / (double) Year.TICKS - Year.SUMMER));
         double sun = StrictMath.cos(TURN * (Year.withinDay(sunTick) - .375));
 
         int cells = Math.clamp((int) Math.round(side / 17200.0), 2, Math.max(2, n / 15));

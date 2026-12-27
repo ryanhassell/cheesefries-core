@@ -10,12 +10,17 @@ final class RegionalSky {
     /** rainMm is total fallout over span, including drizzleMm. The ledger resolves phase at local terrain height. */
     static void diagnose(AtmosStatics terrain, long seed, long tick, long sunTick, int span,
                          AtmosState next, AtmosDiagnostics d, double[] rainMm, double[] drizzleMm) {
+        diagnose(terrain, seed, tick, sunTick, span, next, d, rainMm, drizzleMm, tick);
+    }
+
+    static void diagnose(AtmosStatics terrain, long seed, long tick, long sunTick, int span,
+                         AtmosState next, AtmosDiagnostics d, double[] rainMm, double[] drizzleMm, long seasonTick) {
         int n = terrain.grid().n();
         boolean wrap = terrain.topology().wrapped();
         int bands = Math.max(2, n / 5);
         double scale = (double) bands / n;
         double sun = Math.max(0, StrictMath.sin(2 * Math.PI * Math.floorMod(sunTick, Year.TICKS_A_DAY) / Year.TICKS_A_DAY));
-        double season = StrictMath.cos(2 * Math.PI * (Math.floorMod(tick, Year.TICKS) / (double) Year.TICKS - Year.SUMMER));
+        double season = StrictMath.cos(2 * Math.PI * (Math.floorMod(seasonTick, Year.TICKS) / (double) Year.TICKS - Year.SUMMER));
         // Translate a smooth field continuously. Across a wrapped seam its period is exactly the grid side.
         double shift = tick / 15800.0;
         for (int i = 0; i < terrain.count(); i++) {

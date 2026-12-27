@@ -14,6 +14,14 @@ import static org.junit.jupiter.api.Assertions.*;
 class SurfaceClimateTests {
     private static final long NIGHT = Year.TICKS * 3 / 8 + 18000;
 
+    @Test void directAirAcceptsSignedSeasonDatesLikeTheSurfaceSampler() {
+        var model = AtmosTestPlanets.wrapped();
+        for (long date : new long[]{-11, -Year.TICKS - 1, Long.MIN_VALUE}) {
+            assertEquals(SurfaceMicroclimate.airCelsius(model, 0, Math.floorMod(date, Year.TICKS)),
+                    SurfaceMicroclimate.airCelsius(model, 0, date));
+        }
+    }
+
     @Test
     void shoreDiagnosticsUseTheSameGroundAsWeather() {
         var m = AtmosTestPlanets.bounded();
