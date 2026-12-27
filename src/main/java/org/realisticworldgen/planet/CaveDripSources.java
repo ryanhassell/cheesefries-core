@@ -134,6 +134,11 @@ public final class CaveDripSources {
     private static void mechanical(Context context,
                                    Map<CaveCeilingDrips.Family,List<CaveCeilingDrips.Source>> out) {
         var model=context.model;int minX=context.minX,minZ=context.minZ;
+        // Asking for all mechanical bodies scans the planet, even for a clear chunk.
+        // Use the same exact lazy family gates as the terrain carver before that first build.
+        var registry=CaveRegistry.of(model);
+        if(!registry.touches(CaveRegistry.Type.TALUS_CAVE,minX,minZ)
+                &&!registry.touches(CaveRegistry.Type.CREVICE_CAVE,minX,minZ))return;
         var caves=MechanicalCaves.of(model);
         for(var type:MechanicalCaves.Type.values()) {
             if(!caves.touches(type,minX,minZ))continue;

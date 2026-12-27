@@ -1206,7 +1206,12 @@ public final class AnchialineCaves {
             // Roots: a curtain hanging from THIS column's own roof, as long as the draw makes it, and never past the
             // block over the water, because that is where the drinking stops.
             int len=rootLength(c);
-            if(len>0&&y>c.ceilY-len&&y<=c.ceilY) return y==Math.max(c.sea+1,c.ceilY-len+1)?Block.ROOT_TIP:Block.ROOT;
+            if(len>0&&y>c.ceilY-len&&y<=c.ceilY) {
+                // In a collapsed shaft ceilY is the rim, with air above it even when the nearest
+                // conduit reports overburden. Leave the rejected strand empty without rerolling wall flora.
+                if(c.shaft) return Block.KEEP;
+                return y==Math.max(c.sea+1,c.ceilY-len+1)?Block.ROOT_TIP:Block.ROOT;
+            }
             if(c.shaft) {
                 int sides=faces(c,y);
                 if(sides>0&&y<cave.cenote.rim-1&&SubBiomes.roll(cave.seed,c.x*31+y,c.z,0xE12FL)<.26) return Block.VINE;
