@@ -32,6 +32,8 @@ public final class RapidSprayModel {
     public enum Kind {SPLASH,PUFF}
     /** Where one particle goes. */
     @FunctionalInterface public interface Sink {
+        /** Recheck a selected lip against the resident terrain. Offline sinks use the surveyed plan. */
+        default boolean lipCell(int x,int z) {return true;}
         void particle(Kind kind,double x,double y,double z,double dx,double dy,double dz);
     }
     /** A uniform random number in [0, 1). */
@@ -128,10 +130,11 @@ public final class RapidSprayModel {
 
     // A lip on open water can still spray into the next cell. Allow the .35 edge scatter
     // plus .10 jitter on either axis, including diagonal ties. Check at most four cells.
+    private static final double LIP_REACH=.45;
     private static boolean clearLip(SurfField f,RapidEmitters.Emitter e) {
         boolean drop=false;
-        for(int z=(int)Math.floor(e.pz()-.45);z<=Math.floor(e.pz()+.45);z++)
-            for(int x=(int)Math.floor(e.px()-.45);x<=Math.floor(e.px()+.45);x++) {
+        for(int z=(int)Math.floor(e.pz()-LIP_REACH);z<=Math.floor(e.pz()+LIP_REACH);z++)
+            for(int x=(int)Math.floor(e.px()-LIP_REACH);x<=Math.floor(e.px()+LIP_REACH);x++) {
                 if(!f.holds(x,z)) return false;
                 int j=f.index(x,z);
                 if((f.flags[j]&(SurfField.COVERED|SurfField.UNLOADED))!=0) return false;
@@ -296,6 +299,15 @@ public final class RapidSprayModel {
     /** The mean particles per draw of the table now standing (about 1.6 in a rapid); 0 with no table. */
     public double meanPerDraw() {return table==null?0:meanPerDraw;}
 
+    // The destination can still be open after the other side of a step freezes or unloads.
+    // Check the same footprint as clearLip once per selected lip, never the whole plan.
+    private static boolean stillOpen(RapidEmitters.Emitter e,Sink sink) {
+        for(int z=(int)Math.floor(e.pz()-LIP_REACH);z<=Math.floor(e.pz()+LIP_REACH);z++)
+            for(int x=(int)Math.floor(e.px()-LIP_REACH);x<=Math.floor(e.px()+LIP_REACH);x++)
+                if(!sink.lipCell(x,z)) return false;
+        return true;
+    }
+
     private static final Sink DISCARD=(kind,x,y,z,dx,dy,dz)->{};
 
     /** Spend {@code share} particles. Draws {@code count(share / m)} emitters from the alias table, stops once it has
@@ -309,7 +321,9 @@ public final class RapidSprayModel {
             int k=table.pick(rng),idx=tableIndex[k];
             // A hidden draw consumes its normal recipe, RNG and slots. Never retry it.
             boolean skip=plan.blocked!=null&&plan.blocked[idx];
-            int n=draw(plan.emitters().get(idx),tableQ[k],rng,skip?DISCARD:sink,limit-spent);
+            var e=plan.emitters().get(idx);
+            if(!skip&&e.type()==RapidEmitters.Type.LIP&&!stillOpen(e,sink)) skip=true;
+            int n=draw(e,tableQ[k],rng,skip?DISCARD:sink,limit-spent);
             spent+=n;
             if(!skip) spawned+=n;
         }

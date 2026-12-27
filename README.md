@@ -1,10 +1,14 @@
-# Cheesefries’ Core 0.14.110
+# Cheesefries’ Core 0.14.111
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
 [Install](#install) · [Build from source](#build-from-source) · [Full modpack](https://github.com/ryanhassell/cheesefries-planet/releases/latest)
 
 ## What’s new
+
+Waterfall spray now checks that the upstream lip still has running water. When a rapid freezes, dries up or crosses an unloaded chunk, the old plan stops producing spray across the gap. Pair this build with World Generator 0.15.111.
+
+## Earlier changes in r126
 
 An earlier hailstorm can no longer cancel the visible hail in a later shower after a delayed weather update. Seasonal frost uses the current local temperature. Use this build with World Generator 0.15.110 on your existing planet.
 
@@ -68,9 +72,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.110.
+Core can run alone. To generate planets, add World Generator 0.15.111.
 
-Place `cheesefries-core-0.14.110.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.111.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -78,7 +82,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.110 · World Generator 0.15.110 · Biomes 0.6.110 · Mobs 0.62.110 · Weather & Effects 0.1.110
+Core 0.14.111 · World Generator 0.15.111 · Biomes 0.6.111 · Mobs 0.62.111 · Weather & Effects 0.1.111
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>
