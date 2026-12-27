@@ -1,10 +1,14 @@
-# Cheesefries’ Core 0.14.106
+# Cheesefries’ Core 0.14.107
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
 [Install](#install) · [Build from source](#build-from-source) · [Full modpack](https://github.com/ryanhassell/cheesefries-planet/releases/latest)
 
 ## What’s new
+
+Quicksilver pools check their whole footprint against the host region. A pool near the edge can no longer extend outside it.
+
+## Earlier changes in r122
 
 The default season now lasts 80 Minecraft days. Regional temperatures, seasonal winds and precipitation follow the saved calendar in each hemisphere. Daylight and storm movement keep their regular pace. Custom season rates and locked dates remain in effect. In moist air, a storm started by command can produce visible rainfall under its moving core.
 
@@ -52,9 +56,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.106.
+Core can run alone. To generate planets, add World Generator 0.15.107.
 
-Place `cheesefries-core-0.14.106.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.107.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -62,7 +66,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.106 · World Generator 0.15.106 · Biomes 0.6.106 · Mobs 0.62.106 · Weather & Effects 0.1.106
+Core 0.14.107 · World Generator 0.15.107 · Biomes 0.6.107 · Mobs 0.62.107 · Weather & Effects 0.1.107
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

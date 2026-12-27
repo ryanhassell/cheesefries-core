@@ -281,13 +281,25 @@ public final class QuicksilverDress {
                 var first=cells.get(0);int fx=minX+first[0],fz=minZ+first[1];
                 if(h(20,fx,y,fz)>=POOL_CHANCE*fade.k(fx,y,fz))continue;
                 if(level==null)level=gate.holds(y);
-                if(!level)continue;
+                if(!level||!insideBand(cells,minX,minZ,y,fade))continue;
                 var abs=new java.util.ArrayList<int[]>();for(var p:cells)abs.add(new int[]{minX+p[0],minZ+p[1]});
                 var absDam=new java.util.ArrayList<int[]>();for(var p:dam)absDam.add(new int[]{minX+p[0],minZ+p[1]});
                 out.add(new Pool(y,abs,absDam));
             }
         }
         return out;
+    }
+    // Between the corner samples, changes in ground height can cross the vertical
+    // fade in one quart. Recheck the liquid and its four-sided lip (including dams)
+    // using the adapter's cached columns, only after the roll and neighbourhood gate.
+    private static boolean insideBand(java.util.List<int[]> cells,int minX,int minZ,int y,Fade fade) {
+        double minimum=fade(QuicksilverRegions.POOL_M);
+        for(var p:cells) {
+            int x=minX+p[0],z=minZ+p[1];
+            if(fade.k(x,y,z)<minimum)return false;
+            for(var s:SIDES)if(fade.k(x+s[0],y,z+s[1])<minimum)return false;
+        }
+        return true;
     }
     private static boolean inList(java.util.List<int[]> list,int x,int z){for(var p:list)if(p[0]==x&&p[1]==z)return true;return false;}
 
