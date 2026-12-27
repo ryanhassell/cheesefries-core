@@ -1,4 +1,4 @@
-# Cheesefries’ Core 0.14.104
+# Cheesefries’ Core 0.14.105
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
@@ -6,7 +6,7 @@ For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.17
 
 ## What’s new
 
-Pair this version with World Generator 0.15.104 for 20 new minerals across eight new building stones and several familiar rocks. New deposits appear in fresh terrain. Keep your existing world.
+Core 0.14.105 matches the 26.4.1-r121 mod set. Existing planets keep the same generator and save format. Update Core and World Generator together when you install the village, snow or wildlife changes.
 
 ## Overview
 
@@ -50,9 +50,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.104.
+Core can run alone. To generate planets, add World Generator 0.15.105.
 
-Place `cheesefries-core-0.14.104.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.105.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -60,7 +60,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.104 · World Generator 0.15.104 · Biomes 0.6.104 · Mobs 0.62.104 · Weather & Effects 0.1.104
+Core 0.14.105 · World Generator 0.15.105 · Biomes 0.6.105 · Mobs 0.62.105 · Weather & Effects 0.1.105
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>
