@@ -540,11 +540,18 @@ public final class AtmosphereTimeline {
         // The destination can still be inside the same near window. Its frame
         // pair and clock remain usable, but the outgoing player's adjustments
         // and any in-progress sleep blend belong to the previous location.
+        boolean movedCell = false;
         if (shownValid && camera != null && camProbe != null && !held.isEmpty()) {
             WeatherFrame frame = held.getLast().frame;
             double width = wrapWidth(frame);
             if (WindowSchedule.teleported(camera.x() - camProbe.x(), camera.z() - camProbe.z(),
                     width * frame.globalCellsX, width * frame.globalCellsZ)) discardCorrections();
+            else if (!layers.isEmpty() && (offCam[0] != 0 || offCam[1] != 0 || offFeet[0] != 0 || offFeet[1] != 0)) {
+                double dx = WeatherSampler.fold(camera.x() - camProbe.x(), width * frame.globalCellsX);
+                double dz = WeatherSampler.fold(camera.z() - camProbe.z(), width * frame.globalCellsZ);
+                double cell = WeatherSampler.cellWidth(frame);
+                movedCell = dx * dx + dz * dz >= cell * cell;
+            }
         }
         if (camera != null) camProbe = camera;
         if (feetProbe == null || feet != null) feetProbe = feet != null ? feet : camProbe;
@@ -677,6 +684,10 @@ public final class AtmosphereTimeline {
         truth(camProbe, sel, g, vecA);
         truth(feetProbe, sel, g, vecB);
         double blend = blendProgress(g);
+        if (movedCell && !holding && blend >= 1 && !layers.isEmpty()) {
+            checkLocalFade(camProbe, offCam, g);
+            checkLocalFade(feetProbe, offFeet, g);
+        }
         double mix = blend >= 1 ? 1 : blend * blend * (3 - 2 * blend);
         for (int i = 0; i < N; i++) {
             // A late wet frame can leave a negative correction larger than the
@@ -926,6 +937,27 @@ public final class AtmosphereTimeline {
     private void read(Sel s, double x, double y, double z, double groundY, WeatherSample out) {
         WeatherSampler.sample(s.a, s.b, x, y, z, groundY, s.tick, surface, out, s.extrap);
         if (s.b.tick <= expiredThrough) scale(out, 0, 1);
+    }
+
+    // A one-tick move of a cell or more can stay inside the packet window. A late front at
+    // departure then adds or subtracts precipitation even where both brackets agree. Keep
+    // the normal fade if any retained replacement changed that weather at the destination.
+    private void checkLocalFade(Probe probe, float[] offset, double g) {
+        if (offset[0] == 0 && offset[1] == 0) return;
+        boolean sameSky = true;
+        for (Layer l : layers) {
+            layerSel(selF, l.fa, l.fb, l.ftick, l.fext);
+            layerSel(selN, l.na, l.nb, l.tick, l.next);
+            truth(probe, selF, g, vecC);
+            truth(probe, selN, g, vecD);
+            // Rain and snow, hail, freezing rain, rates, virga and sleet move together.
+            if (vecC[0] != vecD[0] || vecC[1] != vecD[1] || vecC[2] != vecD[2] || vecC[11] != vecD[11]
+                    || !java.util.Arrays.equals(vecC, 14, N, vecD, 14, N)) return;
+            // Only remove companion darkness and cover if they were also unchanged here.
+            sameSky &= java.util.Arrays.equals(vecC, 5, 10, vecD, 5, 10);
+        }
+        clearPrecipitation(offset);
+        if (sameSky) java.util.Arrays.fill(offset, 5, 10, 0);
     }
 
     private static void fadeDryPhase(float[] truth, float[] shown, float[] offset) {

@@ -1,10 +1,14 @@
-# Cheesefries’ Core 0.14.114
+# Cheesefries’ Core 0.14.115
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
 [Install](#install) · [Build from source](#build-from-source) · [Full modpack](https://github.com/ryanhassell/cheesefries-planet/releases/latest)
 
 ## What’s new
+
+After a sudden move within a weather region, the client could keep the previous location’s rain or snow while a late update faded. Core now checks local conditions before carrying that correction across a weather cell.
+
+## Earlier changes in r130
 
 Use Core 0.14.114 with World Generator 0.15.114. The existing planet format and terrain data stay compatible.
 
@@ -84,9 +88,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.114.
+Core can run alone. To generate planets, add World Generator 0.15.115.
 
-Place `cheesefries-core-0.14.114.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.115.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -94,7 +98,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.114 · World Generator 0.15.114 · Biomes 0.6.114 · Mobs 0.62.114 · Weather & Effects 0.1.114
+Core 0.14.115 · World Generator 0.15.115 · Biomes 0.6.115 · Mobs 0.62.115 · Weather & Effects 0.1.115
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>
