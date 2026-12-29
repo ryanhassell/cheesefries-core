@@ -30,6 +30,7 @@ public final class ShoreForms {
                        double width,double crest,double reach,long key) {}
     /** Maximum water depth for sand bars, after the shelf profile has shaped the sea floor. */
     private static final double BARRIER_FLOOR=14;
+    private static final double SKERRY_DEPTH=14;
     private static final double LAGOON_DEPTH=1.8,ATOLL_LAGOON=6.5,ATOLL_PEDESTAL=9,REEF_FLAT=1.1,SKERRY_CELL=110;
     private static final Cover[] COVERS=Cover.values();
     private final PlanetGrid grid;
@@ -181,7 +182,7 @@ public final class ShoreForms {
         double cx=grid.x(cell)+n[0]*offset/cellWidth,cz=grid.z(cell)+n[1]*offset/cellWidth;
         double depth=grid.config.seaLevel()-surface(grid.face(cell),cx,cz);
         // Low islets on a rock platform, not towers in deep water: a sea stack is the deep-water form.
-        if(depth<.5||depth>14) return;
+        if(depth<.5||depth>SKERRY_DEPTH) return;
         // Nor across the mouth of a channel, which they would choke with rock.
         if(floor.channel(grid.index(grid.face(cell),(int)Math.round(cx),(int)Math.round(cz)))>.3) return;
         add(new Form(Kind.SKERRIES,cell,cx,cz,cx,cz,n[0],n[1],SKERRY_CELL,0,radius,key));
@@ -356,7 +357,11 @@ public final class ShoreForms {
         if(Math.hypot(kx,kz)>form.reach()) return h;
         double radius=Noise.lerp(.18,.36,Noise.unit(key^3))*SKERRY_CELL;
         double knob=1-Noise.smooth(Noise.clamp(Math.hypot(px-kx,pz-kz)/radius,0,1));
-        return Noise.lerp(h,sea+Noise.lerp(.6,3.2,Noise.unit(key^4)),knob);
+        // Only the cluster centre passed the platform depth check. A knob hundreds of
+        // metres offshore can sit beyond the shelf. Limit its rise from the actual bed
+        // without cutting a vertical wall where the platform drops away.
+        double datum=Math.min(sea,h+SKERRY_DEPTH);
+        return Noise.lerp(h,datum+Noise.lerp(.6,3.2,Noise.unit(key^4)),knob);
     }
     /** Pedestal, lagoon, reef flat and islets, each raised toward its own datum and the highest taken. The ring
      *  angle is read only on the rim, which never reaches the centre, so it is always defined where it is used;

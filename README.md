@@ -1,10 +1,14 @@
-# Cheesefries’ Core 0.14.119
+# Cheesefries’ Core 0.14.120
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
 [Install](#install) · [Build from source](#build-from-source) · [Full modpack](https://github.com/ryanhassell/cheesefries-planet/releases/latest)
 
 ## What’s new
+
+Small rocky islets now follow the depth of the local seabed so outlying rocks no longer rise as tall pillars from deep water. Existing chunks stay as saved. You may see a seam where a previously generated pillar meets new terrain.
+
+## Earlier changes in r135
 
 Newly generated ice shelves reject isolated pairs of ice pillars on otherwise bare, flat shorelines. Existing chunks stay intact.
 
@@ -104,9 +108,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.119.
+Core can run alone. To generate planets, add World Generator 0.15.120.
 
-Place `cheesefries-core-0.14.119.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.120.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -114,7 +118,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.119 · World Generator 0.15.119 · Biomes 0.6.119 · Mobs 0.62.119 · Weather & Effects 0.1.119
+Core 0.14.120 · World Generator 0.15.120 · Biomes 0.6.120 · Mobs 0.62.120 · Weather & Effects 0.1.120
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

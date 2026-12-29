@@ -24,12 +24,15 @@ class CoastalShelfTests {
             this(seed,slope,exposed,23.3);
         }
         Coast(long seed,double slope,boolean exposed,double line) {
+            this(seed,slope,exposed,line,false);
+        }
+        Coast(long seed,double slope,boolean exposed,double line,boolean coldVolcanic) {
             int n=grid.count;
             float[] crust=new float[n],age=new float[n],zero=new float[n],temperature=new float[n];
             byte[] boundary=new byte[n];
-            Arrays.fill(crust,.8f);
+            Arrays.fill(crust,coldVolcanic?.2f:.8f);
             Arrays.fill(age,.3f);
-            Arrays.fill(temperature,.2f);
+            Arrays.fill(temperature,coldVolcanic?-.2f:.2f);
             Arrays.fill(boundary,(byte)PlateSystem.Boundary.PASSIVE.ordinal());
             for(int i=0;i<n;i++)h[i]=(float)Math.clamp(SEA+(line-grid.x(i))*slope,-100,145);
             var plates=new PlateSystem(seed,config);
@@ -135,6 +138,29 @@ class CoastalShelfTests {
         assertEquals(0,surfSand);
         assertTrue(mud>=.60*deep);
         assertEquals(c.transport.production,c.transport.totalDeposition,1e-7);
+    }
+
+    @Test void outerSkerriesCannotGrowSeaStacksBeyondTheShallowPlatform() {
+        // Medium 847 at -9195,-10735 has a bed near Y6 under a cluster anchored
+        // in shallow water. Replay both depths on the same natural knob profiles.
+        var c=new Coast(847,8,true,23.3,true);
+        var f=c.forms.forms().stream().filter(s->s.kind()==ShoreForms.Kind.SKERRIES).findFirst().orElseThrow();
+        double cell=c.config.cellWidth();
+        int dry=0,open=0;
+        for(int dx=0;dx<=f.reach();dx+=10) for(int dz=-200;dz<=200;dz+=10) {
+            double x=f.ax()+dx/cell,z=f.az()+dz/cell;
+            double shallow=c.forms.surface(0,x,z,SEA-14,SEA);
+            double deep=c.forms.surface(0,x,z,6,SEA);
+            if(shallow>SEA) dry++;
+            if(shallow==SEA-14) {
+                assertEquals(6,deep);
+                open++;
+            }
+            assertTrue(deep>=6&&deep<=6+14+3.2,"offshore skerry tower at "+x+","+z);
+            if(shallow>SEA) assertEquals(shallow-(SEA-14),deep-6,1e-10);
+            assertEquals(SEA+4,c.forms.surface(0,x,z,SEA+4,SEA));
+        }
+        assertTrue(dry>0&&open>0);
     }
 
     @Test void deepSeafloorCannotBeRaisedToAnExposedMudPlain() {
