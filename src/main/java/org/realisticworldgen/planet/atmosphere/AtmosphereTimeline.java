@@ -547,7 +547,8 @@ public final class AtmosphereTimeline {
             double width = wrapWidth(frame);
             if (WindowSchedule.teleported(camera.x() - camProbe.x(), camera.z() - camProbe.z(),
                     width * frame.globalCellsX, width * frame.globalCellsZ)) discardCorrections();
-            else if (!layers.isEmpty() && (offCam[0] != 0 || offCam[1] != 0 || offFeet[0] != 0 || offFeet[1] != 0)) {
+            else if (!layers.isEmpty() && (offCam[0] != 0 || offCam[1] != 0 || offCam[17] != 0
+                    || offFeet[0] != 0 || offFeet[1] != 0 || offFeet[17] != 0)) {
                 double dx = WeatherSampler.fold(camera.x() - camProbe.x(), width * frame.globalCellsX);
                 double dz = WeatherSampler.fold(camera.z() - camProbe.z(), width * frame.globalCellsZ);
                 double cell = WeatherSampler.cellWidth(frame);
@@ -944,25 +945,31 @@ public final class AtmosphereTimeline {
     // departure then adds or subtracts precipitation even where both brackets agree. Keep
     // the normal fade if any retained replacement changed that weather at the destination.
     private void checkLocalFade(Probe previous, Probe probe, float[] local, float[] offset, double g, boolean movedCell) {
-        if (offset[0] == 0 && offset[1] == 0) return;
+        boolean amounts = offset[0] != 0 || offset[1] != 0;
+        if (!amounts && (!movedCell || offset[17] == 0)) return;
         // A loaded heightmap can replace the regional mean even at unchanged X/Z.
         // Recheck a carried rain/snow swap only on new ground with a pure local phase.
         boolean phaseMove = previous != null && Double.isFinite(probe.groundY()) && probe.groundY() != previous.groundY()
                 && ((local[0] == 0) != (local[1] == 0))
                 && ((offset[0] > 0 && offset[1] < 0) || (offset[1] > 0 && offset[0] < 0));
         if (!movedCell && !phaseMove) return;
-        boolean sameSky = true, sameHazards = true;
+        boolean sameSky = true, sameHazards = true, sameSleet = true;
         for (Layer l : layers) {
             layerSel(selF, l.fa, l.fb, l.ftick, l.fext);
             layerSel(selN, l.na, l.nb, l.tick, l.next);
             truth(probe, selF, g, vecC);
             truth(probe, selN, g, vecD);
             if (vecC[0] != vecD[0] || vecC[1] != vecD[1] || vecC[14] != vecD[14] || vecC[15] != vecD[15]) return;
-            sameHazards &= vecC[2] == vecD[2] && vecC[11] == vecD[11] && vecC[16] == vecD[16] && vecC[17] == vecD[17];
+            sameSleet &= vecC[17] == vecD[17];
+            sameHazards &= vecC[2] == vecD[2] && vecC[11] == vecD[11] && vecC[16] == vecD[16] && sameSleet;
             if (!sameHazards && !phaseMove) return;
             // Only remove companion darkness and cover if they were also unchanged here.
             sameSky &= java.util.Arrays.equals(vecC, 5, 10, vecD, 5, 10);
         }
+        // Pellets can replace flakes without changing the solid budget. Retire an
+        // unchanged destination's pellet correction independently of the other fades.
+        if (sameSleet) offset[17] = 0;
+        if (!amounts) return;
         if (!movedCell || !sameHazards) {
             // A real change in pellets can coexist with identical liquid and solid budgets.
             offset[0] = offset[1] = offset[14] = offset[15] = 0;
