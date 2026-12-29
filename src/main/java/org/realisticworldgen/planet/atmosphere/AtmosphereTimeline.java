@@ -547,8 +547,7 @@ public final class AtmosphereTimeline {
             double width = wrapWidth(frame);
             if (WindowSchedule.teleported(camera.x() - camProbe.x(), camera.z() - camProbe.z(),
                     width * frame.globalCellsX, width * frame.globalCellsZ)) discardCorrections();
-            else if (!layers.isEmpty() && (offCam[0] != 0 || offCam[1] != 0 || offCam[17] != 0
-                    || offFeet[0] != 0 || offFeet[1] != 0 || offFeet[17] != 0)) {
+            else if (!layers.isEmpty() || offCam[5] != 0 || offFeet[5] != 0) {
                 double dx = WeatherSampler.fold(camera.x() - camProbe.x(), width * frame.globalCellsX);
                 double dz = WeatherSampler.fold(camera.z() - camProbe.z(), width * frame.globalCellsZ);
                 double cell = WeatherSampler.cellWidth(frame);
@@ -689,6 +688,9 @@ public final class AtmosphereTimeline {
         if (!holding && blend >= 1 && !layers.isEmpty()) {
             checkLocalFade(previousCam, camProbe, vecA, offCam, g, movedCell);
             checkLocalFade(previousFeet, feetProbe, vecB, offFeet, g, movedCell);
+        } else if (movedCell && !holding && blend >= 1) {
+            checkDryDeparture(previousCam, shownCam, vecA, offCam);
+            checkDryDeparture(previousFeet, shownFeet, vecB, offFeet);
         }
         double mix = blend >= 1 ? 1 : blend * blend * (3 - 2 * blend);
         for (int i = 0; i < N; i++) {
@@ -941,19 +943,32 @@ public final class AtmosphereTimeline {
         if (s.b.tick <= expiredThrough) scale(out, 0, 1);
     }
 
+    // The fixed-rate sky offsets can outlive the spatial fade. On a whole-cell
+    // jump into precipitation, confirm the departure is still dry in this pair.
+    // A front arriving at both sites keeps its fade, as does corrected precipitation.
+    private void checkDryDeparture(Probe previous, float[] shown, float[] local, float[] offset) {
+        if (previous == null || offset[5] == 0 || offset[0] != 0 || offset[1] != 0
+                || shown[0] > 0 || shown[1] > 0 || (local[0] == 0 && local[1] == 0)) return;
+        read(sel, previous.x(), previous.y(), previous.z(), previous.groundY(), tmp);
+        if (tmp.rainIntensity > 0 || tmp.snowIntensity > 0) return;
+        java.util.Arrays.fill(offset, 5, 10, 0);
+        offset[12] = offset[13] = 0;
+    }
+
     // A one-tick move of a cell or more can stay inside the packet window. A late front at
-    // departure then adds or subtracts precipitation even where both brackets agree. Keep
+    // departure can change sky and fog even without a precipitation correction. Keep
     // the normal fade if any retained replacement changed that weather at the destination.
     private void checkLocalFade(Probe previous, Probe probe, float[] local, float[] offset, double g, boolean movedCell) {
         boolean amounts = offset[0] != 0 || offset[1] != 0;
-        if (!amounts && (!movedCell || offset[17] == 0)) return;
+        if (!amounts && (!movedCell || (offset[17] == 0 && offset[5] == 0 && offset[6] == 0
+                && offset[7] == 0 && offset[8] == 0 && offset[9] == 0 && offset[12] == 0 && offset[13] == 0))) return;
         // A loaded heightmap can replace the regional mean even at unchanged X/Z.
         // Recheck a carried rain/snow swap only on new ground with a pure local phase.
         boolean phaseMove = previous != null && Double.isFinite(probe.groundY()) && probe.groundY() != previous.groundY()
                 && ((local[0] == 0) != (local[1] == 0))
                 && ((offset[0] > 0 && offset[1] < 0) || (offset[1] > 0 && offset[0] < 0));
         if (!movedCell && !phaseMove) return;
-        boolean sameSky = true, sameHazards = true, sameSleet = true;
+        boolean sameSky = true, sameFog = true, sameSun = true, sameHazards = true, sameSleet = true;
         for (Layer l : layers) {
             layerSel(selF, l.fa, l.fb, l.ftick, l.fext);
             layerSel(selN, l.na, l.nb, l.tick, l.next);
@@ -965,6 +980,13 @@ public final class AtmosphereTimeline {
             if (!sameHazards && !phaseMove) return;
             // Only remove companion darkness and cover if they were also unchanged here.
             sameSky &= java.util.Arrays.equals(vecC, 5, 10, vecD, 5, 10);
+            sameFog &= vecC[12] == vecD[12];
+            sameSun &= vecC[13] == vecD[13];
+        }
+        if (movedCell && sameHazards) {
+            if (sameSky) java.util.Arrays.fill(offset, 5, 10, 0);
+            if (sameFog) offset[12] = 0;
+            if (sameSun) offset[13] = 0;
         }
         // Pellets can replace flakes without changing the solid budget. Retire an
         // unchanged destination's pellet correction independently of the other fades.
@@ -976,7 +998,6 @@ public final class AtmosphereTimeline {
             return;
         }
         clearPrecipitation(offset);
-        if (sameSky) java.util.Arrays.fill(offset, 5, 10, 0);
     }
 
     private static void fadeDryPhase(float[] truth, float[] shown, float[] offset) {

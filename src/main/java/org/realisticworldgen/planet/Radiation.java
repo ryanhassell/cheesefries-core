@@ -114,6 +114,15 @@ public final class Radiation {
      *  across it, the depth {@code b} below the datum and 2 above), and for any other shape the box {@code +-max(a,b)} wide and {@code +-c}
      *  high round the centre. Zero inside. */
     public static double coreDistance(Deposit d,double px,double py,double pz) {
+        return offset(d,px,py,pz).distance();
+    }
+
+    // Signed vector to the closest point, in the body's strike, cross-strike and vertical axes.
+    private record Offset(double u,double v,double y) {
+        double distance() {return Math.sqrt(u*u+v*v+y*y);}
+    }
+
+    private static Offset offset(Deposit d,double px,double py,double pz) {
         double dx=px-d.x,dz=pz-d.z;
         double u=dx*d.cos+dz*d.sin,v=-dx*d.sin+dz*d.cos;
         double hu,hv,lo,hi;
@@ -124,7 +133,7 @@ public final class Radiation {
             default->{hu=Math.max(d.a,d.b);hv=hu;lo=d.y-d.c;hi=d.y+d.c;}
         }
         double eu=Math.max(0,Math.abs(u)-hu),ev=Math.max(0,Math.abs(v)-hv),ey=py<lo?lo-py:Math.max(0,py-hi);
-        return Math.sqrt(eu*eu+ev*ev+ey*ey);
+        return new Offset(Math.copySign(eu,-u),Math.copySign(ev,-v),py<lo?ey:-ey);
     }
 
     /** The field at a point: the strongest of the uranium bodies in the point's chunk list (each chunk lists every body within
@@ -134,6 +143,34 @@ public final class Radiation {
         double best=0;
         for(var d:c.bodies()) best=Math.max(best,field(coreDistance(d,x,y,z)));
         return best;
+    }
+
+    /** MU-49. Fraction transmitted from the closest point on the strongest core back to the player. */
+    @FunctionalInterface public interface Transmission {
+        double through(double targetX, double targetY, double targetZ);
+    }
+
+    /** Shield only one body, preserving the existing maximum across all other sources.
+     *  A zero field, a tie or a player inside the core never needs a wall query. */
+    public double shieldedFieldAt(double x, double y, double z, Transmission wall) {
+        var nearby = chunk(Math.floorDiv((int)Math.floor(x),16), Math.floorDiv((int)Math.floor(z),16));
+        double peak = 0, other = 0;
+        Deposit body = null;
+        Offset delta = null;
+        for (var d : nearby.bodies()) {
+            var next = offset(d, x, y, z);
+            double value = field(next.distance());
+            if (value > peak) {
+                other = peak;
+                peak = value;
+                body = d;
+                delta = next;
+            } else other = Math.max(other, value);
+        }
+        if (peak == other || peak == 1) return peak;
+        double fraction = wall.through(x + delta.u * body.cos - delta.v * body.sin, y + delta.y,
+                z + delta.u * body.sin + delta.v * body.cos);
+        return Math.max(other, peak * Math.clamp(fraction, 0.0, 1.0));
     }
 
     /** The radon of the cave's pools at a point. NO-15b2 lays the pools; until then there are none. */
