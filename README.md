@@ -1,10 +1,14 @@
-# Cheesefries’ Core 0.14.121
+# Cheesefries’ Core 0.14.122
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
 [Install](#install) · [Build from source](#build-from-source) · [Full modpack](https://github.com/ryanhassell/cheesefries-planet/releases/latest)
 
 ## What’s new
+
+Core is packaged with the r138 set. This update keeps the terrain model and saved planet format from r137.
+
+## Earlier changes in r137
 
 New Small and Medium planets treat submerged river mouths as part of the soda lake bed. This removes false ridges under the lake without changing its water level or the upstream channel. Existing worlds keep their saved lake beds. Large and Very Large presets keep their previous settings.
 
@@ -112,9 +116,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.121.
+Core can run alone. To generate planets, add World Generator 0.15.122.
 
-Place `cheesefries-core-0.14.121.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.122.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -122,7 +126,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.121 · World Generator 0.15.121 · Biomes 0.6.121 · Mobs 0.62.121 · Weather & Effects 0.1.121
+Core 0.14.122 · World Generator 0.15.122 · Biomes 0.6.122 · Mobs 0.62.122 · Weather & Effects 0.1.122
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>
