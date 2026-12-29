@@ -61,6 +61,45 @@ class MapTerrainMotionTests {
         }
     }
 
+    @Test void inverseFractionalWheelStepsRestoreTheAtlasSpanAndSealPixels() {
+        for(boolean animate:new boolean[]{false,true}) for(double step:new double[]{.125,.5}) {
+            var camera=region();
+            camera.lookAt(.5,.5,false);
+            camera.zoomTo(384,false);
+            for(int direction:new int[]{1,-1}) {
+                camera.zoomAt(direction*step,1,.5,.5,animate);
+                for(int i=0;i<60;i++) camera.update(1./60,animate);
+                assertFalse(camera.moving());
+                if(direction==1) assertTrue(camera.span()<384);
+            }
+            var view=MapRaster.Camera.of(camera,63,MapRaster.Layer.RELIEF,STYLE,0);
+            int left=(int)MapRaster.screen(306,view,98.5,.5,71)[0];
+            int right=(int)MapRaster.screen(306,view,128.5,.5,71)[0];
+            assertEquals(24,right-left);
+            assertEquals(384.0,view.span());
+        }
+    }
+
+    @Test void longInverseScrollRestoresTheAtlasBandAcrossAWrappedSeam() {
+        var camera=new MapCamera(MapProjection.wrapped(SIDE));
+        camera.setMode(MapCamera.Mode.REGION,false);
+        camera.lookAt(SIDE/2-.5,.5,false);
+        camera.zoomTo(384,false);
+        for(int dir:new int[]{1,-1}) {
+            for(int i=0;i<96;i++) camera.zoomAt(dir*.125,.5,.75,.25,false);
+            if(dir==1) assertTrue(camera.centerX()<0);
+        }
+        assertEquals(384.0,camera.span());
+        assertEquals(SIDE/2-.5,camera.centerX(),1e-9);
+        assertEquals(.5,camera.centerZ(),1e-9);
+
+        // A genuine fractional width can be very close to the band boundary.
+        camera.zoomTo(384.000000001,false);
+        camera.zoomAt(.125,.5,.75,.25,false);
+        camera.zoomAt(-.125,.5,.75,.25,false);
+        assertEquals(384.000000001,camera.span(),1e-12);
+    }
+
     @Test void repeatedWheelInputKeepsGroundAtCursorDuringEasing() {
         var camera=region();
         camera.lookAt(23,-17,false);

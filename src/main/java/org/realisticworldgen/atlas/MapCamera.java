@@ -113,6 +113,10 @@ public final class MapCamera {
         zoomStartLevel=atlasLevel();
         targetSpan=clampSpan(targetSpan*Math.exp(-steps*.22*sensitivity));
         if(targetMode()==Mode.REGION&&mode()==Mode.REGION) {
+            // Rounding accumulates over a trackpad gesture and its inverse. Limit the
+            // correction to a relative error below a billionth of a pixel at 512 px.
+            double whole=Math.rint(targetSpan);
+            if(Math.abs(targetSpan-whole)<=1e-13*targetSpan) targetSpan=whole;
             targetX=fold(centerX+(fx-.5)*(span-targetSpan));
             targetZ=fold(centerZ+(fy-.5)*(span-targetSpan),false);
             orientTargetToCenter();
