@@ -1,5 +1,7 @@
 package org.realisticworldgen.planet;
 
+import org.realisticworldgen.planet.season.SeasonCalendar;
+
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
@@ -97,11 +99,17 @@ public final class PlanetSnowForcingAdapter {
         if(snowPolicy==null)throw new IllegalArgumentException("missing snow policy");
         return new PlanetSnowpackCheckpoint.Source(source.modelFingerprint(),source.identity(),snowPolicy.id(),source.cells());
     }
+    /** Retain the original preparation for recovery of an already staged migration. */
     public PreparedDay prepare(long dayStart) {
-        if(dayStart<0||dayStart%Year.TICKS_A_DAY!=0)throw new IllegalArgumentException("snow forcing requires a day boundary");
-        if(router==null)throw new IllegalStateException("the old storm authority no longer prepares snow days");
-        return prepareFromRouter(dayStart);
+        return prepareFromRouter(dayStart,SeasonCalendar.identity(),false);
     }
+
+    /** Pre-journal sparse alignment. Count each deposit once and weight its temperature by time covered. */
+    public PreparedDay prepareForAlignment(long dayStart,SeasonCalendar calendar) {
+        if(calendar==null)throw new IllegalArgumentException("missing snow calendar");
+        return prepareFromRouter(dayStart,calendar,true);
+    }
+
     /** Number of the day's 1,200-tick slices the router answers from a closed ledger slice (the rest are credited dry). */
     public int ledgerSlicesOf(long dayStart) {
         if(router==null)throw new IllegalStateException("not a router source");
@@ -112,29 +120,35 @@ public final class PlanetSnowForcingAdapter {
     private org.realisticworldgen.planet.atmosphere.LedgerSlice ledgerSliceAt(long from) {
         return router.modeAt(from)==PrecipitationRouter.Mode.LEDGER?router.slice(from):null;
     }
-    /**
-     * The day as the mean of its slices: the water of every closed ledger slice summed per cell (rain share = liquid / total)
-     * and the temperature the time-weighted mean of the slices' column temperatures; a slice the router cannot answer
-     * contributes no water and the dry microclimate temperature.
-     */
-    private PreparedDay prepareFromRouter(long dayStart) {
+    private PreparedDay prepareFromRouter(long dayStart,SeasonCalendar calendar,boolean alignment) {
+        if(dayStart<0||dayStart%Year.TICKS_A_DAY!=0)throw new IllegalArgumentException("snow forcing requires a day boundary");
+        if(router==null)throw new IllegalStateException("the old storm authority no longer prepares snow days");
         int cells=source.cells();int slices=(int)(Year.TICKS_A_DAY/PrecipitationRouter.SLICE);
         double[] total=new double[cells],liquid=new double[cells],sumT=new double[cells],rain=new double[cells];
         int dry=0;
         for(int k=0;k<slices;k++) {
             var closed=ledgerSliceAt(dayStart+(long)k*PrecipitationRouter.SLICE);
             if(closed==null){dry++;continue;}
+            int slots=1;
+            if(alignment) {
+                if(!PlanetSnowpackCheckpoint.validSpan(closed.startTick(),closed.endTick()))
+                    throw new IllegalArgumentException("invalid snow alignment span");
+                slots=(int)(closed.durationTicks()/PrecipitationRouter.SLICE);
+                k+=slots-1;
+            }
             var forcing=ledger.prepare(closed);
             for(int cell=0;cell<cells;cell++) {
                 double t=forcing.totalMm(cell);total[cell]+=t;liquid[cell]+=t*forcing.rainFraction(cell);
-                sumT[cell]+=forcing.columnCelsius(cell);
+                sumT[cell]+=slots*forcing.columnCelsius(cell);
             }
         }
+        long morning=dayStart+temperature.morningOffsetTicks(),night=dayStart+temperature.nightOffsetTicks();
+        long morningDate=calendar.seasonTick(morning),nightDate=calendar.seasonTick(night);
         for(int cell=0;cell<cells;cell++) {
             if(dry>0) {
                 double[] block=model.grid.block(model.grid.face(cell),model.grid.x(cell),model.grid.z(cell));
-                double a=SurfaceMicroclimate.sample(model,block[0],block[1],dayStart+temperature.morningOffsetTicks(),0,0).surfaceCelsius();
-                double b=SurfaceMicroclimate.sample(model,block[0],block[1],dayStart+temperature.nightOffsetTicks(),0,0).surfaceCelsius();
+                double a=SurfaceMicroclimate.sampleAtSeason(model,block[0],block[1],morning,0,morningDate,0,0).surfaceCelsius();
+                double b=SurfaceMicroclimate.sampleAtSeason(model,block[0],block[1],night,0,nightDate,0,0).surfaceCelsius();
                 sumT[cell]+=dry*(a+b)*.5;
             }
             sumT[cell]/=slices;rain[cell]=total[cell]>0?Math.min(1,liquid[cell]/total[cell]):0;
