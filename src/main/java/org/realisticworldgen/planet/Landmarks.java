@@ -286,6 +286,17 @@ public final class Landmarks {
         int index=cover[cell];if(index==0) return 0;
         var site=sites.get(index-1);
         if(site.kind().form!=Form.BLOCK) return 0;
+        // index() wraps the stamp lookup, but the footprint distance and 3x3 block
+        // draw also need the same image. Reproject from integral blocks even far from home.
+        if(grid.config.topology()==PlanetConfig.Topology.WRAPPED) {
+            int x=grid.wrapBlock(blockX),z=grid.wrapBlock(blockZ);
+            if(x!=blockX||z!=blockZ) {
+                blockX=x;blockZ=z;
+                var at=grid.facePoint(x,z);
+                gx=(at.u()+1)*grid.n*.5-.5;
+                gz=(at.v()+1)*grid.n*.5-.5;
+            }
+        }
         double r=Math.hypot(gx-site.x(),gz-site.z())*grid.config.cellWidth()/site.radius();
         if(r>=1) return 0;
         // One hash per 3x3 block cell keeps columns separated and stops them merging into a wall.
