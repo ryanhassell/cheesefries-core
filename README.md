@@ -1,10 +1,14 @@
-# Cheesefries’ Core 0.14.143
+# Cheesefries’ Core 0.14.145
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
 [Install](#install) · [Build from source](#build-from-source) · [Full modpack](https://github.com/ryanhassell/cheesefries-planet/releases/latest)
 
 ## What’s new
+
+After a teleport or a reconnect, the client checks the local forecast before replaying rain and storm effects. The Atlas can also reuse more of a previous survey when you reopen it.
+
+## Earlier changes in r158
 
 Core now tracks floodplain storage separately from river flow. This work is offline only. It does not add floods to your world.
 
@@ -196,9 +200,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.141.
+Core can run alone. To generate planets, add World Generator 0.15.145.
 
-Place `cheesefries-core-0.14.143.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.145.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -206,7 +210,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.143 · World Generator 0.15.141 · Biomes 0.6.141 · Mobs 0.62.141 · Weather & Effects 0.1.141
+Core 0.14.145 · World Generator 0.15.145 · Biomes 0.6.145 · Mobs 0.62.145 · Weather & Effects 0.1.145
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

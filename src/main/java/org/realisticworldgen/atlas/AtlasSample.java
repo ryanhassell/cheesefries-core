@@ -16,7 +16,6 @@ public record AtlasSample(int chunkX,int chunkZ,int height,int floor,int color,i
     /** Serialized layout. Version 1 lacked province, boundary and the RIVER/LAKE flags; it is still readable so
      *  that tiles written before them migrate instead of being discarded. */
     public static final int WIRE_V1=1, WIRE_V2=2;
-    private static final java.util.regex.Pattern BIOME_ID=java.util.regex.Pattern.compile("[a-z0-9_.-]+:[a-z0-9/._-]+");
     /** Bounds the wire format, not the terrain. These are deliberately wider than any planet's own range:
      *  the constructor throws, it is reached from the server tick when a player is observed and from the
      *  client's packet decoder, and a summit taller than a hardcoded literal would therefore crash a tick or
@@ -24,11 +23,27 @@ public record AtlasSample(int chunkX,int chunkZ,int height,int floor,int color,i
     public static final int MIN_Y=-2032,MAX_Y=2031;
     public AtlasSample {
         if(Math.abs((long)chunkX)>65536||Math.abs((long)chunkZ)>65536||height<MIN_Y||height>MAX_Y||floor<MIN_Y||floor>MAX_Y||
-                biome.length()>128||!BIOME_ID.matcher(biome).matches()||flags<0||flags>FLAG_MASK||province<-1||province>15||boundary<-1||boundary>7)
+                !validBiome(biome)||flags<0||flags>FLAG_MASK||province<-1||province>15||boundary<-1||boundary>7)
             throw new IllegalArgumentException("Invalid atlas sample");
-        for(float value:new float[]{temperature,precipitation,age,uplift,flow,currentX,currentZ})
-            if(!Float.isFinite(value)) throw new IllegalArgumentException("Non-finite atlas field");
+        if(!Float.isFinite(temperature)||!Float.isFinite(precipitation)||!Float.isFinite(age)||!Float.isFinite(uplift)||
+                !Float.isFinite(flow)||!Float.isFinite(currentX)||!Float.isFinite(currentZ))
+            throw new IllegalArgumentException("Non-finite atlas field");
     }
+
+    // Public filtering and packet decoding both construct a sample per cell. Check the same
+    // ASCII namespace:path grammar without allocating a regex matcher for every sample.
+    private static boolean validBiome(String id) {
+        if(id.length()>128) return false;
+        boolean path=false;
+        for(int i=0;i<id.length();i++) {
+            char c=id.charAt(i);
+            if(c>='a'&&c<='z'||c>='0'&&c<='9'||c=='_'||c=='.'||c=='-'||path&&c=='/') continue;
+            if(c!=':'||path||i==0||i==id.length()-1) return false;
+            path=true;
+        }
+        return path;
+    }
+
     /** A sample with no geology or boundary classification, as every version-1 observation was. */
     public AtlasSample(int chunkX,int chunkZ,int height,int floor,int color,int biomeColor,String biome,
                        float temperature,float precipitation,float age,float uplift,float flow,

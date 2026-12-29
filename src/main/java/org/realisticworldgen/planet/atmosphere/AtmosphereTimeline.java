@@ -289,6 +289,9 @@ public final class AtmosphereTimeline {
             probe1 = new WeatherSample();
     private final List<CellView> cellsF = new ArrayList<>(), cellsN = new ArrayList<>(), cellsP = new ArrayList<>();
     private final List<CellView> jumpCells = new ArrayList<>();
+    // WindowCodec.Point health 3 fades precipitation only. The client health fade
+    // already scales the entire cell for terminal codes 4 and 5.
+    private static final int PAUSED_CODE = 3;
     private int pointStale;
     private double pointGame;
     private WindowCodec.Point lastPoint;
@@ -547,7 +550,8 @@ public final class AtmosphereTimeline {
             double width = wrapWidth(frame);
             if (WindowSchedule.teleported(camera.x() - camProbe.x(), camera.z() - camProbe.z(),
                     width * frame.globalCellsX, width * frame.globalCellsZ)) discardCorrections();
-            else if (!layers.isEmpty() || offCam[5] != 0 || offFeet[5] != 0) {
+            else if (!layers.isEmpty() || offCam[5] != 0 || offFeet[5] != 0
+                    || precipitationOffset(offCam) || precipitationOffset(offFeet)) {
                 double dx = WeatherSampler.fold(camera.x() - camProbe.x(), width * frame.globalCellsX);
                 double dz = WeatherSampler.fold(camera.z() - camProbe.z(), width * frame.globalCellsZ);
                 double cell = WeatherSampler.cellWidth(frame);
@@ -689,8 +693,8 @@ public final class AtmosphereTimeline {
             checkLocalFade(previousCam, camProbe, vecA, offCam, g, movedCell);
             checkLocalFade(previousFeet, feetProbe, vecB, offFeet, g, movedCell);
         } else if (movedCell && !holding && blend >= 1) {
-            checkDryDeparture(previousCam, shownCam, vecA, offCam);
-            checkDryDeparture(previousFeet, shownFeet, vecB, offFeet);
+            checkSettledMove(previousCam, shownCam, vecA, offCam);
+            checkSettledMove(previousFeet, shownFeet, vecB, offFeet);
         }
         double mix = blend >= 1 ? 1 : blend * blend * (3 - 2 * blend);
         for (int i = 0; i < N; i++) {
@@ -943,14 +947,24 @@ public final class AtmosphereTimeline {
         if (s.b.tick <= expiredThrough) scale(out, 0, 1);
     }
 
-    // The fixed-rate sky offsets can outlive the spatial fade. On a whole-cell
-    // jump into precipitation, confirm the departure is still dry in this pair.
-    // A front arriving at both sites keeps its fade, as does corrected precipitation.
-    private void checkDryDeparture(Probe previous, float[] shown, float[] local, float[] offset) {
-        if (previous == null || offset[5] == 0 || offset[0] != 0 || offset[1] != 0
-                || shown[0] > 0 || shown[1] > 0 || (local[0] == 0 && local[1] == 0)) return;
-        read(sel, previous.x(), previous.y(), previous.z(), previous.groundY(), tmp);
-        if (tmp.rainIntensity > 0 || tmp.snowIntensity > 0) return;
+    private static boolean precipitationOffset(float[] v) {
+        return v[0] != 0 || v[1] != 0 || v[2] != 0 || v[11] != 0 || v[17] != 0;
+    }
+
+    // Once the spatial fade is over, its slower scalar tail belongs to the old probe.
+    // A whole-cell jump must start with the destination's precipitation and associated sky.
+    private void checkSettledMove(Probe previous, float[] shown, float[] local, float[] offset) {
+        if (precipitationOffset(offset)) {
+            boolean amounts = offset[0] != 0 || offset[1] != 0;
+            clearPrecipitation(offset);
+            if (!amounts) return;
+        } else {
+            // Sky alone: keep the fade for a front arriving at both sites.
+            if (previous == null || offset[5] == 0 || shown[0] > 0 || shown[1] > 0
+                    || (local[0] == 0 && local[1] == 0)) return;
+            read(sel, previous.x(), previous.y(), previous.z(), previous.groundY(), tmp);
+            if (tmp.rainIntensity > 0 || tmp.snowIntensity > 0) return;
+        }
         java.util.Arrays.fill(offset, 5, 10, 0);
         offset[12] = offset[13] = 0;
     }
@@ -960,7 +974,7 @@ public final class AtmosphereTimeline {
     // the normal fade if any retained replacement changed that weather at the destination.
     private void checkLocalFade(Probe previous, Probe probe, float[] local, float[] offset, double g, boolean movedCell) {
         boolean amounts = offset[0] != 0 || offset[1] != 0;
-        if (!amounts && (!movedCell || (offset[17] == 0 && offset[5] == 0 && offset[6] == 0
+        if (!amounts && (!movedCell || (!precipitationOffset(offset) && offset[5] == 0 && offset[6] == 0
                 && offset[7] == 0 && offset[8] == 0 && offset[9] == 0 && offset[12] == 0 && offset[13] == 0))) return;
         // A loaded heightmap can replace the regional mean even at unchanged X/Z.
         // Recheck a carried rain/snow swap only on new ground with a pure local phase.
@@ -987,17 +1001,15 @@ public final class AtmosphereTimeline {
             if (sameSky) java.util.Arrays.fill(offset, 5, 10, 0);
             if (sameFog) offset[12] = 0;
             if (sameSun) offset[13] = 0;
+            // Hail diameter can change even with unchanged rain and snow rates.
+            clearPrecipitation(offset);
+            return;
         }
         // Pellets can replace flakes without changing the solid budget. Retire an
         // unchanged destination's pellet correction independently of the other fades.
         if (sameSleet) offset[17] = 0;
-        if (!amounts) return;
-        if (!movedCell || !sameHazards) {
-            // A real change in pellets can coexist with identical liquid and solid budgets.
-            offset[0] = offset[1] = offset[14] = offset[15] = 0;
-            return;
-        }
-        clearPrecipitation(offset);
+        // A real change in pellets can coexist with identical liquid and solid budgets.
+        if (amounts) offset[0] = offset[1] = offset[14] = offset[15] = 0;
     }
 
     private static void fadeDryPhase(float[] truth, float[] shown, float[] offset) {
@@ -1313,15 +1325,26 @@ public final class AtmosphereTimeline {
 
     /** The cells of a selection, each one's position and size shifted by the frozen differences of the pairs it replaced. */
     private void cellsMixed(Sel at, double g, List<CellView> out) {
-        WeatherSampler.cells(at.a, at.b, camProbe.x(), camProbe.z(), CELL_RADIUS, at.tick, out);
+        readCells(at.a, at.b, at.tick, out);
         if (!layers.isEmpty() && (!out.isEmpty() || layers.getFirst().ftick != layers.getFirst().tick)) {
             double c = remaining(g);
             if (c > 0) applyCellLayers(out, c, true);
         }
-        if (holding) {
-            // the field stands still while it waits, and so do the storms riding it (no velocity to extrapolate on)
-            for (CellView cv : out) cv.vx = cv.vz = 0;
+        boolean paused = pointStale > 0 && lastPoint.health() == PAUSED_CODE;
+        if (holding || paused) {
+            float rain = paused ? (float) staleFactor(lastGame) : 1;
+            for (CellView cv : out) {
+                if (holding) cv.vx = cv.vz = 0;
+                cv.coreRate *= rain;
+            }
         }
+    }
+
+    // Match read() for both the live cell and the outgoing side of a resume.
+    // A healthy point alone cannot bring rain back to an expired tower.
+    private void readCells(WeatherFrame a, WeatherFrame b, double tick, List<CellView> out) {
+        WeatherSampler.cells(a, b, camProbe.x(), camProbe.z(), CELL_RADIUS, tick, out);
+        if (b.tick <= expiredThrough) for (CellView c : out) c.coreRate = 0;
     }
 
     /** Match by id. Only the presentation pass can add or remove towers, never the displacement measurement. */
@@ -1329,8 +1352,8 @@ public final class AtmosphereTimeline {
         for (Layer l : layers) {
             float t = (float) (coef * l.base);
             if (t <= 1e-6f) continue;
-            WeatherSampler.cells(l.fa, l.fb, camProbe.x(), camProbe.z(), CELL_RADIUS, l.ftick, cellsF);
-            WeatherSampler.cells(l.na, l.nb, camProbe.x(), camProbe.z(), CELL_RADIUS, l.tick, cellsN);
+            readCells(l.fa, l.fb, l.ftick, cellsF);
+            readCells(l.na, l.nb, l.tick, cellsN);
             double width = wrapWidth(l.nb);
             int jf = 0, jn = 0;
             for (CellView cv : out) {
