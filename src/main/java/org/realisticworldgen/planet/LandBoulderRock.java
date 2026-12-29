@@ -449,11 +449,11 @@ public final class LandBoulderRock {
 
     // ------------------------------------------------------------------ ore hosts (4.2)
     /** The ore a body of this rock may hold: IRON, COPPER or null. Which block holds it is {@code HostOreContent.of(ore, rock block)}, the one lookup
-     *  (ORES-EVERY-ROCK 4.1); sandstone, calcite and mod limestone hold none here (BOULDERS.md 6.3, D5). */
+     *  (ORES-EVERY-ROCK 4.1); breccia, sandstone, calcite and mod limestone hold none here (BOULDERS.md 6.3, D5). */
     public static Deposits.Ore host(Unit unit) {
         return switch(unit) {
             case BASALT,DOLERITE,PERIDOTITE,SERPENTINITE,GNEISS,GREYWACKE,DEEPSLATE -> Deposits.Ore.IRON;
-            case GRANITE,DIORITE,ANDESITE,TUFF,BRECCIA,RED_SANDSTONE -> Deposits.Ore.COPPER;
+            case GRANITE,DIORITE,ANDESITE,TUFF,RED_SANDSTONE -> Deposits.Ore.COPPER;
             default -> null;
         };
     }
@@ -481,9 +481,12 @@ public final class LandBoulderRock {
         if(tuning.second().oreFilter()) avoid.addAll(second.cells());
         boolean oreOnFace=false;int ore=0;
         Deposits.Ore host=host(rock.unit());
-        boolean hasOre=width>=ORE_MIN_WIDTH&&(host!=null||!tuning.hostCheck())&&unit(bs,1)<ORE_SHARE*tuning.oreScale();
+        // Blackstone copper was retired. Keep the former exclusions for moss on steep
+        // top faces so adjacent new chunks retain the old dressing, but publish no ore.
+        boolean maskOnly=rock.unit()==Unit.BRECCIA&&tuning.hostCheck();
+        boolean hasOre=width>=ORE_MIN_WIDTH&&(host!=null||maskOnly||!tuning.hostCheck())&&unit(bs,1)<ORE_SHARE*tuning.oreScale();
         if(hasOre) {
-            if(host==null) host=Deposits.Ore.IRON;                // the mutant (hostCheck off): iron, which the table holds in every rock that has no boulder ore
+            if(host==null&&!maskOnly) host=Deposits.Ore.IRON;                // the mutant (hostCheck off): iron, which the table holds in every rock that has no boulder ore
             var cells=oreCells(vox,width,bs,avoid);
             for(var c:cells) {
                 oreCells.add(BoulderBody.pack(c[0],c[1],c[2]));
@@ -503,6 +506,7 @@ public final class LandBoulderRock {
             double lo=forestLike?FOREST_COVER_LOW:OPEN_COVER_LOW,hi=forestLike?FOREST_COVER_HIGH:OPEN_COVER_HIGH;
             mossTops=mossTops(vox,oreCells,bs,lo+(hi-lo)*unit(bs,4),forestLike);
         }
+        if(maskOnly) return new Dressing(rock,vox,null,Set.of(),mossTops,!mossTops.isEmpty(),0,false,forest,second);
         return new Dressing(rock,vox,ore>0?host:null,Set.copyOf(oreCells),mossTops,!mossTops.isEmpty(),ore,oreOnFace,forest,second);
     }
 

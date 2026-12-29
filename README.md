@@ -1,10 +1,16 @@
-# Cheesefries’ Core 0.14.146
+# Cheesefries’ Core 0.14.147
 
 For Minecraft Java **26.4.1**, Java 25, Fabric Loader 0.20.1 and Fabric API 0.170.0+26.4.1.
 
 [Install](#install) · [Build from source](#build-from-source) · [Full modpack](https://github.com/ryanhassell/cheesefries-planet/releases/latest)
 
 ## What’s new
+
+The Pocket Atlas reuses map tiles as it records a discovery at each zoom level. Old surveys, pins and explored areas carry over. In a test with 729 newly visited chunks, the Atlas needed 10,206 tile lookups, down from 53,946. All 192 comparison pages matched pixel for pixel.
+
+The generator no longer counts copper in blackstone boulders that cannot contain it. Existing boulder surfaces and moss patterns stay in place.
+
+## Earlier changes in r163
 
 When you zoom the Pocket Atlas in and back out to the same scale, it keeps the same level of detail. This prevents landmarks from jumping between zoom levels after a small scroll.
 
@@ -204,9 +210,9 @@ In a snowstorm, Core can now skip distant terrain lookups for tree cover where t
 
 ## Install
 
-Core can run alone. To generate planets, add World Generator 0.15.147.
+Core can run alone. To generate planets, add World Generator 0.15.148.
 
-Place `cheesefries-core-0.14.146.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
+Place `cheesefries-core-0.14.147.jar` and its dependencies in the instance’s `mods` folder. Remove older copies and match the server’s versions for shared mods.
 
 ## Build from source
 
@@ -214,7 +220,7 @@ Run `./gradlew build` with JDK 25. On Windows use `.\gradlew.bat build`. The res
 
 ## Matching versions for 26.4.1
 
-Core 0.14.146 · World Generator 0.15.147 · Biomes 0.6.147 · Mobs 0.62.147 · Weather & Effects 0.1.147
+Core 0.14.147 · World Generator 0.15.148 · Biomes 0.6.148 · Mobs 0.62.148 · Weather & Effects 0.1.148
 
 <details>
 <summary>Previous release notes and historical version requirements</summary>

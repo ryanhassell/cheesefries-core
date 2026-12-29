@@ -89,14 +89,22 @@ public final class AtlasStore implements AutoCloseable {
         if(old!=null&&old.sample.equals(sample)) return;
         journal.append(sample);
         try {
-            set(0,x,z,new Cell(sample,1));
-            for(int level=1;level<=levels;level++) {x>>=1;z>>=1;aggregate(level,x,z);}
+            // Keep visiting every ancestor, even when a parent is unchanged. A higher
+            // tile may still need migration or repair. Each step just read its source.
+            var source=set(0,x,z,new Cell(sample,1));
+            for(int level=1;level<=levels;level++) {x>>=1;z>>=1;source=aggregate(level,x,z,source);}
         } catch(IOException e) {
             // A later successful flush cannot finish a parent chain abandoned on eviction.
             repairDue=true;
             throw e;
         }
         if(journal.pendingRecords()>=4096) flush();
+    }
+    // Rebuild scans whole tiles, including padding outside the final row and column.
+    private void aggregate(int level,int x,int z) throws IOException {
+        int n=(sideChunks+(1<<level)-1)>>level;
+        if(x<0||z<0||x>=n||z>=n) return;
+        aggregate(level,x,z,tile(new Key(level-1,x>>2,z>>2)));
     }
     /** Parents are built only from recorded observations, never interpolated unseen terrain.
      *
@@ -106,9 +114,15 @@ public final class AtlasStore implements AutoCloseable {
      *  and floor are the mean of the children in that state; a river or lake anywhere inside is kept, so coastlines
      *  and rivers survive at coarse zoom. Only observations of the water itself vote on ice cover.
      *  Depth is known only if every water child knew it. */
-    private void aggregate(int level,int x,int z) throws IOException {
+    private Tile aggregate(int level,int x,int z,Tile source) throws IOException {
+        // A 2x2 sibling group is aligned inside one 8x8 tile. Both load and record
+        // reject out-of-bounds samples, so unused slots along the edge stay null.
+        int start=((z&3)*8+(x&3))*2;
         var children=new ArrayList<Cell>(4);long count=0;
-        for(int dz=0;dz<2;dz++) for(int dx=0;dx<2;dx++) {var child=get(level-1,x*2+dx,z*2+dz);if(child!=null) {children.add(child);count+=child.explored;}}
+        for(int dz=0;dz<2;dz++) for(int dx=0;dx<2;dx++) {
+            var child=source.cells[start+dz*8+dx];
+            if(child!=null) {children.add(child);count+=child.explored;}
+        }
         Cell value=null;
         if(!children.isEmpty()) {
             double cx=(x+.5)*(1<<level)-sideChunks/2.0,cz=(z+.5)*(1<<level)-sideChunks/2.0;
@@ -118,8 +132,10 @@ public final class AtlasStore implements AutoCloseable {
                 value=new Cell(summary(nearest(children,cx,cz,wet).sample,children,wet),count);
             } else value=new Cell(nearest(children,cx,cz,null).sample,count);
         }
-        var existing=get(level,x,z);
-        if(!Objects.equals(existing,value)) set(level,x,z,value);
+        var parent=tile(new Key(level,x>>3,z>>3));
+        int index=(z&7)*8+(x&7);
+        if(!Objects.equals(parent.cells[index],value)) {parent.cells[index]=value;parent.dirty=true;}
+        return parent;
     }
     private static Cell nearest(List<Cell> children,double cx,double cz,Boolean water) {
         Cell best=null;double nearest=Double.POSITIVE_INFINITY;
@@ -184,8 +200,9 @@ public final class AtlasStore implements AutoCloseable {
         if(x<0||z<0||x>=n||z>=n) return null;
         return tile(new Key(level,x>>3,z>>3)).cells[(z&7)*8+(x&7)];
     }
-    private void set(int level,int x,int z,Cell value) throws IOException {
+    private Tile set(int level,int x,int z,Cell value) throws IOException {
         var tile=tile(new Key(level,x>>3,z>>3));tile.cells[(z&7)*8+(x&7)]=value;tile.dirty=true;
+        return tile;
     }
     private Path directory(int level) {return root.resolve("lod"+level);}
     private Path path(Key key) {return directory(key.level).resolve(key.x+"_"+key.z+".rwa");}
