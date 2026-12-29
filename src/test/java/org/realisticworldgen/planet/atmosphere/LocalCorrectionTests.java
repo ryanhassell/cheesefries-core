@@ -93,4 +93,64 @@ class LocalCorrectionTests {
     @Test void theSameChangeAtBothLocationsStillFades() {
         for (Topology topology : Topology.values()) travel(false, false, topology, true);
     }
+
+    // The client initially uses the cell mean if no local heightmap is available.
+    // A late temperature correction flips phase there, but neither bracket flips
+    // phase up on the ridge or down on the valley floor.
+    private static WeatherFrame front(int step, int mean, boolean warming) {
+        var grid = new AtmosGrid(1, 32, 512, 4, 16384, Topology.BOUNDED);
+        var state = new AtmosState(step, 100, grid.count());
+        var d = new AtmosDiagnostics(grid.count());
+        for (int i = 0; i < grid.count(); i++) {
+            state.ts[i] = (step >= 4) == warming ? 3 : -3;
+            state.ta[i] = -12;
+            d.tDay[i] = state.ts[i];
+            d.rh[i] = .8f;
+            d.hMeanY[i] = mean;
+            d.lcl[i] = 170;
+            d.rainFrac[i] = (float) AtmosColumn.liquidFraction(state.ta[i], state.ts[i]);
+            d.precip[i] = .026f;
+            d.cloudLow[i] = .7f;
+        }
+        return FrameQuantizer.build(state, d, grid, 847, .375f, .25f, 0);
+    }
+
+    @Test void loadingTheRidgeDoesNotShowValleyRain() {
+        for (boolean warming : new boolean[]{false, true}) checkHeight(63, 145, warming, true);
+    }
+
+    @Test void movingToTheValleyDoesNotShowMountainSnow() {
+        for (boolean warming : new boolean[]{true, false}) checkHeight(150, 64, warming, false);
+    }
+
+    private static void checkHeight(int mean, int height, boolean warming, boolean load) {
+        var t = new AtmosphereTimeline();
+        for (int step = 0; step < 4; step++) send(t, front(step, mean, warming), 0);
+        var home = new AtmosphereTimeline.Probe(-768, height + 1.62, 256, load ? Double.NaN : mean);
+        var away = new AtmosphereTimeline.Probe(load ? -768 : -668, height + 1.62, 256, height);
+        long generation = t.advance(399, home, home).generation();
+        send(t, front(4, mean, warming), 400);
+        for (int tick = 400; tick < 410; tick++) t.advance(tick, home, home);
+        send(t, front(5, mean, warming), 410);
+        // A nearby probe still sees the original phase transition. Moving it
+        // one block vertically does not make that correction disposable.
+        var near = new AtmosphereTimeline.Probe(-768, mean + 2, 256, mean + 1);
+        var split = t.advance(410, away, near);
+        assertTrue((warming ? split.feet().snow() : split.feet().rain()) > .5);
+        for (int tick = 411; tick <= 430; tick++) {
+            var now = t.advance(tick, away, away);
+            assertEquals(generation, now.generation());
+            assertEquals(tick, now.weatherTick());
+            assertFalse(now.holding());
+            var local = t.sampleAt(away.x(), away.y(), away.z(), height, 0, null);
+            assertEquals(0, height > mean ? local.rainIntensity : local.snowIntensity);
+            assertTrue((height > mean ? local.snowIntensity : local.rainIntensity) > .75);
+            for (var p : new AtmosphereNow.Player[]{now.camera(), now.feet()}) {
+                assertEquals(local.rainIntensity, p.rain(), 1e-6);
+                assertEquals(local.snowIntensity, p.snow(), 1e-6);
+                assertEquals(local.rainMmPerTick, p.rainMm(), 1e-8);
+                assertEquals(local.snowMmPerTick, p.snowMm(), 1e-8);
+            }
+        }
+    }
 }
