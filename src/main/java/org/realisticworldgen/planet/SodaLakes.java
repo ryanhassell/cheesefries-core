@@ -297,7 +297,16 @@ public final class SodaLakes {
         double ax=fx-ix,az=fz-iz;
         return Noise.lerp(Noise.lerp(tile[iz*w+ix],tile[iz*w+ix+1],ax),Noise.lerp(tile[(iz+1)*w+ix],tile[(iz+1)*w+ix+1],ax),az);
     }
+    private enum InletBed { LEGACY, DROWNED }
+    /** Set from the saved generator before publication. Never switch a live distance field. */
+    public static void configureInletBeds(PlanetModel model,boolean enabled) {
+        var choice=enabled?InletBed.DROWNED:InletBed.LEGACY;
+        if(model.derive(InletBed.class,choice)!=choice)
+            throw new IllegalStateException("Soda lake inlet bed already selected");
+    }
+
     private float[] shoreTile(int tx,int tz) {
+        boolean drowned=model.derive(InletBed.class,InletBed.LEGACY)==InletBed.DROWNED;
         int nodes=SHORE_TILE/SHORE_STEP,w=nodes+1,r=SHORE_REACH,span=w+2*r;
         boolean[] wet=new boolean[span*span];
         int x0=tx*SHORE_TILE-r*SHORE_STEP,z0=tz*SHORE_TILE-r*SHORE_STEP;
@@ -305,7 +314,7 @@ public final class SodaLakes {
         for(int j=0;j<span;j++) for(int i=0;i<span;i++) {
             int x=x0+i*SHORE_STEP,z=z0+j*SHORE_STEP;
             if(!near(x,z,2)) continue;
-            wet[j*span+i]=water(model.sampleUnformed(x,z),x,z);
+            wet[j*span+i]=water(drowned?model.sampleLakeShore(x,z):model.sampleUnformed(x,z),x,z);
         }
         float far=(float)((r+1)*SHORE_STEP);
         float[] tile=new float[w*w];

@@ -2087,6 +2087,12 @@ public final class PlanetModel {
     public Sample sampleUnformed(double blockX,double blockZ) {
         var p=grid.facePoint(blockX,blockZ);return sampleFace(p.face(),p.u(),p.v(),false,true,false,false);
     }
+    /** The shelf measures distance to the edge of standing water. Keep the geometric
+     *  channel ratio for cone siting and ordinary reads, even under a closed lake. */
+    Sample sampleLakeShore(int x,int z) {
+        var p=grid.facePoint(x,z);
+        return sampleFace(p.face(),p.u(),p.v(),false,true,false,false,null,true);
+    }
     /** R204. The column without a sabkha's tidal creeks cut into it, and unformed (a creek never reaches a soda lake, and the
      *  lake's own form reads the sampler back): what {@link SabkhaCreeks} traces them down. Never
      *  cached, and never what the generator builds. */
@@ -2119,6 +2125,9 @@ public final class PlanetModel {
     /** {@code ownerOut}: when not null, {@code ownerOut[0]} receives the owner slot (RR-11a, 5.1) of the finished column.
      *  A second slot, if supplied, receives the pre-fill rock height as raw double bits for CaveSeal. */
     private Sample sampleFace(int face,double u,double v,boolean form,boolean creeks,boolean aeolian,boolean craterLakes,long[] ownerOut) {
+        return sampleFace(face,u,v,form,creeks,aeolian,craterLakes,ownerOut,false);
+    }
+    private Sample sampleFace(int face,double u,double v,boolean form,boolean creeks,boolean aeolian,boolean craterLakes,long[] ownerOut,boolean lakeShore) {
         if(config.topology()==PlanetConfig.Topology.CUBE) {
             var p=CubeProjection.canonical(face,u,v);face=p.face();u=p.u();v=p.v();
         } else if(config.topology()==PlanetConfig.Topology.WRAPPED) { u-=2*Math.floor((u+1)/2);v-=2*Math.floor((v+1)/2); }
@@ -2299,6 +2308,9 @@ public final class PlanetModel {
         int standingLake=Double.isFinite(standing)?lakes.lakeAt(grid,face,gx,gz,formedGround):-1;
         if(standingLake>=0&&closedLakes[standingLake]) {
             nearest=Double.POSITIVE_INFINITY;fallingTop=Double.NEGATIVE_INFINITY;
+            // A drowned inlet is not a second shoreline through the middle of the basin.
+            // River cuts through originally dry ground still retain their channel ratio.
+            if(lakeShore) reportNearest=nearest;
             water=h<=config.seaLevel()?config.seaLevel():Double.NEGATIVE_INFINITY;
         }
         if(form) h=sodaLakes().form(face,gx,gz,h,nearest);
