@@ -78,6 +78,31 @@ class ShelfFrontTests {
         checkTidalPair(ice,false,false);
     }
 
+    @Test void aClosedTidalWellFillsWithoutBlockingTheInlet() {
+        var m=new PlanetModel(5,PlanetConfig.Size.SMALL.config(),s->{},true,true,true,true);
+        IceShelves.configureFront(m,true);
+        SodaLakes.configureInletBeds(m,true);
+        Deposits.configureRareBeds(m,true);
+        var ice=IceShelves.of(m);
+        // The first walk and the one-cell seam close the rim but leave a 2 by 3
+        // shaft with only one or two walls visible from each of its columns.
+        for(int z=-6058;z<=-6056;z++) for(int x=3974;x<=3975;x++) {
+            assertEquals(63,m.column(x,z).top(63));
+            var a=ice.at(x,z);
+            assertNotNull(a);
+            assertEquals(IceShelves.Part.SHELF,a.part());
+            assertTrue(ice.claims(x,74,z));
+            for(int y=64;y<=74;y++) {
+                var material=ice.layout(a.shelf()).code(a,x,y,z,63);
+                assertTrue(material==IceShelves.Material.BLUE_ICE||material==IceShelves.Material.PACKED_ICE
+                        ||material==IceShelves.Material.FIRN);
+            }
+        }
+        assertNull(ice.at(-4933,-6492)); // same grade with a passage to deeper water
+        assertNull(ice.at(3970,-6058)); // the next gap reaches dry land
+        assertNull(ice.at(-3739,-6250)); // dry land inside a different rim
+    }
+
     private static void checkTidalPair(IceShelves ice,boolean connected,boolean keep) {
         // Medium 1 (-20479,-28060) and its east neighbour, on Small 99's natural
         // two-cell hollow. Only the local front and landward apron are staged.

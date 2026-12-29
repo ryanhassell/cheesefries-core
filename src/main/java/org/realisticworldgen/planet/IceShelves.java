@@ -428,10 +428,48 @@ public final class IceShelves {
             var n=answer(blockX+d[0],blockZ+d[1]);
             if(n!=null&&!n.crack()&&n.water()==Integer.MIN_VALUE&&(best==null||n.surface()>best.surface())) best=n;
         }
-        if(iced<3||best==null) return null;
+        if(best==null) return null;
+        if(iced<3&&!(boundedFront&&ground<sea&&ground>=sea-.5
+                &&closedFlat(blockX,blockZ,layout(best.shelf())))) return null;
         return new At(best.shelf(),Part.SHELF,best.surface(),best.keel(),ground,best.front(),best.hinge(),
                 false,null,Integer.MIN_VALUE,0,false,0,null);
     }
+    // The first hole walk can close a neck behind itself. Check the remaining
+    // shallow flat against those answers, never against seam() or at() recursively.
+    // Every cell must touch a full wall from this shelf. Bound the diameter
+    // of the component so all starting cells see the same decision.
+    private boolean closedFlat(int x,int z,Layout layout) {
+        int reach=Layout.HOLE_REACH;
+        long[] cells=new long[reach*reach];
+        cells[0]=key(x,z);
+        int size=1;
+        for(int i=0;i<size;i++) {
+            int bx=(int)(cells[i]>>32),bz=(int)cells[i];
+            var c=model.column(bx,bz);
+            if(c.height()>=sea||c.water()!=sea||c.top(sea)!=sea||!(layout.frontRaw(bx+.5,bz+.5)>-24)) return false;
+            boolean wall=false;
+            sides: for(int[] d:SEAM_SIDES) {
+                int nx=bx+d[0],nz=bz+d[1];
+                long next=key(nx,nz);
+                for(int j=0;j<size;j++) if(cells[j]==next) continue sides;
+                var n=answer(nx,nz);
+                if(n!=null) {
+                    // Exact tide-plane shelf answers may still be removed by isolatedFlat.
+                    if(n.shelf()!=layout.shelf||n.part()==Part.BERG||n.crack()||n.lake()!=null
+                            ||n.top()<sea+FRONT_LEAST||model.column(nx,nz).top(sea)!=sea
+                            ||n.part()==Part.SHELF&&n.ground()==sea) return false;
+                    wall=true;
+                    continue;
+                }
+                for(int j=0;j<size;j++) if(Math.abs(nx-(int)(cells[j]>>32))+Math.abs(nz-(int)cells[j])>=reach)
+                    return false;
+                cells[size++]=next;
+            }
+            if(!wall) return false;
+        }
+        return true;
+    }
+
     private static final int[][] SEAM_SIDES={{1,0},{-1,0},{0,1},{0,-1}};
     /** Whether a column is sea just off a shelf's front or round one of its bergs -- the water the ice stands against, and
      *  the zoomed edge of its cold biome, where vanilla freezes the surface and so updates what lies under it. */
