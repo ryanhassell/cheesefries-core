@@ -698,7 +698,7 @@ public final class AtmosphereTimeline {
             // remaining shower. Discard only the excess already hidden by the
             // zero clamp, or it can cancel the next shower after a dry interval.
             // Keep the full correction while mixing in a held view.
-            if (blend >= 1 && (i == 0 || i == 1 || i == 14 || i == 15)) { // rain/snow intensity and rate
+            if (blend >= 1 && (i == 0 || i == 1 || i == 2 || i == 14 || i == 15)) { // rain/snow intensity and rate, hail diameter
                 if (offCam[i] < -vecA[i]) offCam[i] = -vecA[i];
                 if (offFeet[i] < -vecB[i]) offFeet[i] = -vecB[i];
             }
@@ -1001,9 +1001,6 @@ public final class AtmosphereTimeline {
     }
 
     private static void fadeDryPhase(float[] truth, float[] shown, float[] offset) {
-        // A late hail shaft can leave a negative diameter correction long after it passes.
-        // Zero already hides it. Do not subtract it from the next shaft or cut a visible fade.
-        if (truth[2] == 0 && offset[2] < 0) offset[2] = 0;
         // Pellets are part of the solid intensity. Player.of clips them for display,
         // but a hidden correction of either sign can reclassify the next snowfall.
         // Once the incoming solid channel is dry, keep only the visible outgoing part.

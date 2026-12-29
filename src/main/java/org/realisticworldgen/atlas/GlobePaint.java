@@ -74,18 +74,18 @@ final class GlobePaint {
         return land[((2*y+1)*n/(2*HEIGHT))*n+(2*x+1)*n/(2*WIDTH)];
     }
 
-    // Keep the existing coast filter. A printed square becomes
-    // four on the close sheet. Checking only its centre can miss a snow line or
-    // mountain edge that passes through one of those four samples.
+    // Check all four samples of a close square. A lake can cross the
+    // lower half of an ocean swell even when the centre is still at sea.
     private static boolean supported(byte[] land,int n,int x,int y,int kind,String[] mark) {
         for(int v=0;v<8;v++) for(int u=0;u<8;u++) if(mark[v].charAt(u)!='.') {
             int ground=at(land,n,x+u,y+v);
             if(ground==2||(ground==0)!=(kind==0)) return false;
-            if(kind==0) continue;
             int left=(4*(x+u)+1)*n/(4*WIDTH),right=(4*(x+u)+3)*n/(4*WIDTH);
             int top=(4*(y+v)+1)*n/(4*HEIGHT),bottom=(4*(y+v)+3)*n/(4*HEIGHT);
-            for(int j=top;j<=bottom;j++) for(int i=left;i<=right;i++)
-                if(land[j*n+i]>=5) return false; // ice or mountain
+            for(int j=top;j<=bottom;j++) for(int i=left;i<=right;i++) {
+                int cover=land[j*n+i];
+                if(cover==2||kind!=0&&cover>=5) return false;
+            }
         }
         return true;
     }
