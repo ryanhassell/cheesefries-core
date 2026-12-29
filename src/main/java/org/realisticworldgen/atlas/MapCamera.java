@@ -84,6 +84,12 @@ public final class MapCamera {
         targetX=fold(x);targetZ=fold(z,false);
         var d=surface.direction(targetX,targetZ);
         targetYaw=yaw+angle(-Math.atan2(d.x(),d.z())-yaw);targetPitch=Math.asin(Math.clamp(d.y(),-1,1));
+        // Past a pole the same ray has an inverted pose. Use it when both axes
+        // travel less, so centring an already centred point cannot flip the globe.
+        if(mode==Mode.GLOBE&&Math.cos(pitch)<0&&Math.abs(targetYaw-yaw)>Math.PI/2) {
+            targetYaw-=Math.copySign(Math.PI,targetYaw-yaw);
+            targetPitch=angle(Math.PI-targetPitch);
+        }
         if(!animate) snap();
     }
     /** Turns the globe to show one display face whole, and leaves the regional view if it was in one. */
