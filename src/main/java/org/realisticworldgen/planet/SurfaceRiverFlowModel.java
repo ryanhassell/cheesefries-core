@@ -133,6 +133,15 @@ public final class SurfaceRiverFlowModel {
         return router.advance(initial,forcing.toTickExclusive(),localInflow(forcing));
     }
 
+    /** Explicit planner opt-in for one constant forcing and surveyed bank. No block publication or saved-data side effects. */
+    public SurfaceRiverFloodplain.Step advance(SurfaceRiverFloodplain plan,SurfaceRiverFloodplain.State initial,
+            SurfaceRiverRunoffForcing forcing,Map<SurfaceRiverStage.Cell,SurfaceRiverStageOwnership.Kind> survey) {
+        if(plan==null||initial==null||forcing==null||initial.channel().tick()!=forcing.fromTickInclusive()
+                ||!router.reaches().equals(initial.graph()))
+            throw new IllegalArgumentException("surface runoff differs from floodplain boundary");
+        return plan.route(initial,forcing.toTickExclusive(),localInflow(forcing),survey);
+    }
+
     /** A full generated channel already contains water; start the Eulerian volume ledger at its physical capacity. */
     public RiverVolumeRouter.Snapshot initial(long canonicalTick) {
         var volumes=new LinkedHashMap<Long,Double>();

@@ -123,6 +123,29 @@ public final class RiverVolumeRouter {
      * being silently interpreted as dry weather.
      */
     public Result advance(Snapshot initial,long toTick,Map<Long,Double> localInflowPerTick) {
+        return advance(initial,toTick,localInflowPerTick,null);
+    }
+
+    /** Scratch for one opted-in call. Neither the router nor its legacy snapshots retain a second graph. */
+    static final class Retention {
+        final int index;
+        final double limit;
+        double held,reserved,returned;
+
+        Retention(int index,double limit,double held) {
+            this.index=index;this.limit=limit;this.held=held;
+        }
+
+        double intercept(double spill) {
+            double next=Math.min(limit,spill);
+            reserved+=Math.max(0,next-held);
+            returned+=Math.max(0,held-next);
+            held=next;
+            return spill-next;
+        }
+    }
+
+    Result advance(Snapshot initial,long toTick,Map<Long,Double> localInflowPerTick,Retention bank) {
         Snapshot start=restore(initial);
         if(toTick<start.tick()||toTick%STEP_TICKS!=0||localInflowPerTick==null
                 ||localInflowPerTick.size()!=reaches.size()||!localInflowPerTick.keySet().equals(index.keySet()))
@@ -135,8 +158,11 @@ public final class RiverVolumeRouter {
             if(rate==null||!Double.isFinite(rate)||rate<0)throw new IllegalArgumentException("invalid local river inflow");
             rates[i]=rate;
         }
+        if(bank!=null)initialTotal+=bank.held;
         double localTotal=0,transferTotal=0,exportTotal=0;double[] outflow=new double[reaches.size()];
         for(long tick=start.tick();tick<toTick;tick+=STEP_TICKS) {
+            // Return the prior reserve before outlet flux. Intercept only the new excess before it goes downstream.
+            if(bank!=null)storage[bank.index]+=bank.held;
             double[] retained=new double[reaches.size()],incoming=new double[reaches.size()];
             for(int i=0;i<reaches.size();i++) {
                 Reach reach=reaches.get(i);double local=rates[i]*STEP_TICKS,available=storage[i]+local;
@@ -150,6 +176,7 @@ public final class RiverVolumeRouter {
             for(int i:topological) {
                 double volume=retained[i]+incoming[i],keep=Math.min(volume,reaches.get(i).capacity()),spill=volume-keep;
                 storage[i]=keep;
+                if(bank!=null&&i==bank.index)spill=bank.intercept(spill);
                 if(spill>0) {
                     outflow[i]+=spill;
                     if(downstream[i]<0)exportTotal+=spill;
@@ -158,6 +185,7 @@ public final class RiverVolumeRouter {
             }
         }
         double finalTotal=0;for(double volume:storage)finalTotal+=volume;
+        if(bank!=null)finalTotal+=bank.held;
         double error=finalTotal-(initialTotal+localTotal-exportTotal);
         double ticks=toTick-start.tick();var meanOutflow=new LinkedHashMap<Long,Double>();
         for(int i=0;i<reaches.size();i++)meanOutflow.put(reaches.get(i).id(),ticks==0?0:outflow[i]/ticks);
