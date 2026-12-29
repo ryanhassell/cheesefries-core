@@ -322,21 +322,43 @@ public final class IceShelves {
             At best=answer(blockX,blockZ);
             if(best==null) best=seam(blockX,blockZ);
             if(boundedFront&&best!=null&&best.part()==Part.SHELF&&best.ground()==sea
-                    &&!best.crack()&&best.lake()==null&&isolatedFlat(blockX,blockZ)) best=null;
+                    &&!best.crack()&&best.lake()==null&&isolatedFlat(blockX,blockZ,best)) best=null;
             recent[slot]=held=new Held(k,best);
         }
         return held.at();
     }
     // A zero-depth tidal flat may cross the continuous sea threshold several times
-    // while all five block tops are level. Reject a lone post only after the apron,
+    // while the block tops are level. Check posts only after the apron,
     // berg and seam decisions. Read unfiltered neighbours so this never recurses.
-    private boolean isolatedFlat(int x,int z) {
+    private boolean isolatedFlat(int x,int z,At at) {
         var center=model.column(x,z);
         if(center.top(sea)!=sea||center.water()!=sea) return false;
         for(int[] d:SEAM_SIDES) {
             int nx=x+d[0],nz=z+d[1];
             var n=model.column(nx,nz);
-            if(n.top(sea)!=sea||n.water()>sea||answer(nx,nz)!=null||seam(nx,nz)!=null) return false;
+            if(n.top(sea)!=sea||n.water()>sea) return false;
+            var neighbour=answer(nx,nz);
+            if(neighbour!=null) {
+                // Two tidal cells in a dry hollow can each count the other as support.
+                // Reject only a closed pair outside the actual front. A connection to
+                // an apron, a third column, open water or a real shelf tip keeps both.
+                if(n.water()!=sea||neighbour.ground()!=sea||neighbour.part()!=Part.SHELF
+                        ||neighbour.shelf()!=at.shelf()||neighbour.crack()||neighbour.lake()!=null) return false;
+                if(!dryRim(x,z,nx,nz)||!dryRim(nx,nz,x,z)) return false;
+                var l=layout(at.shelf());
+                return !l.shelfSea(x,z)&&!l.shelfSea(nx,nz);
+            }
+            if(seam(nx,nz)!=null) return false;
+        }
+        return true;
+    }
+    private boolean dryRim(int x,int z,int mateX,int mateZ) {
+        for(int[] d:SEAM_SIDES) {
+            int nx=x+d[0],nz=z+d[1];
+            if(nx==mateX&&nz==mateZ) continue;
+            var n=model.column(nx,nz);
+            // seam() never fills land above sea level.
+            if(n.height()<=sea||n.top(sea)!=sea||n.water()>sea||answer(nx,nz)!=null) return false;
         }
         return true;
     }

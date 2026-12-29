@@ -72,6 +72,44 @@ class ShelfFrontTests {
         assertEquals(IceShelves.Part.SHELF,ice.at(5088,6720).part());
         checkTidalPost(oldIce,old,false);
         checkTidalPost(ice,bounded,true);
+        // Separate queries and layouts so no memoized answer survives a fixture change.
+        checkTidalPair(new IceShelves(restored),true,true);
+        checkTidalPair(oldIce,false,true);
+        checkTidalPair(ice,false,false);
+    }
+
+    private static void checkTidalPair(IceShelves ice,boolean connected,boolean keep) {
+        // Medium 1 (-20479,-28060) and its east neighbour, on Small 99's natural
+        // two-cell hollow. Only the local front and landward apron are staged.
+        int x=5073,z=6804,sea=63;
+        var layout=ice.layout(ice.shelves().get(4));
+        int i=(x-layout.ox)/layout.step,j=(z-layout.oz)/layout.step;
+        for(int v=j-1;v<=j+1;v++) for(int u=i;u<=i+1;u++) {
+            // Keep the hinge away from the six dry neighbours. In the positive
+            // control the front crosses the pair, so a real tip supports both.
+            layout.hinge[v*layout.w+u]=Float.NaN;
+            layout.front[v*layout.w+u]=connected?20*(layout.ox+u*layout.step-x-1):-8;
+        }
+        for(int bx=x;bx<=x+1;bx++) {
+            var bed=ice.model().column(bx,z);
+            assertEquals(sea,bed.height());
+            assertEquals(sea,bed.water());
+            for(int[] d:new int[][]{{-1,0},{1,0},{0,-1},{0,1}}) {
+                int nx=bx+d[0],nz=z+d[1];
+                if(nz==z&&(nx==x||nx==x+1)) continue;
+                var rim=ice.model().column(nx,nz);
+                assertTrue(rim.height()>sea&&rim.top(sea)==sea);
+                assertNull(ice.at(nx,nz));
+            }
+            assertEquals(connected&&bx==x+1,layout.shelfSea(bx,z));
+            var raw=layout.at(bx,z);
+            assertEquals(IceShelves.Part.SHELF,raw.part());
+            assertTrue(raw.top()>sea&&!raw.crack()&&raw.lake()==null);
+            if(!layout.shelfSea(bx,z)) assertEquals(.5,raw.front());
+            if(keep) assertEquals(raw,ice.at(bx,z));
+            else assertNull(ice.at(bx,z),"two dry-rim posts cannot support each other");
+            assertEquals(keep,ice.claims(bx,raw.top(),z));
+        }
     }
 
     private static void checkTidalPost(IceShelves ice,IceShelves.Layout layout,boolean bounded) {
